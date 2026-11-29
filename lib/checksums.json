@@ -361,6 +361,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "0.23.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "eca9c305f0164bc51413f68aa0722c5bf9d879881fe006a65464ff4325519f26",
+              "url": "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "372f3247b8a53201f254a914afebf168e56428d2bb4a2066c6cdf917c6a2ba21",
+              "url": "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-11-29"
         }
       }
     },
@@ -931,6 +944,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "2.2.4": {
+          "checksums": {
+            "amd64": {
+              "sha256": "d2ab071d60703a3d3fdc3ea4ac4172cc151a97a3623b83f1003ce1a8eb68e2b3",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.2.4/lefthook_2.2.4_Linux_x86_64.gz"
+            },
+            "arm64": {
+              "sha256": "c3526916773c64e7a20a79aefd862b54eb3ec638762d2e32e054e576e9bfb08b",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.2.4/lefthook_2.2.4_Linux_aarch64.gz"
+            }
+          },
+          "added": "2026-11-29"
         }
       }
     },
@@ -1314,6 +1340,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "0.3.9": {
+          "checksums": {
+            "amd64": {
+              "sha256": "a773d4045688641dd3e3d475c2a8d0ea56c5f948bb88aff7f5ef34030743f8c9",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "1f09d2cc7451ca28d3562bc9caaa5873927aa3f966b6f5464c9edea58b69f320",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-11-29"
         }
       }
     },
@@ -1564,6 +1603,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "1.6.5": {
+          "checksums": {
+            "amd64": {
+              "sha256": "fc217463ca176eb87247a8506736b9593049513a9bd4e29feffda11d726b3e50",
+              "url": "https://github.com/colbymchenry/codegraph/releases/download/v1.6.5/codegraph-linux-x64.tar.gz"
+            },
+            "arm64": {
+              "sha256": "e8835b97ef8b1b95c06ef15682d6a7c3465350fefc9d3a447c2a52da1f05247f",
+              "url": "https://github.com/colbymchenry/codegraph/releases/download/v1.6.5/codegraph-linux-arm64.tar.gz"
+            }
+          },
+          "added": "2026-11-29"
         }
       }
     },
@@ -1672,12 +1724,25 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "1.29.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "c8e8f2b51819b8b58603d38419898a610b9e571182a3344afe5e728004c62609",
+              "url": "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.29.0/cargo-binstall-x86_64-unknown-linux-musl.tgz"
+            },
+            "arm64": {
+              "sha256": "0c68315ba8b896fdcade22d1b570466a5c0f042bf16f7ca7f45a1cec6b47157f",
+              "url": "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.29.0/cargo-binstall-aarch64-unknown-linux-musl.tgz"
+            }
+          },
+          "added": "2026-11-29"
         }
       }
     }
   },
   "metadata": {
-    "generated": "2026-11-25T04:25:40Z",
+    "generated": "2026-11-29T09:45:31Z",
     "description": "Pinned checksums for language runtime downloads",
     "note": "This file is automatically updated by check-versions.sh and should grow over time. Old checksums are never deleted to strengthen security for older versions and enable reproducible builds."
   }

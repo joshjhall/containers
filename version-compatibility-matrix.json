@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-11-25T05:12:25Z",
+  "last_updated": "2026-11-29T09:45:31Z",
   "base_images": [
     {
       "name": "debian:12-slim",
@@ -46,7 +46,7 @@
       "deprecated": []
     },
     "rust": {
-      "current": "1.100.0",
+      "current": "1.100.1",
       "supported": [
         "1.80.0",
         "1.81.0",
