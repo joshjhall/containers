@@ -5,11 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.23.2] - 2026-11-29
+
+### Build
+
+- Document luggage-builder's containers-db git fetch (#1786)
+
+### Fixed
+
+- Honour RC_SNIPPET_LIB only under TEST_MODE=1 (#1779)
+- Resolve check-author-identity helper through symlinks (#1781)
+- Fail closed on non-NotFound stat in ensure_no_symlink (#1780)
+- Fail closed when R_VERSION isn't published on CRAN (#1784)
+- Disable commit signing for test scratch repos (#1790)
+
+### Miscellaneous
+
+- Update compatibility matrix for v4.23.1 (#1777)
+
+### Testing
+
+- Cover setup-gh/glab default rc-snippet helper lookup (#1782)
+- Cover rc_remove_block mktemp-failure path (#1785)
+- Split #1533 identity cases out of setup-git suite (#1788)
+- Behavioural check that stibbons test spawns stay hermetic (#1792)
+
 ## [4.23.1] - 2026-11-25
 
 ### Documentation
 
 - Add MD076 list-item spacing for rumdl 0.3.5 (#1774)
+
+### Fixed
+
+- Layer a tracked override placeholder into compose (#1775)
+
+### Miscellaneous
+
+- Automated version updates to v4.23.1
 
 ## [4.23.0] - 2026-11-18
 
@@ -2995,6 +3028,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix prettier and markdownlint formatting in README
 - Format TLS documentation files
 
+[4.23.2]: https://github.com/joshjhall/containers/compare/v4.23.1...v4.23.2
 [4.23.1]: https://github.com/joshjhall/containers/compare/v4.23.0...v4.23.1
 [4.23.0]: https://github.com/joshjhall/containers/compare/v4.22.2...v4.23.0
 [4.22.2]: https://github.com/joshjhall/containers/compare/v4.22.1...v4.22.2
