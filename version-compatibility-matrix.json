@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-11-29T09:45:31Z",
+  "last_updated": "2026-11-29T10:25:35Z",
   "base_images": [
     {
       "name": "debian:12-slim",
@@ -66,7 +66,8 @@
         "1.98.1",
         "1.99.0",
         "1.99.1",
-        "1.100.0"
+        "1.100.0",
+        "1.100.1"
       ],
       "deprecated": []
     },
@@ -163,7 +164,7 @@
       "base_image": "debian:13-slim",
       "versions": {},
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z",
+      "tested_at": "2026-11-29T10:25:35Z",
       "notes": "Base system only, no language runtimes"
     },
     {
@@ -173,7 +174,7 @@
         "python": "3.15.2"
       },
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z"
+      "tested_at": "2026-11-29T10:25:35Z"
     },
     {
       "variant": "node-dev",
@@ -182,24 +183,24 @@
         "node": "22"
       },
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z"
+      "tested_at": "2026-11-29T10:25:35Z"
     },
     {
       "variant": "rust-golang",
       "base_image": "debian:13-slim",
       "versions": {
-        "rust": "1.100.0",
+        "rust": "1.100.1",
         "go": "1.27.4"
       },
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z"
+      "tested_at": "2026-11-29T10:25:35Z"
     },
     {
       "variant": "cloud-ops",
       "base_image": "debian:13-slim",
       "versions": {},
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z",
+      "tested_at": "2026-11-29T10:25:35Z",
       "notes": "Docker, Kubernetes, Terraform, AWS CLI"
     },
     {
@@ -208,11 +209,11 @@
       "versions": {
         "python": "3.15.2",
         "node": "22",
-        "rust": "1.100.0",
+        "rust": "1.100.1",
         "go": "1.27.4"
       },
       "status": "passing",
-      "tested_at": "2026-11-25T05:12:25Z"
+      "tested_at": "2026-11-29T10:25:35Z"
     }
   ]
 }
