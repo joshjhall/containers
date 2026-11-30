@@ -87,5 +87,22 @@ test_${arg_name}_drift() {
     run_test "test_${arg_name}_drift" "No drift: ${arg_name} (Dockerfile vs ${feature_script})"
 done
 
+# version-compatibility-matrix.json `r.current` must track the Dockerfile ARG.
+# auto-patch rewrites it from `ARG R_VERSION` (.github/workflows/auto-patch.yml),
+# so a hand-edit to either side that skips the other is drift (#1666, #1783).
+MATRIX_FILE="$PROJECT_ROOT/version-compatibility-matrix.json"
+
+test_R_VERSION_matrix_drift() {
+    local dockerfile_val matrix_val
+    dockerfile_val="$(get_dockerfile_version 'R_VERSION')"
+    matrix_val="$(command jq -r '.language_versions.r.current // empty' "$MATRIX_FILE")"
+
+    assert_not_empty "$dockerfile_val" "Dockerfile declares ARG R_VERSION"
+    assert_not_empty "$matrix_val" "matrix declares language_versions.r.current"
+    assert_equals "$dockerfile_val" "$matrix_val" \
+        "R_VERSION: Dockerfile ARG ($dockerfile_val) must match matrix r.current ($matrix_val)"
+}
+run_test test_R_VERSION_matrix_drift "No drift: R_VERSION (Dockerfile vs version-compatibility-matrix.json)"
+
 # Generate report
 generate_report

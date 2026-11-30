@@ -35,6 +35,10 @@ source /tmp/build-scripts/base/retry-utils.sh
 source /tmp/build-scripts/base/version-validation.sh
 source /tmp/build-scripts/base/cache-utils.sh
 
+# Fail-closed keyring / pin / installed-version checks, unit-tested in
+# tests/unit/features/r.sh without Docker (#1783)
+source /tmp/build-scripts/features/lib/r/cran-checks.sh
+
 # ============================================================================
 # Version Configuration
 # ============================================================================
@@ -137,8 +141,8 @@ fi
 # extra keys must fail too, not just a missing/empty/wrong-key keyring.
 # Primary-key fingerprints only: an fpr record directly after a `pub` record.
 _r_key_fingerprints=$(gpg --show-keys --with-colons "${R_KEYRING}" 2>/dev/null |
-    command awk -F: '$1 == "pub" {want = 1; next} $1 == "fpr" && want {print $10; want = 0}' || true)
-if [ "$_r_key_fingerprints" != "${R_CRAN_KEY_FINGERPRINT}" ]; then
+    r_primary_fingerprints || true)
+if ! r_keyring_holds_only "${R_CRAN_KEY_FINGERPRINT}" "$_r_key_fingerprints"; then
     log_error "R repository keyring must hold exactly key ${R_CRAN_KEY_FINGERPRINT}; found: ${_r_key_fingerprints:-<none>}"
     log_feature_end
     exit 1
@@ -164,8 +168,8 @@ apt_update
 log_message "Installing R ${R_VERSION} from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT})..."
 
 _r_available=$(apt-cache madison r-base-core 2>/dev/null |
-    command awk -F'|' '{gsub(/ /, "", $2); print $2}' || true)
-if ! printf '%s\n' "$_r_available" | command grep -q "^${R_VERSION//./\\.}-"; then
+    r_madison_versions || true)
+if ! r_version_published "${R_VERSION}" "$_r_available"; then
     log_error "R_VERSION=${R_VERSION} is not published for ${VERSION_CODENAME} in ${VERSION_CODENAME}-cran${R_VERSION_SHORT}"
     log_error "Available r-base-core versions: $(printf '%s' "${_r_available:-<none>}" | command tr '\n' ' ')"
     log_error "Pin R_VERSION to an available version (see docs/reference/versions.md)"
@@ -367,14 +371,11 @@ _r_version_line=$(/usr/local/bin/R --version 2>&1) || {
 }
 _r_version_line=${_r_version_line%%$'\n'*}
 log_message "Installed: ${_r_version_line}"
-case "$_r_version_line" in
-    "R version ${R_VERSION} "*) ;;
-    *)
-        log_error "Installed R does not match R_VERSION=${R_VERSION}: ${_r_version_line}"
-        log_feature_end
-        exit 1
-        ;;
-esac
+if ! r_version_line_matches "${R_VERSION}" "$_r_version_line"; then
+    log_error "Installed R does not match R_VERSION=${R_VERSION}: ${_r_version_line}"
+    log_feature_end
+    exit 1
+fi
 
 log_command "Checking Rscript version" \
     /usr/local/bin/Rscript --version
