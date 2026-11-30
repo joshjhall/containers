@@ -364,6 +364,12 @@ mod tests {
             let e = spawn_error("gh", &Error::from(kind));
             assert!(!e.transient, "{kind:?}: {e}");
             assert_eq!(e.status, None);
+            if kind == ErrorKind::NotFound {
+                assert!(e.message.contains("not found on PATH"), "{e}");
+            } else {
+                assert!(e.message.starts_with("failed to run `gh`: "), "{kind:?}: {e}");
+                assert!(!e.message.contains("not found on PATH"), "{kind:?}: {e}");
+            }
         }
     }
 
