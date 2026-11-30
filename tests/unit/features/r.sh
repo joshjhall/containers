@@ -1025,6 +1025,57 @@ test_all_cran_suffix_not_substring_of_upstream() {
         "a revision without CRAN's ~<codename>cran. suffix fails"
 }
 
+# _run_cleanup <CLEANUP_BUILD_DEPS> — run r.sh's own production-cleanup block
+# (`if [ "${CLEANUP_BUILD_DEPS}" = "true" ]` through its `fi`) with apt-get
+# and apt-mark stubbed to print their argv, one call per line
+_run_cleanup() {
+    local sandbox
+    sandbox=$(command mktemp -d)
+    command sed -n '/^if \[ "\${CLEANUP_BUILD_DEPS}" = "true" \]; then$/,/^fi$/p' \
+        "$SOURCE_FILE" >"$sandbox/cleanup.sh"
+    bash -c '
+        set -euo pipefail
+        log_message() { :; }
+        log_command() { shift; "$@"; }
+        apt-get() { printf "apt-get %s\n" "$*"; }
+        apt-mark() { printf "apt-mark %s\n" "$*"; }
+        CLEANUP_BUILD_DEPS="$1"
+        source "$2"
+    ' _ "$1" "$sandbox/cleanup.sh"
+    command rm -rf "$sandbox"
+}
+
+test_cleanup_purges_r_base_dev() {
+    local out words
+    out=$(_run_cleanup true)
+    # One argv word per line of the purge call, so a match is a whole package
+    # name, never a fragment of another
+    words=$(command sed -n 's/^apt-get remove --purge -y //p' <<<"$out" | command tr ' ' '\n')
+    assert_equals "yes" \
+        "$(command grep -qx 'r-base-dev' <<<"$words" && echo yes || echo no)" \
+        "production cleanup purges r-base-dev explicitly"
+    assert_equals "yes" \
+        "$(command grep -qx 'libcurl4-openssl-dev' <<<"$words" && echo yes || echo no)" \
+        "production cleanup purges the -dev libs r-base-dev depends on"
+    # Runtime libs survive the cascade only because they are marked manual
+    # BEFORE the purge, and the orphan sweep runs AFTER it
+    local order
+    order=$(command awk '
+        /^apt-mark manual / && / libcurl4 / && / libssl3$/ {m = NR}
+        /^apt-get remove --purge -y / {p = NR}
+        /^apt-get autoremove -y$/ {a = NR}
+        END {print ((m && p && a && m < p && p < a) ? "ok" : "bad:" m "/" p "/" a)}
+    ' <<<"$out")
+    assert_equals "ok" "$order" \
+        "runtime libs marked manual, then purge, then autoremove"
+    assert_equals "" "$(_run_cleanup false)" \
+        "dev builds (CLEANUP_BUILD_DEPS=false) purge nothing"
+    # The comment must match the image: no claim that r-base-dev is kept
+    assert_file_not_contains "$SOURCE_FILE" \
+        '[Kk]eep.*r-base-dev\|r-base-dev.*\(kept\|retained\)' \
+        "r.sh no longer claims r-base-dev is kept"
+}
+
 run_test test_script_exists_and_executable "Script exists and is executable"
 run_test test_uses_strict_mode "Uses set -euo pipefail"
 run_test test_sources_feature_header "Sources feature-header.sh"
@@ -1036,6 +1087,7 @@ run_test test_sources_cache_utils "Sources cache-utils.sh"
 run_test test_version_validation "Version validation (validate_r_version)"
 run_test test_cran_repository_setup "CRAN repository setup"
 run_test test_apt_packages "APT packages (r-base, r-base-dev)"
+run_test test_cleanup_purges_r_base_dev "Production cleanup purges r-base-dev deliberately (#1836)"
 run_test test_cache_directory "Cache directory (/cache/r, R_LIBS_USER)"
 run_test test_bashrc_config "Bashrc config (40-r.sh)"
 run_test test_renviron_site_configuration "Renviron.site configuration"

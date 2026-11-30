@@ -317,11 +317,15 @@ if [ "${CLEANUP_BUILD_DEPS}" = "true" ]; then
         libcairo2 \
         libssl3 2>/dev/null || true
 
-    # Remove build dependencies for R package compilation
-    # Note: We keep r-base-dev as some R packages may need it at runtime
-    # We also keep ca-certificates, wget, gnupg, and dirmngr for runtime operations
+    # Remove build dependencies for R package compilation, r-base-dev included:
+    # it Depends on these -dev libs, so purging them would cascade it away
+    # anyway — list it so the purge is deliberate (#1836). Production images
+    # install R packages as PPM binaries, which need no compiler; builds that
+    # compile from source (INCLUDE_R_DEV / INCLUDE_DEV_TOOLS) skip this block.
+    # We keep ca-certificates, wget, gnupg, and dirmngr for runtime operations
     log_command "Removing R package build dependencies" \
         apt-get remove --purge -y \
+        r-base-dev \
         libcurl4-openssl-dev \
         libssl-dev \
         libxml2-dev \
