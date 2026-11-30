@@ -403,7 +403,9 @@ _resolve_via_setup() {
                  command_not_found_handle() { printf "%s\n" "$1" >>"$nf"; return 127; }
                  . "$1"
                  ANTHROPIC_TOKEN_FILE="$2/anthropic-auth-token"
-                 if command grep -q /dev/shm <<<"$(declare -f _store_anthropic_token is_claude_authenticated)"; then
+                 [ "$ANTHROPIC_TOKEN_FILE" = "$2/anthropic-auth-token" ] || { echo unsafe-token-path; exit 1; }
+                 if command grep -q /dev/shm <<<"$(declare -f _store_anthropic_token _read_anthropic_token \
+                     _has_anthropic_token is_claude_authenticated)"; then
                      echo unsafe-token-path; exit 1
                  fi
                  if is_claude_authenticated; then echo resolved; else echo skipped; fi
