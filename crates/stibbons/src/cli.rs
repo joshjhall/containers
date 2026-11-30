@@ -188,6 +188,11 @@ pub enum StandardsCommand {
         #[arg(long, value_name = "PLATFORMS", value_delimiter = ',')]
         ci: Option<Vec<String>>,
 
+        /// Editor configs to generate (comma-separated: `vscode`, `zed`, or
+        /// `none` for neither). Default: the previous selection, else both.
+        #[arg(long, value_name = "IDES", value_delimiter = ',')]
+        ide: Option<Vec<String>>,
+
         /// Overwrite locally modified or accepted files.
         #[arg(long)]
         force: bool,

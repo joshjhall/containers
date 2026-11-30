@@ -41,7 +41,7 @@ fn run_standards(command: StandardsCommand) -> Result<SetupOutcome, Box<dyn std:
     let root = std::env::current_dir()?;
     let mut out = std::io::stdout();
     match command {
-        StandardsCommand::Init { lang, ci, force, dry_run, templates } => {
+        StandardsCommand::Init { lang, ci, ide, force, dry_run, templates } => {
             // Only consult the remote when it can matter: no --ci given.
             let origin_ci = if ci.is_none() { labels::detect_origin_platform() } else { None }.map(
                 |p| match p {
@@ -54,6 +54,7 @@ fn run_standards(command: StandardsCommand) -> Result<SetupOutcome, Box<dyn std:
                 langs: lang,
                 ci,
                 origin_ci,
+                ide,
                 force,
                 dry_run,
                 templates: Templates::from_flag(templates.templates_dir),

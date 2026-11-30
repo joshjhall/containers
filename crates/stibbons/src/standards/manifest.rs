@@ -3,7 +3,7 @@
 //! The format is owned by containers-db (`baseline/templates/README.md`): one
 //! row per line, four or five tab-separated columns `target slice when source
 //! [mode]`. Keep a row when its slice is `core` or selected **and** its `when`
-//! is `always` or names a selected CI platform; then each distinct target, in
+//! is `always` or names a selected CI platform (`ci=…`) or IDE (`ide=…`); then each distinct target, in
 //! first-appearance order, is the concatenation of its kept rows' sources in
 //! manifest order. A target ending in `.sh` is executable. Nothing else — no
 //! substitution, no newline fix-up — so this renderer and containers-db's
@@ -60,11 +60,61 @@ impl fmt::Display for Ci {
     }
 }
 
+/// An editor/IDE a manifest row can be conditioned on (`ide=…`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ide {
+    /// Visual Studio Code (`.vscode/`).
+    VsCode,
+    /// Zed (`.zed/`).
+    Zed,
+}
+
+impl Ide {
+    /// Every IDE, in flag order: the default selection, as in `render.sh`.
+    pub const ALL: [Self; 2] = [Self::VsCode, Self::Zed];
+
+    /// Parse an `--ide` value (`vscode` or `zed`; `none` is handled by the
+    /// caller, since it names no IDE).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "vscode" => Some(Self::VsCode),
+            "zed" => Some(Self::Zed),
+            _ => None,
+        }
+    }
+
+    /// The flag/manifest spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::VsCode => "vscode",
+            Self::Zed => "zed",
+        }
+    }
+}
+
+impl fmt::Display for Ide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// When a manifest row applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum When {
     Always,
     Ci(Ci),
+    Ide(Ide),
+}
+
+/// The platforms a render selects, beside its language slices.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Targets {
+    /// Selected CI platforms (`ci=…` rows).
+    pub ci: BTreeSet<Ci>,
+    /// Selected IDEs (`ide=…` rows); empty selects none.
+    pub ide: BTreeSet<Ide>,
 }
 
 /// How a target is written and checked (the manifest's optional 5th column).
@@ -183,10 +233,12 @@ impl Manifest {
                 "always" => When::Always,
                 "ci=github" => When::Ci(Ci::GitHub),
                 "ci=gitlab" => When::Ci(Ci::GitLab),
+                "ide=vscode" => When::Ide(Ide::VsCode),
+                "ide=zed" => When::Ide(Ide::Zed),
                 other => {
                     return Err(format!(
                         "manifest line {n}: unknown when '{other}' \
-                         (known: always ci=github ci=gitlab)"
+                         (known: always ci=github ci=gitlab ide=vscode ide=zed)"
                     ));
                 }
             };
@@ -228,8 +280,8 @@ impl Manifest {
         self.rows.iter().filter(|r| r.slice != CORE_SLICE).map(|r| r.slice.clone()).collect()
     }
 
-    /// Render the targets for the selected language `slices` and CI platforms,
-    /// in first-appearance order.
+    /// Render the targets for the selected language `slices` and CI/IDE
+    /// `targets`, in first-appearance order.
     ///
     /// # Errors
     ///
@@ -239,7 +291,7 @@ impl Manifest {
     pub fn render(
         &self,
         slices: &BTreeSet<String>,
-        ci: &BTreeSet<Ci>,
+        targets: &Targets,
         sources: &dyn SourceReader,
     ) -> Result<Vec<RenderedFile>, String> {
         let known = self.language_slices();
@@ -254,7 +306,8 @@ impl Manifest {
             let slice_ok = row.slice == CORE_SLICE || slices.contains(&row.slice);
             let when_ok = match row.when {
                 When::Always => true,
-                When::Ci(c) => ci.contains(&c),
+                When::Ci(c) => targets.ci.contains(&c),
+                When::Ide(i) => targets.ide.contains(&i),
             };
             if !(slice_ok && when_ok) {
                 continue;
@@ -345,6 +398,9 @@ mod tests {
             ("shell/frag", "shell\n"),
             ("python/frag", "python\n"),
             ("core/run.sh", "#!/bin/sh\n"),
+            ("core/vs", "vs\n"),
+            ("shell/vs", "shell-vs\n"),
+            ("core/zed", "zed\n"),
         ]))
     }
 
@@ -356,16 +412,25 @@ mod tests {
         ci-gh\tcore\tci=github\tcore/gh\n\
         ci-gl\tcore\tci=gitlab\tcore/gl\n\
         \n\
-        bin/run.sh\tcore\talways\tcore/run.sh\n";
+        bin/run.sh\tcore\talways\tcore/run.sh\n\
+        .vscode/settings.json\tcore\tide=vscode\tcore/vs\n\
+        .vscode/settings.json\tshell\tide=vscode\tshell/vs\n\
+        .zed/settings.json\tcore\tide=zed\tcore/zed\n";
 
     fn set(items: &[&str]) -> BTreeSet<String> {
         items.iter().map(|s| (*s).to_string()).collect()
     }
 
-    fn render(slices: &[&str], ci: &[Ci]) -> Vec<RenderedFile> {
+    fn render_with(slices: &[&str], ci: &[Ci], ide: &[Ide]) -> Vec<RenderedFile> {
         let src = sources();
         let m = Manifest::parse(MANIFEST, &src).unwrap();
-        m.render(&set(slices), &ci.iter().copied().collect(), &src).unwrap()
+        let targets =
+            Targets { ci: ci.iter().copied().collect(), ide: ide.iter().copied().collect() };
+        m.render(&set(slices), &targets, &src).unwrap()
+    }
+
+    fn render(slices: &[&str], ci: &[Ci]) -> Vec<RenderedFile> {
+        render_with(slices, ci, &[])
     }
 
     #[test]
@@ -394,6 +459,33 @@ mod tests {
     }
 
     #[test]
+    fn ide_rows_follow_selected_ides() {
+        let targets = |ide: &[Ide]| -> Vec<String> {
+            render_with(&[], &[], ide).into_iter().map(|f| f.target).collect()
+        };
+        assert_eq!(
+            targets(&Ide::ALL),
+            ["lint", "bin/run.sh", ".vscode/settings.json", ".zed/settings.json"]
+        );
+        assert_eq!(targets(&[Ide::Zed]), ["lint", "bin/run.sh", ".zed/settings.json"]);
+        assert_eq!(targets(&[Ide::VsCode]), ["lint", "bin/run.sh", ".vscode/settings.json"]);
+        assert_eq!(targets(&[]), ["lint", "bin/run.sh"]);
+    }
+
+    #[test]
+    fn ide_rows_also_need_their_slice() {
+        let vs = |slices: &[&str]| {
+            render_with(slices, &[], &[Ide::VsCode])
+                .into_iter()
+                .find(|f| f.target == ".vscode/settings.json")
+                .unwrap()
+                .content
+        };
+        assert_eq!(vs(&[]), b"vs\n");
+        assert_eq!(vs(&["shell"]), b"vs\nshell-vs\n");
+    }
+
+    #[test]
     fn only_sh_targets_are_executable() {
         let out = render(&[], &[]);
         let exec: Vec<&str> =
@@ -411,7 +503,7 @@ mod tests {
     fn unknown_slice_is_rejected() {
         let src = sources();
         let m = Manifest::parse(MANIFEST, &src).unwrap();
-        let err = m.render(&set(&["rust"]), &BTreeSet::new(), &src).unwrap_err();
+        let err = m.render(&set(&["rust"]), &Targets::default(), &src).unwrap_err();
         assert!(err.contains("unknown slice 'rust'"), "{err}");
     }
 
@@ -437,6 +529,8 @@ mod tests {
             ("a/../../x\tcore\talways\tcore/head\n", "relative path inside the repo"),
             ("..\tcore\talways\tcore/head\n", "relative path inside the repo"),
             ("a\tcore\tci=jenkins\tcore/head\n", "unknown when 'ci=jenkins'"),
+            ("a\tcore\tide=emacs\tcore/head\n", "line 1: unknown when 'ide=emacs'"),
+            ("a\tcore\tide=\tcore/head\n", "line 1: unknown when 'ide='"),
             ("a\tcore\talways\tcore/nope\n", "source not found: core/nope"),
             ("a\tcore\talways\t../outside\n", "source must be a relative path"),
             ("# only comments\n", "no rows"),
@@ -456,7 +550,7 @@ mod tests {
     fn modes_render_once_concatenated_and_link_as_its_text() {
         let src = sources();
         let m = Manifest::parse(MODES, &src).unwrap();
-        let out = m.render(&set(&["shell"]), &BTreeSet::new(), &src).unwrap();
+        let out = m.render(&set(&["shell"]), &Targets::default(), &src).unwrap();
         let get = |t: &str| out.iter().find(|f| f.target == t).unwrap();
         assert_eq!(get("doc").mode, Mode::Once);
         assert_eq!(get("doc").content, b"head\nshell\n");
@@ -493,7 +587,7 @@ mod tests {
             ),
         ] {
             let m = Manifest::parse(text, &src).unwrap();
-            let err = m.render(&set(slices), &BTreeSet::new(), &src).unwrap_err();
+            let err = m.render(&set(slices), &Targets::default(), &src).unwrap_err();
             assert!(err.contains(want), "{text:?}: expected `{want}` in `{err}`");
         }
     }
@@ -506,7 +600,7 @@ mod tests {
             &src,
         )
         .unwrap();
-        let out = m.render(&BTreeSet::new(), &BTreeSet::new(), &src).unwrap();
+        let out = m.render(&BTreeSet::new(), &Targets::default(), &src).unwrap();
         assert!(out[0].executable, "a once *.sh is still executable");
         assert!(!out[1].executable, "a link is never chmodded");
     }
@@ -524,5 +618,14 @@ mod tests {
             assert_eq!(Ci::parse(ci.as_str()), Some(ci));
         }
         assert_eq!(Ci::parse("jenkins"), None);
+    }
+
+    #[test]
+    fn ide_parse_round_trips() {
+        for ide in Ide::ALL {
+            assert_eq!(Ide::parse(ide.as_str()), Some(ide));
+        }
+        assert_eq!(Ide::parse("none"), None);
+        assert_eq!(Ide::parse("emacs"), None);
     }
 }

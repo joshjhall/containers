@@ -43,6 +43,13 @@ pub struct StandardsState {
     /// Selected CI platforms.
     #[serde(default)]
     pub ci: Vec<String>,
+    /// Selected IDEs (`vscode`, `zed`); `Some([])` is an explicit `--ide none`.
+    /// `None` — a state file written before #1764, when the baseline had no
+    /// editor files — means the default, every IDE, exactly as a fresh `init`
+    /// without `--ide` would pick. Additive, so the schema version is
+    /// unchanged; `init` always writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide: Option<Vec<String>>,
     /// Target → SHA-256 of the bytes stibbons last wrote.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
@@ -149,6 +156,7 @@ mod tests {
         s.snapshot = "a2c04c8c22c71a73ba8e9b206db1c3ba1e712e24".into();
         s.slices = vec!["python".into(), "shell".into()];
         s.ci = vec!["github".into()];
+        s.ide = Some(vec!["zed".into()]);
         s.files.insert("justfile".into(), "abc".into());
         s.accepted.insert("ruff.toml".into(), "def".into());
         s.save(tmp.path()).unwrap();
@@ -196,6 +204,21 @@ mod tests {
         s.save(tmp.path()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("snapshot"), "{text}");
+    }
+
+    /// `--ide none` (an empty list) survives a save/load as `Some([])`, distinct
+    /// from a missing key.
+    #[test]
+    fn empty_ide_selection_round_trips_distinct_from_absent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(STATE_FILE);
+        let mut s = StandardsState::new();
+        s.ide = Some(Vec::new());
+        s.save(tmp.path()).unwrap();
+        assert_eq!(StandardsState::load(&path).unwrap().unwrap().ide, Some(Vec::new()));
+
+        std::fs::write(&path, "version: 1\nslices: [shell]\nci: [github]\n").unwrap();
+        assert_eq!(StandardsState::load(&path).unwrap().unwrap().ide, None);
     }
 
     #[test]
