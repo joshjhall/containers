@@ -21,6 +21,13 @@
 #                                     the complete edited content is kept at
 #                                     $RC_REMOVE_BLOCK_KEPT so the caller can
 #                                     warn (never deleted on this path).
+#   rc_remove_block_report FILE TEXT WHAT INFO_FN WARN_FN
+#                             - rc_remove_block, then report the outcome
+#                               through the caller's own logger functions:
+#                               0 -> INFO_FN "removed WHAT from FILE"; 2 ->
+#                               WARN_FN naming the kept copy and a restore
+#                               command; 1 -> silent. Always returns 0 (a
+#                               failed migration never fails the caller).
 
 [ -n "${_RC_SNIPPET_LOADED:-}" ] && return 0
 _RC_SNIPPET_LOADED=1
@@ -61,4 +68,14 @@ rc_remove_block() {
     fi
     command rm -f "$tmp"
     return "$removed"
+}
+
+rc_remove_block_report() {
+    local rc="$1" text="$2" what="$3" info="$4" warn="$5" st=0
+    rc_remove_block "$rc" "$text" || st=$?
+    case "$st" in
+        0) "$info" "removed $what from $rc" ;;
+        2) "$warn" "could not rewrite $rc while removing the $what; its full edited content is saved at ${RC_REMOVE_BLOCK_KEPT} — restore it with: cp '${RC_REMOVE_BLOCK_KEPT}' '$rc'" ;;
+    esac
+    return 0
 }

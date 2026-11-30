@@ -162,7 +162,10 @@ BASHRC
 # without the helper degrades to a no-op. RC_SNIPPET_LIB overrides the path
 # ONLY under TEST_MODE=1 (exported by tests/framework.sh) — the helper is
 # sourced in a process holding the forge token, so production runs never
-# load code from an env-named path (#1749).
+# load code from an env-named path (#1749). The status->message mapping is
+# shared (rc_remove_block_report, #1752); this lookup stays per-caller because
+# it runs before the helper is loaded and is anchored on this script's
+# BASH_SOURCE.
 _remove_legacy_snippet() {
     local lib="" cand
     if [ "${TEST_MODE:-}" = "1" ]; then lib="${RC_SNIPPET_LIB:-}"; fi
@@ -175,12 +178,9 @@ _remove_legacy_snippet() {
     [ -n "$lib" ] && [ -f "$lib" ] || return 0
     # shellcheck source=/dev/null
     . "$lib"
-    local st=0
-    rc_remove_block "$1" "$_LEGACY_SNIPPET" || st=$?
-    case "$st" in
-        0) _info "removed pre-#1711 token snippet from $1" ;;
-        2) _warn "could not rewrite $1 while removing the pre-#1711 token snippet; its full edited content is saved at ${RC_REMOVE_BLOCK_KEPT} — restore it with: cp '${RC_REMOVE_BLOCK_KEPT}' '$1'" ;;
-    esac
+    # An older helper without the report function degrades to a no-op too.
+    declare -F rc_remove_block_report >/dev/null || return 0
+    rc_remove_block_report "$1" "$_LEGACY_SNIPPET" "pre-#1711 token snippet" _info _warn
     return 0
 }
 

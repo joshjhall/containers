@@ -826,6 +826,54 @@ HOSTILE
 
 run_test_with_setup test_glab_legacy_snippet_override_ignored_without_test_mode "#1749: RC_SNIPPET_LIB ignored outside TEST_MODE"
 
+# #1752: an older helper that predates rc_remove_block_report must degrade to
+# a no-op. The stub defines only rc_remove_block, and drops a marker if it is
+# called: the guard must return before anything touches the rc file.
+test_glab_legacy_snippet_older_helper_without_report_is_noop() {
+    _write_glab_legacy_rc
+    command cat >"$TEST_TEMP_DIR/old-rc-snippet.sh" <<OLD
+: >"$TEST_TEMP_DIR/old.sourced"
+rc_remove_block() { : >"$TEST_TEMP_DIR/old.called"; return 0; }
+OLD
+    local rc=0 output
+    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$TEST_TEMP_DIR/old-rc-snippet.sh") || rc=$?
+    assert_equals "0" "$rc" "setup-glab succeeds with a helper lacking rc_remove_block_report"
+    assert_file_exists "$TEST_TEMP_DIR/old.sourced" "The older helper was the one sourced"
+    assert_file_not_exists "$TEST_TEMP_DIR/old.called" "The guard returns before rc_remove_block runs"
+    assert_not_contains "$output" "command not found" "The missing report function is never invoked"
+    assert_not_contains "$output" "removed pre-#1711" "Nothing is reported removed"
+    assert_file_contains "$TEST_HOME/.bashrc" "^before$" "The rc file keeps its surrounding content"
+}
+
+run_test_with_setup test_glab_legacy_snippet_older_helper_without_report_is_noop "#1752: older helper without the report function is a no-op"
+
+# #1752: setup-glab passes its loggers to rc_remove_block_report in the right
+# order. Asserts the exact prefixes: a swapped _info/_warn would still print
+# "removed ..." / "could not rewrite ...", just under the wrong prefix.
+test_glab_legacy_snippet_report_uses_matching_loggers() {
+    local lib="$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh" output
+    _write_glab_legacy_rc
+    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$lib") || true
+    assert_contains "$output" "[setup-glab] removed pre-#1711 token snippet from" \
+        "A removal is logged through _info (plain prefix)"
+    assert_not_contains "$output" "WARN: removed pre-#1711" "A removal is never logged as a warning"
+
+    _write_glab_legacy_rc
+    command mkdir -p "$TEST_TEMP_DIR/catstub"
+    command cat >"$TEST_TEMP_DIR/catstub/cat" <<'STUB'
+#!/bin/sh
+case "$1" in *.bashrc.??????) exit 1 ;; esac
+exec /bin/cat "$@"
+STUB
+    command chmod +x "$TEST_TEMP_DIR/catstub/cat"
+    output=$(_run_setup_glab_authed PATH="$TEST_TEMP_DIR/catstub:$TEST_TEMP_DIR/bin:$PATH" \
+        TEST_MODE=1 RC_SNIPPET_LIB="$lib") || true
+    assert_contains "$output" "[setup-glab] WARN: could not rewrite" \
+        "A failed copy-back is logged through _warn (WARN: prefix)"
+}
+
+run_test_with_setup test_glab_legacy_snippet_report_uses_matching_loggers "#1752: removal goes to _info, copy-back failure to _warn"
+
 # ---------------------------------------------------------------------------
 # #1750: the default (production) helper lookup — sibling, then /opt — with
 # RC_SNIPPET_LIB unset and TEST_MODE off. The dev/CI image ships a real
