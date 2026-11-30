@@ -236,7 +236,50 @@ _cran_version() {
     ' _ "$CHECKS_FILE" "$1" "$2" "$TRIXIE_SUITE" "$CRAN_URL"
 }
 
+# _require_dpkg — return 0 when dpkg is on PATH. Otherwise record a verdict
+# and return 1 so the caller can `|| return 0`: SKIP on a dev host without dpkg
+# (e.g. macOS), but FAIL under CI, where a skip would silently drop the
+# dpkg-ordering guard these tests exist for (#1840).
+_require_dpkg() {
+    command -v dpkg >/dev/null 2>&1 && return 0
+    if [ "${CI:-}" = "true" ]; then
+        fail_test "dpkg not available under CI: the dpkg-ordering tests cannot run"
+    else
+        skip_test "dpkg not available"
+    fi
+    return 1
+}
+
+test_require_dpkg_verdicts() {
+    # The guard itself, with dpkg hidden behind an empty PATH. Each case runs
+    # in a subshell so its skip/fail verdict never reaches this test's counters.
+    local empty out
+    empty=$(command mktemp -d)
+    out=$(
+        PATH="$empty" CI=true TEST_STATUS=""
+        _require_dpkg >/dev/null
+        printf 'rc=%s status=%s' "$?" "$TEST_STATUS"
+    )
+    assert_equals "rc=1 status=failed" "$out" "no dpkg under CI=true: FAIL, not a silent skip"
+    out=$(
+        PATH="$empty" CI="" TEST_STATUS=""
+        _require_dpkg >/dev/null
+        printf 'rc=%s status=%s' "$?" "$TEST_STATUS"
+    )
+    assert_equals "rc=1 status=skipped" "$out" "no dpkg outside CI: SKIP"
+    command rm -rf "$empty"
+    if command -v dpkg >/dev/null 2>&1; then
+        out=$(
+            CI=true TEST_STATUS=""
+            _require_dpkg >/dev/null
+            printf 'rc=%s status=%s' "$?" "$TEST_STATUS"
+        )
+        assert_equals "rc=0 status=" "$out" "dpkg present: no verdict recorded, test proceeds"
+    fi
+}
+
 test_cran_version_prefers_cran_over_debian_main() {
+    _require_dpkg || return 0
     # Both origins carry upstream 4.5.0; Debian's 4.5.0-3 sorts higher, so an
     # `=4.5.0-*` glob would install it. The exact CRAN version must win.
     local both="$MADISON_TRIXIE
@@ -248,6 +291,7 @@ test_cran_version_prefers_cran_over_debian_main() {
 }
 
 test_cran_version_highest_revision() {
+    _require_dpkg || return 0
     # Neither order may decide the answer: madison lists highest first, so a
     # dropped `sort -V` would pick the first line in one order and the last in
     # the other. -10 vs -9 also defeats a plain lexical sort.
@@ -261,6 +305,7 @@ test_cran_version_highest_revision() {
 }
 
 test_cran_version_near_miss() {
+    _require_dpkg || return 0
     # Same anchor and literal-dot rules as r_version_published: 14.5.3-1 sorts
     # above 4.5.3-1, so a lost `^` anchor would install the wrong R
     local near=" r-base-core | 14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
@@ -274,6 +319,7 @@ test_cran_version_near_miss() {
 }
 
 test_cran_version_dpkg_ordering() {
+    _require_dpkg || return 0
     # apt ranks with dpkg rules, and so must the helper. These are pairs where
     # GNU `sort -V` disagrees with dpkg: an epoch outranks any epoch-less
     # revision, and a letter outranks a digit after `~trixiecran.`
@@ -312,6 +358,9 @@ test_cran_version_without_dpkg_fails() {
 }
 
 test_cran_version_absent_fails() {
+    # Without dpkg r_cran_version_for fails closed, so "fail" would pass
+    # for the wrong reason
+    _require_dpkg || return 0
     assert_equals "fail" "$(_cran_version 4.5.0 "$MADISON_TRIXIE")" \
         "Debian-main-only 4.5.0 resolves to no CRAN version"
     assert_equals "fail" "$(_cran_version 4.6.2 "$MADISON_TRIXIE")" \
@@ -354,6 +403,7 @@ test_version_listed_matching_passes() {
 }
 
 test_version_listed_binnmu_mismatch_fails() {
+    _require_dpkg || return 0
     # The #1835 scenario end to end: r-base-core carries a +b1 binNMU that
     # r_cran_version_for picks; arch:all r-base-dev has only the plain build
     local core resolved
@@ -546,6 +596,7 @@ run_test test_pin_published_under_pipefail "Pin: published version passes under 
 run_test test_pin_empty_madison_fails "Pin: empty madison fails"
 run_test test_pin_debian_main_only_fails "Pin: Debian-main-only 4.5.0 fails"
 run_test test_pin_epoch_published "Pin: epoch versions match on upstream version"
+run_test test_require_dpkg_verdicts "CRAN version: dpkg guard skips locally, fails under CI"
 run_test test_cran_version_prefers_cran_over_debian_main "CRAN version: CRAN wins over Debian main"
 run_test test_cran_version_highest_revision "CRAN version: highest revision chosen"
 run_test test_cran_version_near_miss "CRAN version: near-miss versions do not match 4.5.3"
