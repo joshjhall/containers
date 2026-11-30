@@ -184,12 +184,24 @@ test_r_sh_sources_cran_checks() {
     assert_file_contains "$SOURCE_FILE" \
         "source /tmp/build-scripts/features/lib/r/cran-checks.sh" \
         "r.sh sources the cran-checks helper"
-    assert_file_contains "$SOURCE_FILE" 'r_keyring_holds_only "${R_CRAN_KEY_FINGERPRINT}"' \
-        "r.sh gates the keyring on r_keyring_holds_only"
-    assert_file_contains "$SOURCE_FILE" 'r_version_published "${R_VERSION}"' \
-        "r.sh gates the pin on r_version_published"
-    assert_file_contains "$SOURCE_FILE" 'r_version_line_matches "${R_VERSION}"' \
-        "r.sh gates the installed version on r_version_line_matches"
+    # Whole guard lines, so the OBSERVED value (second argument) is pinned
+    # too — a constant or unassigned variable there would gate nothing
+    assert_file_contains "$SOURCE_FILE" \
+        '^if ! r_keyring_holds_only "\${R_CRAN_KEY_FINGERPRINT}" "\$_r_key_fingerprints"; then$' \
+        "r.sh gates the keyring on r_keyring_holds_only over the parsed keyring"
+    assert_file_contains "$SOURCE_FILE" \
+        '^if ! r_version_published "\${R_VERSION}" "\$_r_available"; then$' \
+        "r.sh gates the pin on r_version_published over the madison listing"
+    assert_file_contains "$SOURCE_FILE" \
+        '^if ! r_version_line_matches "\${R_VERSION}" "\$_r_version_line"; then$' \
+        "r.sh gates the installed version on r_version_line_matches over R --version"
+    # ...and each observed variable is assigned from its tool just before
+    assert_file_contains "$SOURCE_FILE" \
+        '^_r_key_fingerprints=\$(gpg --show-keys --with-colons "\${R_KEYRING}" 2>/dev/null |$' \
+        "r.sh captures the keyring listing into _r_key_fingerprints"
+    assert_file_contains "$SOURCE_FILE" \
+        '^_r_available=\$(apt-cache madison r-base-core 2>/dev/null |$' \
+        "r.sh captures the madison listing into _r_available"
     # The parsers too — otherwise an inline awk copy could drift while the
     # parser tests below keep passing against code the build no longer runs
     assert_file_contains "$SOURCE_FILE" '^    r_primary_fingerprints || true)$' \
