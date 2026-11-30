@@ -587,8 +587,11 @@ _assert_op_absent_cases() {
         command cp "$TEST_TEMP_DIR/bin/op" "$no_op_path/op"
         _reset_op_gate_scratch
         assert_equals "resolved" \
-            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok)" \
+            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok \
+                OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
             "$who: control (OP_USABLE_LIB=${lib##*/}): restricted PATH + op stub resolves"
+        assert_equals "$CLAUDE_OP_BASE_URL_VALUE" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+            "$who: control (OP_USABLE_LIB=${lib##*/}): base-URL read works on the restricted PATH"
         command rm -f "$no_op_path/op"
 
         _reset_op_gate_scratch
