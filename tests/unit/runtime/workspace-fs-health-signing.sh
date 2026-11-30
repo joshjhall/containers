@@ -126,11 +126,13 @@ CHILD_COMMIT_BODY='
     /bin/bash -c '\''/usr/bin/echo "child_count=${GIT_CONFIG_COUNT:-unset}"'"$COMMIT_BODY"\'' </dev/null
 '
 
-# Write a scratch copy of the helper to $MUTANT_HELPER with every
-# tf_disable_git_signing call stubbed out, and assert (in the caller's shell,
-# not a $(...) subshell) that the mutation really removed them. The tracked
-# helper is never modified.
+# Write a scratch copy of the helper to $MUTANT_HELPER with the
+# tf_disable_git_signing call(s) stubbed out, and assert (in the caller's shell,
+# not a $(...) subshell) that the mutation really removed them. $1 selects
+# which: "all" (default) strips both, "teardown" strips only the one inside
+# teardown(). The tracked helper is never modified.
 _make_mutant_helper() {
+    local mode="${1:-all}"
     # Mirror the tests/framework/helpers/ depth so the helper's
     # ../../../lib/runtime resolution of FS_HEALTH_SCRIPT finds a directory.
     MUTANT_HELPER="$TEST_TEMP_DIR/mutant/tests/framework/helpers/workspace-fs-health.sh"
@@ -138,9 +140,16 @@ _make_mutant_helper() {
     local calls before
     before=$(command grep -cE '^ *tf_disable_git_signing$' "$FS_HEALTH_HELPER" || true)
     assert_equals "2" "$before" "tracked helper must call tf_disable_git_signing in setup and teardown"
-    command sed 's/^\( *\)tf_disable_git_signing$/\1:/' "$FS_HEALTH_HELPER" >"$MUTANT_HELPER"
-    calls=$(command grep -cE '^ *tf_disable_git_signing$' "$MUTANT_HELPER" || true)
-    assert_equals "0" "$calls" "mutant helper must contain no tf_disable_git_signing call"
+    if [ "$mode" = teardown ]; then
+        command sed '/^teardown() {$/,/^}$/ s/^\( *\)tf_disable_git_signing$/\1:/' \
+            "$FS_HEALTH_HELPER" >"$MUTANT_HELPER"
+        calls=$(command grep -cE '^ *tf_disable_git_signing$' "$MUTANT_HELPER" || true)
+        assert_equals "1" "$calls" "teardown mutant must keep only setup()'s call"
+    else
+        command sed 's/^\( *\)tf_disable_git_signing$/\1:/' "$FS_HEALTH_HELPER" >"$MUTANT_HELPER"
+        calls=$(command grep -cE '^ *tf_disable_git_signing$' "$MUTANT_HELPER" || true)
+        assert_equals "0" "$calls" "mutant helper must contain no tf_disable_git_signing call"
+    fi
 }
 
 test_setup_reapplies_only_the_override() {
@@ -181,18 +190,21 @@ test_child_bash_commit_after_setup_is_unsigned() {
     assert_contains "$out" "tagsig=absent" "annotated tag must be unsigned"
 }
 
+# Run teardown(), report the env it leaves, then commit in a fresh repo
+# (teardown() removed the fixture repo) so the override is proven effective,
+# not merely present as a string.
+TEARDOWN_BODY='
+    teardown
+    /usr/bin/echo "post_teardown_count=${GIT_CONFIG_COUNT:-unset}"
+    /usr/bin/echo "post_teardown_params=|${GIT_CONFIG_PARAMETERS:-}|"
+    /usr/bin/git init -q "$HOME/after-teardown" && cd "$HOME/after-teardown" || exit 9
+    /usr/bin/git config user.email t@example.com && /usr/bin/git config user.name T
+'"$COMMIT_BODY"
+
 test_teardown_reapplies_the_override() {
     _prepare_hostile
     local out
-    out=$(_run_after_setup '
-        teardown
-        /usr/bin/echo "post_teardown_count=${GIT_CONFIG_COUNT:-unset}"
-        /usr/bin/echo "post_teardown_params=|${GIT_CONFIG_PARAMETERS:-}|"
-        # teardown() removed the fixture repo; commit in a fresh one so the
-        # override is proven effective, not merely present as a string.
-        /usr/bin/git init -q "$HOME/after-teardown" && cd "$HOME/after-teardown" || exit 9
-        /usr/bin/git config user.email t@example.com && /usr/bin/git config user.name T
-    '"$COMMIT_BODY")
+    out=$(_run_after_setup "$TEARDOWN_BODY")
     assert_contains "$out" "post_teardown_count=unset" "teardown() must still clear GIT_CONFIG_COUNT"
     assert_contains "$out" "post_teardown_params=|$NOSIGN|" \
         "teardown() must leave the signing-off override in place"
@@ -229,11 +241,28 @@ test_mutation_child_bash_commit_fails() {
         "the commit must fail because the stub SIGNER refused, not for an unrelated reason"
 }
 
+# Teardown's own mutation control: with only teardown()'s re-apply removed,
+# setup() still applies the override but the post-teardown commit must fail on
+# the stub signer. Proves the teardown case discriminates on its own call.
+test_mutation_teardown_only_commit_fails() {
+    _prepare_hostile
+    local out
+    _make_mutant_helper teardown
+    out=$(_run_after_setup "$TEARDOWN_BODY" "$MUTANT_HELPER")
+    assert_contains "$out" "post_setup_params=|$NOSIGN|" "control: mutant setup() must still apply the override"
+    assert_contains "$out" "post_teardown_params=||" "mutant teardown() must leave no override"
+    assert_contains "$out" "commit_rc=fail" \
+        "without teardown()'s re-apply the failing signer must break the post-teardown commit"
+    assert_contains "$out" "stub signer refused" \
+        "the commit must fail because the stub SIGNER refused, not for an unrelated reason"
+}
+
 run_test test_setup_reapplies_only_the_override "setup() clears inherited git env but re-applies the signing override"
 run_test test_commit_after_setup_is_unsigned "commit after setup() is unsigned under a hostile signing env"
 run_test test_child_bash_commit_after_setup_is_unsigned "child-bash commit after setup() is unsigned despite BASH_ENV"
 run_test test_teardown_reapplies_the_override "teardown() re-applies the signing override"
 run_test test_mutation_in_process_commit_fails "mutation: helper without the re-apply breaks the in-process commit"
 run_test test_mutation_child_bash_commit_fails "mutation: helper without the re-apply breaks the child-bash commit"
+run_test test_mutation_teardown_only_commit_fails "mutation: teardown() without its re-apply breaks the post-teardown commit"
 
 generate_report
