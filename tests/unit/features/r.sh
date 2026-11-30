@@ -206,12 +206,58 @@ test_r_sh_sources_cran_checks() {
     # parser tests below keep passing against code the build no longer runs
     assert_file_contains "$SOURCE_FILE" '^    r_primary_fingerprints || true)$' \
         "r.sh parses the keyring through r_primary_fingerprints"
-    assert_file_contains "$SOURCE_FILE" '^    r_madison_versions || true)$' \
-        "r.sh parses madison output through r_madison_versions"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    r_madison_versions "\${R_CRAN_SUITE}" "\${R_CRAN_REPO_URL}" || true)$' \
+        "r.sh parses madison output through r_madison_versions, filtered to the configured source"
     assert_file_not_contains "$SOURCE_FILE" "awk -F:" \
         "r.sh has no inline gpg --with-colons awk parser"
     assert_file_not_contains "$SOURCE_FILE" "awk -F'|'" \
         "r.sh has no inline madison awk parser"
+}
+
+test_r_sh_cran_source_single_definition() {
+    # The madison filter and the apt source must name the SAME url + suite —
+    # a filter that drifts from the configured source drops every row (build
+    # fails closed) or, worse, matches a source r.sh never configured (#1824)
+    assert_file_contains "$SOURCE_FILE" \
+        '^R_CRAN_REPO_URL="https://cloud\.r-project\.org/bin/linux/debian"$' \
+        "r.sh defines the CRAN repository URL once"
+    assert_file_contains "$SOURCE_FILE" \
+        '^R_CRAN_SUITE="\${VERSION_CODENAME}-cran\${R_VERSION_SHORT}/"$' \
+        "r.sh defines the CRAN suite once"
+    assert_file_contains "$SOURCE_FILE" \
+        'r-project-archive-keyring\.gpg\] \${R_CRAN_REPO_URL} \${R_CRAN_SUITE}'"'"' > /etc/apt/sources\.list\.d/r-cran\.list' \
+        "r-cran.list is written from R_CRAN_REPO_URL and R_CRAN_SUITE"
+}
+
+test_r_sh_installs_exact_cran_version() {
+    # An `=${R_VERSION}-*` glob lets apt pick Debian main's higher-sorting
+    # revision of the same upstream version (#1824): every R package must be
+    # pinned to the exact CRAN version resolved from the filtered listing
+    assert_file_contains "$SOURCE_FILE" \
+        '^if ! _r_cran_version=\$(r_cran_version_for "\${R_VERSION}" "\$_r_available"); then$' \
+        "r.sh resolves the exact CRAN version from the filtered madison listing"
+    # ...behind its own fail-closed guard, so a resolver that ever disagrees
+    # with r_version_published logs and exits 1 instead of installing `pkg=`
+    local verdict
+    verdict=$(command awk '
+        /^if ! _r_cran_version=\$\(r_cran_version_for / {inblk = 1; next}
+        inblk && /^[[:space:]]+exit 1$/ {found = 1}
+        inblk && /^fi$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+        END {print ((blocks == 1 && ok == 1) ? "ok" : "bad:" blocks "/" ok)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh exits 1 when the exact CRAN version cannot be resolved"
+    local pkg
+    for pkg in r-base-core r-base-dev r-recommended; do
+        assert_file_contains "$SOURCE_FILE" \
+            '^    '"$pkg"'="\${_r_cran_version}"\( \\\)\{0,1\}$' \
+            "r.sh installs ${pkg} at the exact CRAN version"
+    done
+    assert_file_not_contains "$SOURCE_FILE" '=\${R_VERSION}-\*' \
+        "r.sh installs no R package through an =\${R_VERSION}-* glob"
+    assert_file_not_contains "$SOURCE_FILE" '="\${R_VERSION}-\*"' \
+        "r.sh installs no R package through a quoted =\${R_VERSION}-* glob"
 }
 
 test_r_sh_guards_exit_nonzero() {
@@ -312,6 +358,10 @@ test_empty_expected_never_matches() {
         "empty expected fingerprint/version never passes a guard"
 }
 
+# The source r.sh configures for trixie; the helpers filter madison to it
+CRAN_URL="https://cloud.r-project.org/bin/linux/debian"
+TRIXIE_SUITE="trixie-cran40/"
+
 # Canned `apt-cache madison r-base-core` output for trixie-cran40
 MADISON_TRIXIE=" r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
  r-base-core | 4.5.2-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
@@ -321,18 +371,62 @@ MADISON_TRIXIE=" r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.or
 _pin_verdict() {
     bash -c '
         source "$1"
-        avail=$(printf "%s\n" "$3" | r_madison_versions)
+        avail=$(printf "%s\n" "$3" | r_madison_versions "$4" "$5")
         if r_version_published "$2" "$avail"; then echo pass; else echo fail; fi
-    ' _ "$CHECKS_FILE" "$1" "$2"
+    ' _ "$CHECKS_FILE" "$1" "$2" "$TRIXIE_SUITE" "$CRAN_URL"
+}
+
+# _madison <suite> <url> <madison-text> — r_madison_versions output
+_madison() {
+    bash -c 'source "$1"; printf "%s\n" "$4" | r_madison_versions "$2" "$3"' \
+        _ "$CHECKS_FILE" "$1" "$2" "$3"
 }
 
 test_madison_versions_parse() {
     # Blank and pipe-less notice lines must not leak through as empty versions
     local got
-    got=$(bash -c 'source "$1"; printf "%s\n" "$2" | r_madison_versions' \
-        _ "$CHECKS_FILE" $'N: Unable to locate package r-base-core\n\n'"$MADISON_TRIXIE")
-    assert_equals $'4.5.3-1~trixiecran.0\n4.5.2-1~trixiecran.0\n4.5.0-3' "$got" \
-        "r_madison_versions extracts the space-stripped version column"
+    got=$(_madison "$TRIXIE_SUITE" "$CRAN_URL" \
+        $'N: Unable to locate package r-base-core\n\n'"$MADISON_TRIXIE")
+    assert_equals $'4.5.3-1~trixiecran.0\n4.5.2-1~trixiecran.0' "$got" \
+        "r_madison_versions extracts the space-stripped version column of CRAN rows only"
+}
+
+test_madison_versions_only_configured_source() {
+    # Only the configured URL + suite counts: not Debian main or backports, not
+    # another codename's CRAN suite, not a third-party repo reusing CRAN's suite
+    # name, not "-cran<N>/" in a mirror's URL path, not "-cran" in the version
+    local listing
+    listing=" r-base-core | 4.4.1-1 | http://deb.debian.org/debian trixie-backports/main amd64 Packages
+ r-base-core | 4.4.2-1 | https://cran.example.org/debian trixie/main amd64 Packages
+ r-base-core | 4.4.3-1~x-cran40/ | http://deb.debian.org/debian trixie/main amd64 Packages
+ r-base-core | 4.4.4-1 | http://mirror.example.org/debian-cran40/ trixie/main amd64 Packages
+ r-base-core | 4.4.5-1~trixiecran.0 | https://r.example.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4.5.3-1~bookwormcran.0 | https://cloud.r-project.org/bin/linux/debian bookworm-cran40/ Packages
+ r-base-core | 4.4.6-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran35/ Packages"
+    assert_equals "4.5.3-1~trixiecran.0" "$(_madison "$TRIXIE_SUITE" "$CRAN_URL" "$listing")" \
+        "trixie: only the cloud.r-project.org trixie-cran40 row survives"
+    # bookworm too: the same helper serves both supported codenames
+    assert_equals "4.5.3-1~bookwormcran.0" "$(_madison "bookworm-cran40/" "$CRAN_URL" "$listing")" \
+        "bookworm: only the cloud.r-project.org bookworm-cran40 row survives"
+}
+
+test_madison_versions_empty_source_drops_all() {
+    # No configured suite or URL must mean nothing is published, never "any"
+    assert_equals "" "$(_madison "" "$CRAN_URL" "$MADISON_TRIXIE")" \
+        "empty suite filters out every row"
+    assert_equals "" "$(_madison "$TRIXIE_SUITE" "" "$MADISON_TRIXIE")" \
+        "empty repository URL filters out every row"
+}
+
+test_pin_epoch_published() {
+    # An epoch does not change the upstream version: 1:4.5.3-1 IS 4.5.3
+    local epoch=" r-base-core | 1:4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local epoch_near=" r-base-core | 1:14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "pass" "$(_pin_verdict 4.5.3 "$epoch")" \
+        "1:4.5.3-1~trixiecran.0 publishes 4.5.3"
+    assert_equals "fail" "$(_pin_verdict 4.5.3 "$epoch_near")" \
+        "1:14.5.3-1~trixiecran.0 does not publish 4.5.3"
 }
 
 test_pin_present_passes() {
@@ -366,6 +460,108 @@ test_pin_published_under_pipefail() {
     ' _ "$CHECKS_FILE")
     assert_equals "pass" "$got" \
         "published pin on the first of 20000 lines passes under pipefail"
+}
+
+test_pin_debian_main_only_fails() {
+    # MADISON_TRIXIE lists 4.5.0-3 from trixie/main only — Debian's own build,
+    # which the #1666 fail-closed policy forbids installing (#1824)
+    assert_equals "fail" "$(_pin_verdict 4.5.0 "$MADISON_TRIXIE")" \
+        "4.5.0 published only by Debian main fails the CRAN pin check"
+}
+
+# _cran_version <version> <madison-text> — the exact version r.sh would install,
+# or "fail" when the helper fails
+_cran_version() {
+    bash -c '
+        set -euo pipefail
+        source "$1"
+        avail=$(printf "%s\n" "$3" | r_madison_versions "$4" "$5")
+        r_cran_version_for "$2" "$avail" || echo fail
+    ' _ "$CHECKS_FILE" "$1" "$2" "$TRIXIE_SUITE" "$CRAN_URL"
+}
+
+test_cran_version_prefers_cran_over_debian_main() {
+    # Both origins carry upstream 4.5.0; Debian's 4.5.0-3 sorts higher, so an
+    # `=4.5.0-*` glob would install it. The exact CRAN version must win.
+    local both="$MADISON_TRIXIE
+ r-base-core | 4.5.0-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "4.5.0-1~trixiecran.0" "$(_cran_version 4.5.0 "$both")" \
+        "4.5.0 resolves to CRAN's 4.5.0-1~trixiecran.0, not Debian's 4.5.0-3"
+    assert_equals "4.5.3-1~trixiecran.0" "$(_cran_version 4.5.3 "$MADISON_TRIXIE")" \
+        "4.5.3 resolves to 4.5.3-1~trixiecran.0"
+}
+
+test_cran_version_highest_revision() {
+    # Neither order may decide the answer: madison lists highest first, so a
+    # dropped `sort -V` would pick the first line in one order and the last in
+    # the other. -10 vs -9 also defeats a plain lexical sort.
+    local r9=" r-base-core | 4.5.3-9~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local r10=" r-base-core | 4.5.3-10~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local r30=" r-base-core | 4.5.30-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "4.5.3-10~trixiecran.0" "$(_cran_version 4.5.3 "$r30"$'\n'"$r10"$'\n'"$r9")" \
+        "highest revision 4.5.3-10 chosen from a highest-first listing; 4.5.30 never matches"
+    assert_equals "4.5.3-10~trixiecran.0" "$(_cran_version 4.5.3 "$r9"$'\n'"$r10"$'\n'"$r30")" \
+        "highest revision 4.5.3-10 chosen from a lowest-first listing"
+}
+
+test_cran_version_near_miss() {
+    # Same anchor and literal-dot rules as r_version_published: 14.5.3-1 sorts
+    # above 4.5.3-1, so a lost `^` anchor would install the wrong R
+    local near=" r-base-core | 14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4x5x3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4.5.3.1-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "fail" "$(_cran_version 4.5.3 "$near")" \
+        "4.5.3 resolves to none of 14.5.3-1, 4x5x3-1, 4.5.3.1-1"
+    assert_equals "4.5.3-1~trixiecran.0" "$(_cran_version 4.5.3 "$near
+ r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages")" \
+        "with near misses present, 4.5.3 resolves to exactly 4.5.3-1~trixiecran.0"
+}
+
+test_cran_version_dpkg_ordering() {
+    # apt ranks with dpkg rules, and so must the helper. These are pairs where
+    # GNU `sort -V` disagrees with dpkg: an epoch outranks any epoch-less
+    # revision, and a letter outranks a digit after `~trixiecran.`
+    local row=" r-base-core | %s | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local epoch plain letter digit
+    # shellcheck disable=SC2059
+    {
+        epoch=$(printf "$row" "1:4.5.3-1~trixiecran.0")
+        plain=$(printf "$row" "4.5.3-2~trixiecran.0")
+        letter=$(printf "$row" "4.5.3-1~trixiecran.a")
+        digit=$(printf "$row" "4.5.3-1~trixiecran.0")
+    }
+    assert_equals "1:4.5.3-1~trixiecran.0" "$(_cran_version 4.5.3 "$plain"$'\n'"$epoch")" \
+        "epoch 1:4.5.3-1 outranks 4.5.3-2 (sort -V picks 4.5.3-2)"
+    assert_equals "1:4.5.3-1~trixiecran.0" "$(_cran_version 4.5.3 "$epoch"$'\n'"$plain")" \
+        "epoch wins in either listing order"
+    assert_equals "4.5.3-1~trixiecran.a" "$(_cran_version 4.5.3 "$digit"$'\n'"$letter")" \
+        "~trixiecran.a outranks ~trixiecran.0 (sort -V picks .0)"
+    assert_equals "4.5.3-1~trixiecran.a" "$(_cran_version 4.5.3 "$letter"$'\n'"$digit")" \
+        "letter revision wins in either listing order"
+}
+
+test_cran_version_without_dpkg_fails() {
+    # No dpkg means no apt-faithful ordering: fail closed rather than guess
+    local bin got
+    bin=$(command mktemp -d)
+    command ln -s "$(command -v grep)" "$bin/grep"
+    # BASH_ENV unset: an /etc/bash_env would rebuild PATH and re-find dpkg
+    got=$(BASH_ENV='' PATH="$bin" /bin/bash -c '
+        source "$1"
+        r_cran_version_for 4.5.3 "4.5.3-1~trixiecran.0" || echo fail
+    ' _ "$CHECKS_FILE")
+    command rm -rf "$bin"
+    assert_equals "fail" "$got" \
+        "r_cran_version_for fails closed when dpkg is not on PATH"
+}
+
+test_cran_version_absent_fails() {
+    assert_equals "fail" "$(_cran_version 4.5.0 "$MADISON_TRIXIE")" \
+        "Debian-main-only 4.5.0 resolves to no CRAN version"
+    assert_equals "fail" "$(_cran_version 4.6.2 "$MADISON_TRIXIE")" \
+        "unpublished 4.6.2 resolves to no CRAN version"
+    assert_equals "fail" "$(_cran_version "" "$MADISON_TRIXIE")" \
+        "empty version resolves to no CRAN version"
 }
 
 test_pin_empty_madison_fails() {
@@ -419,6 +615,8 @@ run_test test_rprofile_cran_fallback "Rprofile.site CRAN fallback"
 
 run_test test_r_sh_sources_cran_checks "r.sh sources and calls the cran-checks helper"
 run_test test_r_sh_guards_exit_nonzero "r.sh guard blocks exit 1 on a failed check"
+run_test test_r_sh_cran_source_single_definition "r.sh defines the CRAN url + suite once for source and filter"
+run_test test_r_sh_installs_exact_cran_version "r.sh installs the exact CRAN version, no glob"
 run_test test_r_sh_cran_key_fingerprint "Test fixture fingerprint matches r.sh pin"
 run_test test_keyring_correct_key_passes "Keyring: exactly the CRAN key passes"
 run_test test_keyring_wrong_key_fails "Keyring: wrong key fails"
@@ -429,11 +627,21 @@ run_test test_keyring_subkey_only_fails "Keyring: CRAN fingerprint as subkey onl
 run_test test_keyring_fpr_not_directly_after_pub_fails "Keyring: fpr not directly after pub is ignored"
 run_test test_empty_expected_never_matches "Empty expected value never passes a guard"
 run_test test_madison_versions_parse "Madison: version column parse"
+run_test test_madison_versions_only_configured_source "Madison: only the configured CRAN source counts"
+run_test test_madison_versions_empty_source_drops_all "Madison: empty suite/url publishes nothing"
 run_test test_pin_present_passes "Pin: 4.5.3 published passes"
 run_test test_pin_absent_fails "Pin: 4.6.2 unpublished fails"
 run_test test_pin_near_miss_fails "Pin: near-miss versions do not match 4.5.3"
 run_test test_pin_published_under_pipefail "Pin: published version passes under pipefail"
 run_test test_pin_empty_madison_fails "Pin: empty madison fails"
+run_test test_pin_debian_main_only_fails "Pin: Debian-main-only 4.5.0 fails"
+run_test test_pin_epoch_published "Pin: epoch versions match on upstream version"
+run_test test_cran_version_prefers_cran_over_debian_main "CRAN version: CRAN wins over Debian main"
+run_test test_cran_version_highest_revision "CRAN version: highest revision chosen"
+run_test test_cran_version_near_miss "CRAN version: near-miss versions do not match 4.5.3"
+run_test test_cran_version_dpkg_ordering "CRAN version: dpkg ordering, not sort -V"
+run_test test_cran_version_without_dpkg_fails "CRAN version: fails closed without dpkg"
+run_test test_cran_version_absent_fails "CRAN version: absent version fails"
 run_test test_installed_version_line "Installed R --version line matches pin"
 
 generate_report
