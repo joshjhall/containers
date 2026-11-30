@@ -62,13 +62,18 @@ teardown() {
 }
 
 # Kill a background holder and its children. The `sleep` inside each holder is
-# a CHILD that inherits the held fd, so it goes first (see release_lock). A no-op
-# for an empty or already-dead PID.
+# a CHILD that inherits the held fd, so it goes first (see release_lock). The
+# parent is SIGSTOPped before its children are collected: flock takes the lock
+# before forking its child, so a running parent could fork between `pkill -P`
+# and `kill` and leave that late child holding the fd. A stopped process cannot
+# fork; TERM is then delivered on CONT. A no-op for an empty or dead PID.
 reap_holder() {
     local pid="${1:-}"
     [ -n "$pid" ] || return 0
+    command kill -STOP "$pid" 2>/dev/null || true
     command pkill -P "$pid" 2>/dev/null || true
-    command kill "$pid" 2>/dev/null || true
+    command kill -TERM "$pid" 2>/dev/null || true
+    command kill -CONT "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
 }
 
