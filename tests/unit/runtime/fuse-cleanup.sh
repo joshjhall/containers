@@ -610,36 +610,43 @@ test_setup_uses_per_test_lock() {
 }
 
 test_fallback_sweeps_while_default_lock_held() {
-    # The observed failure, reproduced on purpose: hold the real default lock
-    # from another process, then run the fallback-root case unchanged. Against
-    # the pre-#1806 suite this fails exactly as the pre-push flake did.
-    local default_lock="/etc/container/lock/fuse-cleanup.lock"
+    # The observed failure, reproduced hermetically: run the fallback-root case
+    # unchanged against a scratch copy of the script whose DEFAULT lock path is
+    # rewritten to a lock this test holds. Any invocation that falls through to
+    # the default hits the held lock, skips its walk, and fails exactly as the
+    # pre-push flake did. The real host-wide lock is never touched, so parallel
+    # suite runs and a live boot sweep cannot interfere with each other.
     if ! command -v flock >/dev/null 2>&1; then
         skip_test "flock not available on this host"
         return
     fi
-    if ! { : >>"$default_lock"; } 2>/dev/null; then
-        # No openable default lock means the script degrades to sweeping
-        # unlocked, so there is no contention to reproduce here.
-        skip_test "default lock $default_lock not openable on this host"
+
+    local held_default="$TEST_TEMP_DIR/held-default.lock"
+    local script_copy="$TEST_TEMP_DIR/fuse-cleanup-copy.sh"
+    command sed "s#/etc/container/lock/fuse-cleanup.lock#$held_default#" \
+        "$SOURCE_FILE" >"$script_copy"
+    if ! command grep -qF -- "$held_default" "$script_copy"; then
+        fail_test "default lock path not found in $SOURCE_FILE — rewrite is a no-op"
         return
     fi
 
     local holder
-    hold_lock "$default_lock"
+    hold_lock "$held_default"
     holder="$LOCK_HOLDER_PID"
 
     # Prove the contention is real before trusting a pass: if the hold did not
     # take, this case would pass for the wrong reason.
-    if flock -n "$default_lock" -c true 2>/dev/null; then
-        release_lock "$holder" "$default_lock"
-        fail_test "could not hold $default_lock — contention not reproduced"
+    if flock -n "$held_default" -c true 2>/dev/null; then
+        release_lock "$holder" "$held_default"
+        fail_test "could not hold $held_default — contention not reproduced"
         return
     fi
 
+    # Dynamic scoping: the callee's "$SOURCE_FILE" resolves to the copy.
+    local SOURCE_FILE="$script_copy"
     test_fallback_root_is_used
 
-    release_lock "$holder" "$default_lock"
+    release_lock "$holder" "$held_default"
 }
 
 test_default_lock_path_is_documented_one() {
