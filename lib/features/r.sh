@@ -220,13 +220,22 @@ apt_install \
 # Fail closed if any installed R package came from outside CRAN — e.g. the
 # origin pin above stopped matching and r-recommended's r-cran-* deps fell back
 # to Debian main's higher-sorting revisions (#1834).
+# dpkg-query exits non-zero when any pattern matches nothing, so its status
+# alone is not a verdict; the helper fails closed on empty output, and the
+# captured stderr says why when that happens.
+_r_dpkg_err=$(mktemp)
 _r_pkg_status=$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Version}\n' \
-    'r-base*' 'r-cran-*' r-recommended 2>/dev/null || true)
+    'r-base*' 'r-cran-*' r-recommended 2>"$_r_dpkg_err") || true
 if ! _r_non_cran=$(r_packages_all_cran "${VERSION_CODENAME}" <<<"$_r_pkg_status"); then
     log_error "R packages not installed from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT}): $(printf '%s' "${_r_non_cran:-<no installed R packages found>}" | command tr '\n' ' ')"
+    if [ -s "$_r_dpkg_err" ]; then
+        log_error "dpkg-query: $(command tr '\n' ' ' <"$_r_dpkg_err")"
+    fi
+    command rm -f "$_r_dpkg_err"
     log_feature_end
     exit 1
 fi
+command rm -f "$_r_dpkg_err"
 log_message "All installed R packages are CRAN builds"
 
 # ============================================================================

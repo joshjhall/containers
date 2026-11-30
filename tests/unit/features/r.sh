@@ -627,15 +627,16 @@ test_r_sh_pins_cran_origin() {
     assert_file_contains "$SOURCE_FILE" \
         "printf 'Package: r-base\* r-cran-\* r-recommended\\\\nPin: origin %s\\\\nPin-Priority: 600\\\\n' '\${R_CRAN_HOST}' > /etc/apt/preferences.d/r-cran" \
         "r.sh pins r-base*, r-cran-* and r-recommended to the CRAN host at 600"
-    # The pinned host must be derived from the one configured repo URL
+    # The pinned host must be derived from the repo URL r.sh actually
+    # configures: evaluate r.sh's own R_CRAN_REPO_URL and R_CRAN_HOST lines, so
+    # a changed host or a dropped https:// scheme cannot pass against a copy
     local host
     host=$(bash -c '
-        R_CRAN_REPO_URL="https://cloud.r-project.org/bin/linux/debian"
-        eval "$(command grep -E "^R_CRAN_HOST=" "$1")"
-        printf "%s" "$R_CRAN_HOST"
+        eval "$(command grep -E "^R_CRAN_(REPO_URL|HOST)=" "$1")"
+        printf "%s|%s" "$R_CRAN_REPO_URL" "$R_CRAN_HOST"
     ' _ "$SOURCE_FILE")
-    assert_equals "cloud.r-project.org" "$host" \
-        "R_CRAN_HOST is the hostname of R_CRAN_REPO_URL"
+    assert_equals "https://cloud.r-project.org/bin/linux/debian|cloud.r-project.org" "$host" \
+        "R_CRAN_HOST is the bare hostname of r.sh's R_CRAN_REPO_URL"
     # The pin must exist before the apt_update that resolves the R install
     local order
     order=$(command awk '
@@ -648,6 +649,15 @@ test_r_sh_pins_cran_origin() {
 }
 
 test_r_sh_guards_cran_origin() {
+    # The canned rows below are only realistic if r.sh queries exactly this
+    # format and these packages — dropping 'r-cran-*' would silently stop
+    # checking r-recommended's deps
+    assert_file_contains "$SOURCE_FILE" \
+        '^_r_pkg_status=\$(dpkg-query -W -f='"'"'\${db:Status-Abbrev}|\${Package}|\${Version}\\n'"'"' \\$' \
+        "r.sh queries dpkg for status|package|version rows"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    '"'"'r-base\*'"'"' '"'"'r-cran-\*'"'"' r-recommended 2>"\$_r_dpkg_err") || true$' \
+        "r.sh queries r-base*, r-cran-* and r-recommended"
     assert_file_contains "$SOURCE_FILE" \
         '^if ! _r_non_cran=\$(r_packages_all_cran "\${VERSION_CODENAME}" <<<"\$_r_pkg_status"); then$' \
         "r.sh checks installed R packages are CRAN builds"
