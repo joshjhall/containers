@@ -1,8 +1,9 @@
 # stibbons setup standards
 
 `stibbons setup standards` applies the repo baseline (git hooks, linter
-configs, justfile, test runner, tool installer, GitHub or GitLab CI, and
-starter docs and platform files) to any repository and reports when it drifts. The baseline is containers-db's
+configs, justfile, test runner, tool installer, GitHub or GitLab CI, editor
+settings for VS Code and Zed, and starter docs and platform files) to any
+repository and reports when it drifts. The baseline is containers-db's
 repo-baseline scaffold (`baseline/templates/`). This command is its
 deterministic, non-LLM renderer: for the same selection it writes the same
 bytes as containers-db's reference `render.sh`.
@@ -14,6 +15,7 @@ No devcontainer or `.igor.yml` is required.
 ```bash
 stibbons setup standards init                   # detect languages + CI, write the baseline
 stibbons setup standards init --lang shell,python --ci github,gitlab
+stibbons setup standards init --ide zed         # editor configs for Zed only (`none`: neither)
 stibbons setup standards init --dry-run         # show the plan, write nothing
 stibbons setup standards init --force           # also overwrite locally edited files
 stibbons setup standards check                  # exit 1 on drift (CI-usable)
@@ -38,6 +40,14 @@ they are pinned).
 - **CI** (`--ci`): `github`, `gitlab`, or both. If you don't pass `--ci`, `init`
   reuses the previous selection. Otherwise it uses the host of the `origin`
   remote, and falls back to `github`.
+- **Editors** (`--ide`): `vscode`, `zed`, both (`vscode,zed`), or `none`. The
+  editor rows write `.vscode/settings.json`, `.vscode/extensions.json` and
+  `.zed/settings.json`. If you don't pass `--ide`, `init` reuses the previous
+  selection, and otherwise selects both, as `render.sh` does. A state file
+  written before stibbons supported `--ide` has no `ide` key. It is read as
+  both: after the upgrade, `check` reports the editor files as missing, like
+  any other file the baseline gained since your last `init`, and `init` creates
+  them. To skip them, run `init --ide none`.
 
 ## State and drift
 
@@ -108,7 +118,7 @@ cargo test -p stibbons
 ```
 
 The manifest format is containers-db's contract (`baseline/templates/README.md`):
-rows filtered by slice and CI, concatenated per target in manifest order,
+rows filtered by slice, CI and IDE, concatenated per target in manifest order,
 `*.sh` targets made executable, and the `once` and `link` modes above.
 `matches_baseline_render_sh` in `crates/stibbons/tests/standards_templates.rs`
 checks that stibbons writes the same bytes and links as containers-db's

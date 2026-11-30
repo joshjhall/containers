@@ -37,7 +37,7 @@ use containers_common::generate::hash_bytes;
 pub use accept::accept;
 use accept::classify_all;
 use fsutil::{ensure_no_symlink, exists_no_follow, read_if_exists};
-use manifest::{Ci, Manifest, Mode, RenderedFile};
+use manifest::{Ci, Ide, Manifest, Mode, RenderedFile, Targets};
 use state::{STATE_FILE, StandardsState};
 pub use templates::Templates;
 pub use write::error_chain;
@@ -55,6 +55,9 @@ pub struct InitOptions {
     /// CI platform inferred from the `origin` remote, used when neither `--ci`
     /// nor a stored selection exists. GitHub when `None`.
     pub origin_ci: Option<Ci>,
+    /// Explicit IDEs (`--ide`; `none` selects none); `None` = stored, then
+    /// every IDE.
+    pub ide: Option<Vec<String>>,
     /// Overwrite locally modified (or accepted) files.
     pub force: bool,
     /// Report the plan without writing anything.
@@ -175,7 +178,9 @@ pub fn init(opts: &InitOptions, out: &mut impl Write) -> Result<(), Box<dyn std:
 
     let slices = resolve_slices(opts, old.as_ref(), &manifest)?;
     let ci = resolve_ci(opts.ci.as_deref(), old.as_ref(), opts.origin_ci)?;
-    let rendered = manifest.render(&slices, &ci, &opts.templates)?;
+    let ide = resolve_ide(opts.ide.as_deref(), old.as_ref())?;
+    let targets = Targets { ci, ide };
+    let rendered = manifest.render(&slices, &targets, &opts.templates)?;
 
     let empty = StandardsState::new();
     let prev = old.as_ref().unwrap_or(&empty);
@@ -199,10 +204,11 @@ pub fn init(opts: &InitOptions, out: &mut impl Write) -> Result<(), Box<dyn std:
 
     writeln!(
         out,
-        "Repo baseline ({}): slices [{}], ci [{}]{}",
+        "Repo baseline ({}): slices [{}], ci [{}], ide [{}]{}",
         opts.templates.label(),
         join(slices.iter().map(String::as_str)),
-        join(ci.iter().map(|c| c.as_str())),
+        join(targets.ci.iter().map(|c| c.as_str())),
+        join(targets.ide.iter().map(|i| i.as_str())),
         if opts.dry_run { " — dry run, nothing written" } else { "" }
     )?;
 
@@ -214,7 +220,8 @@ pub fn init(opts: &InitOptions, out: &mut impl Write) -> Result<(), Box<dyn std:
     new.source = opts.templates.label();
     new.snapshot = opts.templates.snapshot().unwrap_or_default().to_string();
     new.slices = slices.into_iter().collect();
-    new.ci = ci.iter().map(|c| c.as_str().to_string()).collect();
+    new.ci = targets.ci.iter().map(|c| c.as_str().to_string()).collect();
+    new.ide = Some(targets.ide.iter().map(|i| i.as_str().to_string()).collect());
     seed_state(&mut new, prev, &rendered, &actions);
 
     // Save on failure too: the state then records exactly what is on disk, so
@@ -233,6 +240,14 @@ pub fn init(opts: &InitOptions, out: &mut impl Write) -> Result<(), Box<dyn std:
 
     let skipped = actions.iter().filter(|a| matches!(a, InitAction::Skipped)).count();
     writeln!(out, "\nWrote {STATE_FILE}.")?;
+    let gone = unrendered(prev, &rendered);
+    if !gone.is_empty() {
+        writeln!(
+            out,
+            "No longer selected, left on disk (delete if unwanted): {}",
+            join(gone.iter().map(|t| t.as_str()))
+        )?;
+    }
     if skipped > 0 {
         writeln!(
             out,
@@ -282,11 +297,13 @@ pub fn check(
             templates.label()
         )?;
     }
+    let ide = stored_ide(&state)?;
     writeln!(
         out,
-        "Repo baseline: slices [{}], ci [{}]",
+        "Repo baseline: slices [{}], ci [{}], ide [{}]",
         state.slices.join(", "),
-        state.ci.join(", ")
+        state.ci.join(", "),
+        join(ide.iter().map(|i| i.as_str()))
     )?;
     for (target, s) in &report.files {
         let line = match s {
@@ -345,6 +362,33 @@ fn seed_state(
             new.accepted.insert(t.clone(), h.clone());
         }
     }
+    // A target the new selection no longer renders (an IDE or CI platform
+    // dropped) is left on disk untouched; keep its record, so re-selecting it
+    // later still recognizes stibbons' bytes (update, not skip) and an
+    // accepted edit stays accepted. `check`/`accept` only walk the render, so
+    // the carried entries never read as drift.
+    for t in unrendered(prev, rendered) {
+        if let Some(h) = prev.files.get(t) {
+            new.files.insert(t.clone(), h.clone());
+        }
+        if let Some(h) = prev.accepted.get(t) {
+            new.accepted.insert(t.clone(), h.clone());
+        }
+    }
+}
+
+/// Targets `prev` records that `rendered` no longer includes, sorted.
+fn unrendered<'a>(prev: &'a StandardsState, rendered: &[RenderedFile]) -> Vec<&'a String> {
+    let now: BTreeSet<&str> = rendered.iter().map(|f| f.target.as_str()).collect();
+    let mut gone: Vec<&String> = prev
+        .files
+        .keys()
+        .chain(prev.accepted.keys())
+        .filter(|t| !now.contains(t.as_str()))
+        .collect();
+    gone.sort();
+    gone.dedup();
+    gone
 }
 
 /// Load the required state file and render its recorded selection.
@@ -357,8 +401,8 @@ fn load_and_render(
     })?;
     let manifest = templates.manifest()?;
     let slices: BTreeSet<String> = state.slices.iter().cloned().collect();
-    let ci = parse_ci(&state.ci)?;
-    let rendered = manifest.render(&slices, &ci, templates)?;
+    let targets = Targets { ci: parse_ci(&state.ci)?, ide: stored_ide(&state)? };
+    let rendered = manifest.render(&slices, &targets, templates)?;
     Ok((state, rendered))
 }
 
@@ -447,6 +491,43 @@ fn parse_ci(values: &[String]) -> Result<BTreeSet<Ci>, Box<dyn std::error::Error
         .collect()
 }
 
+/// `--ide`, else the stored selection, else every IDE (`render.sh`'s default).
+fn resolve_ide(
+    flag: Option<&[String]>,
+    old: Option<&StandardsState>,
+) -> Result<BTreeSet<Ide>, Box<dyn std::error::Error>> {
+    match (flag, old) {
+        (Some(values), _) => {
+            // An empty `--ide` (an unset shell variable) must not silently
+            // turn editor configs off for every later run: say `none`.
+            if values.iter().all(|v| v.trim().is_empty()) {
+                return Err("--ide needs at least one of: vscode zed none".into());
+            }
+            parse_ide(values)
+        }
+        (None, Some(s)) => stored_ide(s),
+        (None, None) => Ok(Ide::ALL.into_iter().collect()),
+    }
+}
+
+/// The IDEs a state file selects. A state file with no `ide` key predates
+/// IDE support (#1764) and gets the default, every IDE.
+fn stored_ide(state: &StandardsState) -> Result<BTreeSet<Ide>, Box<dyn std::error::Error>> {
+    state.ide.as_deref().map_or_else(|| Ok(Ide::ALL.into_iter().collect()), parse_ide)
+}
+
+/// Parse `--ide` values. `none` names no IDE (so `--ide none` selects none),
+/// as in `render.sh`; an empty list also selects none.
+fn parse_ide(values: &[String]) -> Result<BTreeSet<Ide>, Box<dyn std::error::Error>> {
+    let mut ide = BTreeSet::new();
+    for v in values.iter().map(|v| v.trim()).filter(|v| !v.is_empty() && *v != "none") {
+        ide.insert(
+            Ide::parse(v).ok_or_else(|| format!("unknown IDE '{v}' (known: vscode zed none)"))?,
+        );
+    }
+    Ok(ide)
+}
+
 /// Whether `init` will modify `file` on disk: write its bytes, or (for an
 /// unchanged script) re-apply the executable bit a checkout can drop. The
 /// symlink guard and the chmod both key on this, so they cannot diverge.
@@ -505,6 +586,62 @@ mod tests {
                 "{mode:?} present={present} symlinks={symlinks}"
             );
         }
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_ide_matches_render_sh_shapes() {
+        let ide = |v: &[&str]| parse_ide(&strings(v)).unwrap();
+        assert_eq!(ide(&["none"]), BTreeSet::new());
+        assert_eq!(ide(&[]), BTreeSet::new());
+        // `render.sh` skips `none` inside a list, so `none,zed` is zed.
+        assert_eq!(ide(&["none", "zed"]), BTreeSet::from([Ide::Zed]));
+        assert_eq!(ide(&[" zed ", ""]), BTreeSet::from([Ide::Zed]));
+        assert_eq!(ide(&["zed", "vscode", "zed"]), BTreeSet::from(Ide::ALL));
+        let err = parse_ide(&strings(&["zed", "emacs"])).unwrap_err().to_string();
+        assert_eq!(err, "unknown IDE 'emacs' (known: vscode zed none)");
+    }
+
+    #[test]
+    fn resolve_ide_precedence_and_empty_flag() {
+        let mut stored = StandardsState::new();
+        stored.ide = Some(strings(&["zed"]));
+        let legacy = StandardsState::new();
+        let all: BTreeSet<Ide> = Ide::ALL.into_iter().collect();
+        assert_eq!(resolve_ide(None, None).unwrap(), all);
+        assert_eq!(resolve_ide(None, Some(&legacy)).unwrap(), all);
+        assert_eq!(resolve_ide(None, Some(&stored)).unwrap(), BTreeSet::from([Ide::Zed]));
+        let flag = strings(&["vscode"]);
+        assert_eq!(resolve_ide(Some(&flag), Some(&stored)).unwrap(), BTreeSet::from([Ide::VsCode]));
+        for empty in [strings(&[""]), strings(&[" ", ""]), Vec::new()] {
+            let err = resolve_ide(Some(&empty), Some(&stored)).unwrap_err().to_string();
+            assert_eq!(err, "--ide needs at least one of: vscode zed none", "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn unrendered_targets_keep_their_records() {
+        let mut prev = StandardsState::new();
+        prev.files.insert("kept".into(), "h1".into());
+        prev.files.insert(".vscode/settings.json".into(), "h2".into());
+        prev.accepted.insert(".vscode/extensions.json".into(), "h3".into());
+        let rendered = vec![RenderedFile {
+            target: "kept".into(),
+            content: b"x".to_vec(),
+            executable: false,
+            mode: Mode::Tracked,
+        }];
+        assert_eq!(
+            unrendered(&prev, &rendered),
+            [".vscode/extensions.json", ".vscode/settings.json"]
+        );
+        let mut new = StandardsState::new();
+        seed_state(&mut new, &prev, &rendered, &[InitAction::Created]);
+        assert_eq!(new.files.get(".vscode/settings.json").map(String::as_str), Some("h2"));
+        assert_eq!(new.accepted.get(".vscode/extensions.json").map(String::as_str), Some("h3"));
     }
 
     #[test]
