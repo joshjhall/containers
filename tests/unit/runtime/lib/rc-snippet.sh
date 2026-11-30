@@ -198,4 +198,66 @@ test_truncated_block_at_eof_left_alone() {
 run_test_with_setup test_no_match_past_eof "Matcher never reads past EOF"
 run_test_with_setup test_truncated_block_at_eof_left_alone "Block truncated at EOF left untouched"
 
+# ---------------------------------------------------------------------------
+# #1752: rc_remove_block_report — the shared status->message mapping used by
+# setup-gh and setup-glab. Loggers are the caller's functions, passed by name;
+# the stubs tag each line so the test proves WHICH logger received it.
+# ---------------------------------------------------------------------------
+
+# Run rc_remove_block_report with tagging loggers; print output then "rc=N".
+_report() {
+    local rc=0 out
+    out=$(
+        . "$SOURCE_FILE" || exit 99
+        _i() { printf 'INFO<%s>\n' "$*"; }
+        _w() { printf 'WARN<%s>\n' "$*"; }
+        rc_remove_block_report "$1" "$2" "legacy thing" _i _w
+    ) || rc=$?
+    printf '%s\nrc=%s' "$out" "$rc"
+}
+
+test_report_removed_goes_to_info() {
+    printf 'before\n%s\nafter\n' "$BLOCK" >"$RC"
+    assert_equals "INFO<removed legacy thing from $RC>
+rc=0" "$(_report "$RC" "$BLOCK")" "Removal is reported once, through the info logger"
+    assert_file_not_contains "$RC" "export TOKEN" "The block is actually removed"
+}
+
+test_report_no_match_is_silent() {
+    printf 'before\nafter\n' >"$RC"
+    assert_equals "
+rc=0" "$(_report "$RC" "$BLOCK")" "No match logs nothing and returns 0"
+    assert_equals "before|after" "$(command paste -sd'|' "$RC")" "File unchanged when nothing matches"
+}
+
+test_report_copy_back_failure_goes_to_warn() {
+    printf 'before\n%s\nafter\n' "$BLOCK" >"$RC"
+    command mkdir -p "$TEST_TEMP_DIR/catstub"
+    command cat >"$TEST_TEMP_DIR/catstub/cat" <<'STUB'
+#!/bin/sh
+case "$1" in *.bashrc.??????) exit 1 ;; esac
+exec /bin/cat "$@"
+STUB
+    command chmod +x "$TEST_TEMP_DIR/catstub/cat"
+    local out kept
+    # BASH_ENV is unset: it rebuilds PATH in non-interactive bash, dropping the stub.
+    out=$(command env -u BASH_ENV PATH="$TEST_TEMP_DIR/catstub:$PATH" bash -c '
+        . "$1"
+        _i() { printf "INFO<%s>\n" "$*"; }
+        _w() { printf "WARN<%s>\n" "$*"; }
+        rc_remove_block_report "$2" "$3" "legacy thing" _i _w
+        printf "rc=%s" "$?"' _ "$SOURCE_FILE" "$RC" "$BLOCK")
+    kept=$(printf '%s\n' "$out" | command sed -n "s/.*saved at \(.*\.bashrc\.[^ ]*\) — restore.*/\1/p")
+    assert_equals "1" "$(printf '%s\n' "$out" | command grep -c '^WARN<could not rewrite '"$RC"' while removing the legacy thing;')" \
+        "Copy-back failure is reported once, through the warn logger"
+    assert_not_contains "$out" "INFO<" "Nothing goes to the info logger on failure"
+    assert_contains "$out" "cp '$kept' '$RC'" "The warning carries the restore command"
+    assert_file_contains "$kept" "^after$" "The kept file named in the warning holds the edited content"
+    assert_contains "$out" "rc=0" "A failed copy-back still returns 0"
+}
+
+run_test_with_setup test_report_removed_goes_to_info "#1752: report sends a removal to the info logger"
+run_test_with_setup test_report_no_match_is_silent "#1752: report is silent and returns 0 on no match"
+run_test_with_setup test_report_copy_back_failure_goes_to_warn "#1752: report sends a copy-back failure to the warn logger"
+
 generate_report
