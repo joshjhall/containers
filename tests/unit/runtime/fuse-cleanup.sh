@@ -722,12 +722,14 @@ process_identity() {
 # holder and every child captured from it (the fd-inheriting `sleep`) to be
 # gone. Args: holder PID, label. Records the verdict.
 assert_teardown_reaps() {
-    local holder="$1" label="$2" pid id ids=""
+    # An array, never a word-split string: the `PID:?` sentinel is a glob.
+    local holder="$1" label="$2" pid id
+    local -a ids=()
     for pid in "$holder" $(command pgrep -P "$holder" || true); do
         id=$(process_identity "$pid")
-        [ -n "$id" ] && ids="$ids $id"
+        [ -n "$id" ] && ids+=("$id")
     done
-    if [ -z "$ids" ]; then
+    if [ "${#ids[@]}" -eq 0 ]; then
         LOCK_HOLDER_PID="" HOLDER_PID="" # already gone; nothing to re-kill
         fail_test "Setup: $label holder $holder not running — leak not reproduced"
         return 0
@@ -740,7 +742,7 @@ assert_teardown_reaps() {
     local alive waited=0
     while :; do
         alive=""
-        for id in $ids; do
+        for id in "${ids[@]}"; do
             [ "$(process_identity "${id%%:*}")" = "$id" ] && alive="$alive ${id%%:*}"
         done
         [ -z "$alive" ] && break
