@@ -474,8 +474,9 @@ release_lock() {
     # the first probe can lose that race and the loop iterates — and a loop
     # ending in `[ ... ] && break` returned that false status, so a case ending
     # in release_lock flaked as "returned 1 without recording a verdict"
-    # (#1815). Now only a lock still held after the full wait is non-zero.
-    [ "$waited" -le 100 ]
+    # (#1815). End on a final probe, not the counter, so non-zero means the
+    # lock is still held — even if it freed during the loop's last sleep.
+    flock -n "$lock" -c true 2>/dev/null
 }
 
 test_skips_when_lock_is_held() {
