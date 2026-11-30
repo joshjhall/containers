@@ -83,6 +83,10 @@ fn load_from_wizard(reg: &Registry) -> Result<InitInputs, Box<dyn std::error::Er
 }
 
 /// Non-interactive path: load selections from an existing `.igor.yml`.
+///
+/// A stored IDE answer is read from the cwd, not from `path`'s directory, on
+/// purpose: `init` writes its outputs into the cwd, so the cwd is the project
+/// the answer must belong to even when `--config` points elsewhere.
 fn load_from_config(reg: &Registry, path: &Path) -> Result<InitInputs, Box<dyn std::error::Error>> {
     let mut cfg = IgorConfig::load(path)?;
     if cfg.project.ides.is_none() {
@@ -539,6 +543,21 @@ services:
         assert_eq!(inputs.project.ides, None, "no stored answer: unchanged (both)");
     }
 
+    /// The stored answer comes from the cwd (where `init` writes), never from
+    /// the `--config` file's directory.
+    #[test]
+    fn stored_ide_answer_is_read_from_the_cwd_not_the_config_dir() {
+        let reg = Registry::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let cfg = write_cfg(elsewhere.path(), "project:\n  name: app\nfeatures: []\n");
+        fs::write(elsewhere.path().join(STATE_FILE), "version: 1\nide:\n  - vscode\n").unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        fs::write(cwd.path().join(STATE_FILE), "version: 1\nide:\n  - zed\n").unwrap();
+
+        let inputs = with_cwd(cwd.path(), || load_from_config(&reg, &cfg)).unwrap();
+        assert_eq!(inputs.project.ides, Some(vec!["zed".to_string()]));
+    }
+
     /// A broken standards state file must not block devcontainer init.
     #[test]
     fn unreadable_standards_state_is_ignored() {
@@ -554,7 +573,12 @@ services:
     fn stored_ides_rejects_unknown_entries() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join(STATE_FILE);
-        for bad in ["ide:\n  - emacs\n", "ide:\n  - zed\n  - \"zed\\ncontainers_dir: /etc\"\n"] {
+        // Matching is case-sensitive: `VSCode` is not `vscode`.
+        for bad in [
+            "ide:\n  - emacs\n",
+            "ide:\n  - VSCode\n",
+            "ide:\n  - zed\n  - \"zed\\ncontainers_dir: /etc\"\n",
+        ] {
             fs::write(&state, format!("version: 1\n{bad}")).unwrap();
             assert_eq!(stored_ides(tmp.path()), None, "{bad}");
         }
