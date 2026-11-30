@@ -188,13 +188,23 @@ fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
     if let Some(v) = have.get("code_owner_approval_required").filter(|v| v.is_boolean()) {
         body["code_owner_approval_required"] = v.clone();
     }
-    let unprotect = access_grants(have.get("unprotect_access_levels"));
-    if let Some(level) =
-        unprotect.iter().find_map(|g| LEVELS.iter().find(|(n, _)| n == g).map(|(_, l)| *l))
-    {
+    let (roles, principals): (Vec<&Value>, Vec<&Value>) = have
+        .get("unprotect_access_levels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .partition(|e| is_role_entry(e));
+    // The raw level, not a name: any level the host reported is sent back
+    // unchanged; with several role entries the most restrictive (highest) wins.
+    if let Some(level) = roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).max() {
         body["unprotect_access_level"] = json!(level);
     }
-    (body, unprotect.iter().filter(|g| g.contains(' ')).count())
+    (body, principals.len())
+}
+
+/// True for an access entry that grants a role, not a user, group or key.
+fn is_role_entry(e: &Value) -> bool {
+    ["user_id", "group_id", "deploy_key_id"].iter().all(|k| e.get(k).is_none_or(Value::is_null))
 }
 
 /// Every grant in an access-level list, sorted: a role level by name
@@ -495,6 +505,42 @@ mod tests {
             "{}",
             del.describe
         );
+    }
+
+    #[test]
+    fn reprotect_body_cases() {
+        let base = json!({"name": "main", "push_access_level": 0});
+        // (have, expected code_owner, expected unprotect level, expected dropped)
+        let cases = [
+            (json!({}), None, None, 0),
+            (json!({"code_owner_approval_required": false}), Some(false), None, 0),
+            (json!({"code_owner_approval_required": "yes"}), None, None, 0),
+            (json!({"unprotect_access_levels": [{"access_level": 50}]}), None, Some(50), 0),
+            (
+                json!({"unprotect_access_levels": [{"access_level": 40}, {"access_level": 60}]}),
+                None,
+                Some(60),
+                0,
+            ),
+            (
+                json!({"unprotect_access_levels": [{"access_level": 40, "user_id": 3},
+                                                   {"access_level": 40, "group_id": 4}]}),
+                None,
+                None,
+                2,
+            ),
+        ];
+        for (have, owner, level, dropped) in cases {
+            let (body, n) = reprotect_body(base.clone(), &have);
+            assert_eq!(
+                body.get("code_owner_approval_required").and_then(Value::as_bool),
+                owner,
+                "{have}"
+            );
+            assert_eq!(body.get("unprotect_access_level").and_then(Value::as_u64), level, "{have}");
+            assert_eq!(n, dropped, "{have}");
+            assert_eq!(body["push_access_level"], 0, "spec fields survive: {have}");
+        }
     }
 
     #[test]
