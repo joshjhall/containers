@@ -67,6 +67,12 @@ pub enum Commands {
         #[arg(long, value_name = "MODE", value_parser = crate::wizard::new_project::PlatformChoice::parse)]
         platform: Option<crate::wizard::new_project::PlatformChoice>,
 
+        /// Continue in Claude Code afterwards (`yes` or `no`). Default: ask on a
+        /// terminal, otherwise `no`. librarian is never installed without a
+        /// confirmation on a terminal.
+        #[arg(long, value_name = "YES|NO", value_parser = clap::builder::BoolishValueParser::new())]
+        claude: Option<bool>,
+
         /// Never prompt, even on a terminal.
         #[arg(long)]
         non_interactive: bool,

@@ -44,9 +44,19 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some(Commands::New { lang, ci, ide, platform, non_interactive, force, templates }) => {
+        Some(Commands::New {
+            lang,
+            ci,
+            ide,
+            platform,
+            claude,
+            non_interactive,
+            force,
+            templates,
+        }) => {
             let args = commands::new::NewArgs {
                 flags: wizard::new_project::NewFlags { langs: lang, ci, ide, platform },
+                claude,
                 non_interactive,
                 force,
                 templates_dir: templates.templates_dir,
