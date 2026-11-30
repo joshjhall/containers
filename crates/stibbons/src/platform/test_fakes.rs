@@ -5,7 +5,7 @@
 //! against the same fake must come back clean.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Value, json};
 
@@ -17,7 +17,8 @@ use crate::labels::backend::LabelBackend;
 const RULESETS: &str = "repos/{owner}/{repo}/rulesets";
 const RULESET_LIST: &str = "repos/{owner}/{repo}/rulesets?per_page=100";
 
-/// A scripted failure for one `(method, path)`.
+/// A scripted outcome for the next `left` sends of one `(method, path)`.
+/// Outcomes queued for the same key run in the order they were queued.
 #[derive(Clone, Copy)]
 struct FailSend {
     /// `None` is a CLI failure that reported no HTTP status.
@@ -25,6 +26,8 @@ struct FailSend {
     left: usize,
     /// Apply the write, then report the failure (a timeout after the fact).
     landed: bool,
+    /// Report success without applying the write (`status` is ignored).
+    dropped: bool,
 }
 
 /// A fake REST host.
@@ -35,7 +38,7 @@ pub struct FakeApi {
     writes: RefCell<Vec<(String, String)>>,
     fail_writes: RefCell<Option<u16>>,
     fail_gets: RefCell<BTreeMap<String, u16>>,
-    fail_sends: RefCell<BTreeMap<(String, String), FailSend>>,
+    fail_sends: RefCell<BTreeMap<(String, String), VecDeque<FailSend>>>,
 }
 
 impl FakeApi {
@@ -125,6 +128,12 @@ impl FakeApi {
         self.writes.borrow_mut().clear();
     }
 
+    fn queue(&self, method: &str, path: &str, f: FailSend) {
+        assert!(f.left > 0, "queue at least one send for {method} {path}");
+        let key = (method.to_string(), path.to_string());
+        self.fail_sends.borrow_mut().entry(key).or_default().push_back(f);
+    }
+
     /// Make every write fail with HTTP `status`.
     pub fn fail_writes_with(&self, status: u16) {
         *self.fail_writes.borrow_mut() = Some(status);
@@ -132,22 +141,36 @@ impl FakeApi {
 
     /// Make the next `times` sends of `method path` fail with HTTP `status`.
     pub fn fail_send_times(&self, method: &str, path: &str, status: u16, times: usize) {
-        let f = FailSend { status: Some(status), left: times, landed: false };
-        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
+        let f = FailSend { status: Some(status), left: times, landed: false, dropped: false };
+        self.queue(method, path, f);
     }
 
     /// Like [`Self::fail_send_times`], but each failing send is applied first,
-    /// as when a write lands and the response is lost.
-    pub fn fail_send_after_landing(&self, method: &str, path: &str, status: u16, times: usize) {
-        let f = FailSend { status: Some(status), left: times, landed: true };
-        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
+    /// as when a write lands and the response is lost. A `None` status is a
+    /// CLI failure that reported none.
+    pub fn fail_send_after_landing(
+        &self,
+        method: &str,
+        path: &str,
+        status: Option<u16>,
+        times: usize,
+    ) {
+        let f = FailSend { status, left: times, landed: true, dropped: false };
+        self.queue(method, path, f);
     }
 
     /// Make the next `times` sends of `method path` fail with no HTTP status,
     /// as when the CLI itself errors (not logged in, unparsable output).
     pub fn fail_send_statusless(&self, method: &str, path: &str, times: usize) {
-        let f = FailSend { status: None, left: times, landed: false };
-        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
+        let f = FailSend { status: None, left: times, landed: false, dropped: false };
+        self.queue(method, path, f);
+    }
+
+    /// Make the next `times` sends of `method path` report success without
+    /// applying anything, as when a host accepts a write that never lands.
+    pub fn succeed_without_landing(&self, method: &str, path: &str, times: usize) {
+        let f = FailSend { status: None, left: times, landed: false, dropped: true };
+        self.queue(method, path, f);
     }
 
     /// Make `GET path` fail with HTTP `status`.
@@ -182,11 +205,19 @@ impl HostApi for FakeApi {
             return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
         }
         let key = (method.to_string(), path.to_string());
-        let fail = self.fail_sends.borrow_mut().get_mut(&key).filter(|f| f.left > 0).map(|f| {
-            f.left -= 1;
-            *f
+        let fail = self.fail_sends.borrow_mut().get_mut(&key).and_then(|q| {
+            let f = *q.front()?;
+            if f.left <= 1 {
+                q.pop_front();
+            } else if let Some(front) = q.front_mut() {
+                front.left -= 1;
+            }
+            (f.left > 0).then_some(f)
         });
         if let Some(f) = fail {
+            if f.dropped {
+                return Ok(Value::Null);
+            }
             if f.landed {
                 self.write(method, path, body)?;
             }
@@ -221,15 +252,20 @@ impl FakeApi {
                 if state.contains_key(&at) {
                     return Err(ApiError { status: Some(409), message: "HTTP 409".into() });
                 }
-                state.insert(
-                    at,
-                    json!({
-                        "name": name,
-                        "push_access_levels": [{"access_level": body["push_access_level"]}],
-                        "merge_access_levels": [{"access_level": body["merge_access_level"]}],
-                        "allow_force_push": body["allow_force_push"],
-                    }),
-                );
+                let mut branch = json!({
+                    "name": name,
+                    "push_access_levels": [{"access_level": body["push_access_level"]}],
+                    "merge_access_levels": [{"access_level": body["merge_access_level"]}],
+                    "allow_force_push": body["allow_force_push"],
+                });
+                // Stored only when sent, as GitLab reports its defaults.
+                if let Some(l) = body.get("unprotect_access_level") {
+                    branch["unprotect_access_levels"] = json!([{"access_level": l}]);
+                }
+                if let Some(v) = body.get("code_owner_approval_required") {
+                    branch["code_owner_approval_required"] = v.clone();
+                }
+                state.insert(at, branch);
             }
             ("POST", "projects/:id/approval_rules") => {
                 let mut rule = body;
