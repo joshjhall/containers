@@ -322,8 +322,9 @@ _op_free_path() {
 }
 
 # Both wrappers run the gate in an `env -i` shell that (a) logs any
-# command-not-found to $TEST_TEMP_DIR/not-found.calls, (b) refuses to run if
-# the token store would still target the live /dev/shm file, and (c) records
+# command-not-found to $TEST_TEMP_DIR/not-found.calls, (b) refuses to run
+# (fail-closed) unless the sourced token-path variable is the one being
+# redirected and no token helper hardcodes /dev/shm, and (c) records
 # ANTHROPIC_BASE_URL after the gate (or "<unset>") to $TEST_TEMP_DIR/base-url.
 _resolve_via_watcher() {
     local helpers
@@ -402,12 +403,14 @@ _resolve_via_setup() {
         bash -c 'nf="$2/not-found.calls"
                  command_not_found_handle() { printf "%s\n" "$1" >>"$nf"; return 127; }
                  . "$1"
+                 [ "${ANTHROPIC_TOKEN_FILE:-}" = /dev/shm/anthropic-auth-token ] || { echo unsafe-token-path; exit 1; }
                  ANTHROPIC_TOKEN_FILE="$2/anthropic-auth-token"
-                 [ "$ANTHROPIC_TOKEN_FILE" = "$2/anthropic-auth-token" ] || { echo unsafe-token-path; exit 1; }
-                 if command grep -q /dev/shm <<<"$(declare -f _store_anthropic_token _read_anthropic_token \
-                     _has_anthropic_token is_claude_authenticated)"; then
-                     echo unsafe-token-path; exit 1
-                 fi
+                 for fn in _store_anthropic_token _read_anthropic_token _has_anthropic_token is_claude_authenticated; do
+                     declare -F "$fn" >/dev/null || { echo unsafe-token-path; exit 1; }
+                     if command grep -q /dev/shm <<<"$(declare -f "$fn")"; then
+                         echo unsafe-token-path; exit 1
+                     fi
+                 done
                  if is_claude_authenticated; then echo resolved; else echo skipped; fi
                  printf "%s" "${ANTHROPIC_BASE_URL-<unset>}" >"$2/base-url"' \
         _ "$CLAUDE_SETUP_BIN" "$TEST_TEMP_DIR" 2>&1
@@ -506,10 +509,12 @@ test_claude_setup_no_legacy_token_gate() {
 }
 
 # Reset per-case scratch state: a stored token would short-circuit the next
-# gate call before any op read, and the call logs must start empty.
+# gate call before any op read, a cached whoami verdict would outlive a stub
+# change, and the call logs must start empty.
 _reset_op_gate_scratch() {
     command rm -f "$TEST_TEMP_DIR/anthropic-auth-token" "$TEST_TEMP_DIR/op.calls" \
-        "$TEST_TEMP_DIR/base-url" "$TEST_TEMP_DIR/not-found.calls"
+        "$TEST_TEMP_DIR/base-url" "$TEST_TEMP_DIR/not-found.calls" \
+        "$TEST_TEMP_DIR"/op-whoami.*
 }
 
 # OP_ANTHROPIC_BASE_URL_REF (#1736), shared by both scripts. $1 is the
@@ -547,6 +552,17 @@ _assert_base_url_ref_cases() {
         "$who: the failing base-URL read was attempted"
     assert_file_contains "$TEST_TEMP_DIR/anthropic-auth-token" "fake-anthropic-token-1711" \
         "$who: failed base-URL read: token still stored at the scratch path"
+
+    # The base-URL read is nested under a resolved token: when op is not usable
+    # the gate skips and must not touch the base-URL ref at all.
+    _stub_claude_op 1
+    _reset_op_gate_scratch
+    assert_equals "skipped" "$("$resolve" OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
+        "$who: op unusable: skip even with a base-URL ref"
+    assert_equals "<unset>" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+        "$who: op unusable: ANTHROPIC_BASE_URL stays unset"
+    assert_file_not_contains "$TEST_TEMP_DIR/op.calls" "base-url" \
+        "$who: op unusable: base-URL ref never read"
 }
 
 test_watcher_base_url_ref() {
