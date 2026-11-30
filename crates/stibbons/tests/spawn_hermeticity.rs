@@ -1,52 +1,66 @@
-//! Hermeticity of the stibbons spawns made by the shared test helpers (#1694,
-//! #1746).
+//! Hermeticity of every stibbons spawn the integration tests make (#1694,
+//! #1746, #1793).
 //!
 //! Three layers:
-//! - `stibbons_cmd_is_hermetic`: the builder's env config (scrubbed git vars,
+//! - `stibbons_cmd_is_hermetic`: the builders' env config (scrubbed git vars,
 //!   pinned identity).
 //! - `sync_replay_uses_injected_identity`: behavioural. A real
 //!   commit-replaying `worktree sync` runs under a git env with **no** identity
 //!   source except the one `stibbons_cmd` injects. A negative control proves
 //!   that env really is identity-less.
-//! - `run_helpers_route_through_stibbons_cmd`: structural. Every `run_*`
-//!   helper in `common/mod.rs` must spawn through `stibbons_cmd`, so a helper
-//!   that bypasses it fails here.
+//! - `every_test_source_routes_through_common`: structural. Decision (#1793):
+//!   **every** test binary spawns stibbons through `common::hermetic_stibbons`
+//!   / `common::stibbons_cmd`; none keeps a private spawn helper. So the binary
+//!   path may appear only in `common::stibbons_bin`, and every `run_*` helper
+//!   in `common/mod.rs` must call `stibbons_cmd`. It scans every
+//!   `tests/**/*.rs` at the token level, so comments and string literals can
+//!   neither satisfy nor trip it.
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use proc_macro2::{Delimiter, Literal, TokenStream, TokenTree};
 
 use common::{commit_file, init_repo, rev_parse_head, run_worktree, write_igor_yml};
 
 /// #1694: every stibbons spawn must strip the enclosing git env and carry a
 /// fixed identity, so stibbons' own git children (`worktree add`, `rebase`)
 /// can neither retarget the outer repo nor fail on a host with no gitconfig.
+/// Checked on both builders: the bare one and the subcommand one built on it.
 #[test]
 fn stibbons_cmd_is_hermetic() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let cmd = common::stibbons_cmd("worktree", dir.path());
-    let envs: std::collections::HashMap<_, _> = cmd
-        .get_envs()
-        .map(|(k, v)| {
-            (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))
-        })
-        .collect();
-
     // Pin the list itself too, so trimming it is a visible test failure.
     for must in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
         assert!(common::LEAKY_GIT_VARS.contains(&must), "{must} missing from LEAKY_GIT_VARS");
     }
-    for &removed in common::LEAKY_GIT_VARS {
-        assert_eq!(envs.get(removed), Some(&None), "{removed} must be explicitly removed");
-    }
-    for (key, want) in [
-        ("GIT_AUTHOR_NAME", common::TEST_GIT_NAME),
-        ("GIT_AUTHOR_EMAIL", common::TEST_GIT_EMAIL),
-        ("GIT_COMMITTER_NAME", common::TEST_GIT_NAME),
-        ("GIT_COMMITTER_EMAIL", common::TEST_GIT_EMAIL),
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (label, cmd) in [
+        ("hermetic_stibbons", common::hermetic_stibbons(dir.path())),
+        ("stibbons_cmd", common::stibbons_cmd("worktree", dir.path())),
     ] {
-        assert_eq!(envs.get(key), Some(&Some(want.to_owned())), "{key} must be pinned");
+        let envs: std::collections::HashMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))
+            })
+            .collect();
+        for &removed in common::LEAKY_GIT_VARS {
+            assert_eq!(envs.get(removed), Some(&None), "{label}: {removed} must be removed");
+        }
+        for (key, want) in [
+            ("GIT_AUTHOR_NAME", common::TEST_GIT_NAME),
+            ("GIT_AUTHOR_EMAIL", common::TEST_GIT_EMAIL),
+            ("GIT_COMMITTER_NAME", common::TEST_GIT_NAME),
+            ("GIT_COMMITTER_EMAIL", common::TEST_GIT_EMAIL),
+        ] {
+            assert_eq!(
+                envs.get(key),
+                Some(&Some(want.to_owned())),
+                "{label}: {key} must be pinned"
+            );
+        }
     }
 }
 
@@ -160,137 +174,305 @@ fn sync_replay_uses_injected_identity() {
     }
 }
 
-/// Source of the shared helpers, checked structurally below.
+/// Source of the shared helpers; the base the bypass fixtures extend.
 const COMMON_SRC: &str = include_str!("common/mod.rs");
 
-/// `line` with any `//` comment removed. A `//` only counts as a comment
-/// when it sits outside a string literal (an even number of `"` before it).
-/// Escaped quotes are not handled; `common/mod.rs` contains none.
-fn strip_line_comment(line: &str) -> &str {
-    let mut quotes = 0;
-    let bytes = line.as_bytes();
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'"' => quotes += 1,
-            b'/' if quotes % 2 == 0 && bytes.get(i + 1) == Some(&b'/') => {
-                return line[..i].trim_end();
-            }
-            _ => {}
-        }
-    }
-    line
+/// The cargo-provided env var holding the stibbons binary path. Split so this
+/// file, which the guard also scans, holds no literal equal to it. (The same
+/// split would slip past the guard; it catches drift, not deliberate evasion.)
+const BIN_ENV: &str = concat!("CARGO_BIN_EXE_", "stibbons");
+/// The one function allowed to reference `stibbons_bin`.
+const BUILDER: &str = "hermetic_stibbons";
+/// Pseudo-scope for tokens outside any `fn` body (consts, statics, attributes).
+const FILE_SCOPE: &str = "<file scope>";
+
+/// What one `fn` body (or [`FILE_SCOPE`]) does with the stibbons binary.
+#[derive(Default)]
+struct Scope {
+    name: String,
+    /// Calls `stibbons_cmd(...)` (an identifier followed by a `(...)` group).
+    calls_cmd: bool,
+    /// Mentions the identifier `stibbons_bin` other than in its own definition.
+    refs_bin: bool,
+    /// Holds a string literal that *is* [`BIN_ENV`], e.g. in `env!(..)`.
+    names_bin_path: bool,
 }
 
-/// Top-level `fn` items in `src` as `(name, body)` pairs. `//` comments, both
-/// whole-line and trailing, are stripped so prose can't satisfy or trip a
-/// check. Relies on rustfmt layout: an item starts with
-/// `fn`/`pub fn`/`const fn`/`pub const fn` at column 0 and ends at the first
-/// column-0 `}`. This is a text scan, not a parser. A `stibbons_cmd(` inside
-/// a string literal would still satisfy it.
-fn top_level_fns(src: &str) -> Vec<(String, String)> {
-    let mut fns = Vec::new();
-    let mut current: Option<(String, String)> = None;
-    for line in src.lines() {
-        let line = strip_line_comment(line);
-        if line.trim().is_empty() {
-            continue;
-        }
-        if current.is_none() {
-            let sig = ["pub const fn ", "const fn ", "pub fn ", "fn "]
-                .iter()
-                .find_map(|p| line.strip_prefix(p));
-            if let Some(rest) = sig {
-                let name = rest.split(['(', '<']).next().unwrap_or_default().to_string();
-                current = Some((name, String::new()));
+/// Is `lit` the string literal `"CARGO_BIN_EXE_stibbons"` (plain or raw)?
+/// A longer literal that merely contains it (a test fixture) is not.
+fn is_bin_path_literal(lit: &Literal) -> bool {
+    let repr = lit.to_string();
+    let repr = repr.strip_prefix('r').unwrap_or(&repr);
+    repr.trim_matches('#').trim_matches('"') == BIN_ENV
+}
+
+/// Every `fn` in `src` (nested and in `impl`/`mod` blocks too) as a
+/// [`Scope`], plus [`FILE_SCOPE`]. Works on tokens, not text: comments are
+/// gone and a string literal is a single token, so neither can fake or hide a
+/// call. Macro bodies (`vec![..]`, `assert!(..)`) are token groups and are
+/// scanned like any other.
+fn scan_scopes(src: &str) -> Result<Vec<Scope>, String> {
+    let tokens: TokenStream = src.parse().map_err(|e| format!("tokenize failed: {e:?}"))?;
+    let mut scopes = vec![Scope { name: FILE_SCOPE.into(), ..Scope::default() }];
+    walk(tokens, 0, &mut scopes);
+    Ok(scopes)
+}
+
+/// Record the facts in `stream` against `scopes[cur]`. A `fn <name>` opens a
+/// new scope at its first `{..}` group; a `;` first means a bodiless decl.
+fn walk(stream: TokenStream, cur: usize, scopes: &mut Vec<Scope>) {
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let mut pending_fn: Option<String> = None;
+    for (i, tt) in tokens.iter().enumerate() {
+        match tt {
+            TokenTree::Ident(id) => {
+                let after_fn = matches!(i.checked_sub(1).map(|j| &tokens[j]), Some(TokenTree::Ident(p)) if p == "fn");
+                let next = tokens.get(i + 1);
+                if id == "fn" {
+                    if let Some(TokenTree::Ident(name)) = next {
+                        pending_fn = Some(name.to_string());
+                    }
+                } else if after_fn {
+                    // A definition's own name is neither a call nor a reference.
+                } else if id == "stibbons_bin" {
+                    scopes[cur].refs_bin = true;
+                } else if id == "stibbons_cmd"
+                    && matches!(next, Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis)
+                {
+                    scopes[cur].calls_cmd = true;
+                }
             }
-        }
-        if let Some((_, body)) = current.as_mut() {
-            body.push_str(line);
-            body.push('\n');
-            if line == "}" || (line.ends_with('}') && !line.starts_with(' ')) {
-                fns.push(current.take().unwrap());
+            TokenTree::Literal(lit) => {
+                if is_bin_path_literal(lit) {
+                    scopes[cur].names_bin_path = true;
+                }
+            }
+            TokenTree::Punct(p) => {
+                if p.as_char() == ';' {
+                    pending_fn = None;
+                }
+            }
+            TokenTree::Group(g) => {
+                let body_of =
+                    if g.delimiter() == Delimiter::Brace { pending_fn.take() } else { None };
+                if let Some(name) = body_of {
+                    scopes.push(Scope { name, ..Scope::default() });
+                    let idx = scopes.len() - 1;
+                    walk(g.stream(), idx, scopes);
+                } else {
+                    walk(g.stream(), cur, scopes);
+                }
             }
         }
     }
-    fns
 }
 
-/// Every stibbons spawn in `src` must go through `stibbons_cmd`:
-/// - The binary path (`CARGO_BIN_EXE_stibbons`) appears only in `stibbons_bin`.
-/// - `stibbons_bin()` is called only from `stibbons_cmd`.
-/// - Every `run_*` helper calls `stibbons_cmd(`.
-fn check_routing(src: &str) -> Result<(), String> {
-    let fns = top_level_fns(src);
-    let names: Vec<&str> = fns.iter().map(|(n, _)| n.as_str()).collect();
-    if !names.contains(&"stibbons_cmd") || !names.contains(&"stibbons_bin") {
-        return Err(format!("stibbons_cmd/stibbons_bin not found; parsed fns: {names:?}"));
+/// Every stibbons spawn in one test source must go through the shared builder:
+/// - The binary path (`CARGO_BIN_EXE_stibbons`) appears only in
+///   `common::stibbons_bin`.
+/// - `stibbons_bin` is referenced only from `common::hermetic_stibbons`.
+/// - In `common/mod.rs`, every `run_*` helper calls `stibbons_cmd(`.
+fn check_routing(src: &str, is_common: bool) -> Result<(), String> {
+    let scopes = scan_scopes(src)?;
+    if is_common {
+        let names: Vec<&str> = scopes.iter().map(|s| s.name.as_str()).collect();
+        for want in ["stibbons_bin", BUILDER, "stibbons_cmd"] {
+            if !names.contains(&want) {
+                return Err(format!("`{want}` not found; scanned fns: {names:?}"));
+            }
+        }
     }
     let mut run_helpers = 0;
-    for (name, body) in &fns {
-        if body.contains("CARGO_BIN_EXE_stibbons") && name != "stibbons_bin" {
-            return Err(format!("`{name}` names the stibbons binary directly"));
+    for s in &scopes {
+        let name = s.name.as_str();
+        if s.names_bin_path && !(is_common && name == "stibbons_bin") {
+            return Err(format!("`{name}` names the stibbons binary ({BIN_ENV}) directly"));
         }
-        if body.contains("stibbons_bin()")
-            && !matches!(name.as_str(), "stibbons_cmd" | "stibbons_bin")
-        {
-            return Err(format!("`{name}` spawns stibbons_bin() outside stibbons_cmd"));
+        if s.refs_bin && !(is_common && name == BUILDER) {
+            return Err(format!("`{name}` uses stibbons_bin outside common::{BUILDER}"));
         }
-        if name.starts_with("run_") {
+        if is_common && name.starts_with("run_") {
             run_helpers += 1;
-            if !body.contains("stibbons_cmd(") {
+            if !s.calls_cmd {
                 return Err(format!("`{name}` does not route through stibbons_cmd"));
             }
         }
     }
-    if run_helpers == 0 {
-        return Err("no run_* helpers found — the parser or the layout drifted".into());
+    if is_common && run_helpers == 0 {
+        return Err("no run_* helpers found — the scanner or the layout drifted".into());
     }
     Ok(())
 }
 
-/// #1746 AC2: a `run_*` helper that bypasses `stibbons_cmd` fails this test.
-#[test]
-fn run_helpers_route_through_stibbons_cmd() {
-    if let Err(e) = check_routing(COMMON_SRC) {
-        panic!("tests/common/mod.rs: {e}");
+/// Every `.rs` file under `dir`, recursively, sorted.
+fn rust_sources(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("read tests dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            out.extend(rust_sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
     }
-    // Sanity floor: the parser must see the helpers we know exist.
-    let names: Vec<String> = top_level_fns(COMMON_SRC).into_iter().map(|(n, _)| n).collect();
-    for known in ["run_worktree", "run_status", "run_init_noninteractive", "stibbons_cmd"] {
-        assert!(names.iter().any(|n| n == known), "parser missed `{known}`; got {names:?}");
+    out.sort();
+    out
+}
+
+/// #1793 AC1: no test binary keeps its own stibbons spawn helper. Every file
+/// under `tests/` is checked, so a new binary that names the executable
+/// itself fails here.
+#[test]
+fn every_test_source_routes_through_common() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let files = rust_sources(&root);
+    let rels: Vec<PathBuf> =
+        files.iter().map(|p| p.strip_prefix(&root).expect("under tests/").to_path_buf()).collect();
+    // Sanity floor: the walk must reach the files that once spawned on their own.
+    for known in [
+        "common/mod.rs",
+        "standards_common/mod.rs",
+        "labels_integration.rs",
+        "version_stamp.rs",
+        "spawn_hermeticity.rs",
+    ] {
+        assert!(rels.iter().any(|r| r == Path::new(known)), "walk missed {known}; got {rels:?}");
+    }
+    let failures: Vec<String> = files
+        .iter()
+        .zip(&rels)
+        .filter_map(|(path, rel)| {
+            let src = std::fs::read_to_string(path).expect("read test source");
+            let is_common = rel == Path::new("common/mod.rs");
+            check_routing(&src, is_common).err().map(|e| format!("tests/{}: {e}", rel.display()))
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "stibbons spawns bypassing tests/common:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The scanner sees the helpers we know exist in `common/mod.rs`.
+#[test]
+fn scanner_finds_common_helpers() {
+    let scopes = scan_scopes(COMMON_SRC).expect("scan common");
+    let names: Vec<&str> = scopes.iter().map(|s| s.name.as_str()).collect();
+    for known in ["run_worktree", "run_status", "run_init_noninteractive", "stibbons_cmd", BUILDER]
+    {
+        assert!(names.contains(&known), "scanner missed `{known}`; got {names:?}");
     }
 }
 
-/// The guard rejects each bypass shape, on synthetic copies of the real source
-/// (never by editing the tracked file).
+/// The guard rejects each bypass shape, on synthetic sources (never by
+/// editing a tracked file). `(label, src, is_common, expected rejection)`;
+/// each expectation names both the scope and the rule, so a case cannot pass
+/// because a different rule happened to fire.
 #[test]
 fn routing_guard_rejects_bypasses() {
-    let bypass_run = format!(
-        "{COMMON_SRC}\npub fn run_foo(cwd: &Path) -> Output {{\n    \
-         Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}}\n"
-    );
-    let bare_spawn = format!(
-        "{COMMON_SRC}\npub fn sneaky(cwd: &Path) -> Output {{\n    \
-         Command::new(env!(\"CARGO_BIN_EXE_stibbons\")).current_dir(cwd).output().unwrap()\n}}\n"
-    );
-    let unrouted_run = format!(
-        "{COMMON_SRC}\npub fn run_bar(cwd: &Path) -> Output {{\n    \
-         // stibbons_cmd( mentioned only in a comment\n    \
-         sneaky(cwd)\n}}\n"
-    );
-    let trailing_comment_run = format!(
-        "{COMMON_SRC}\npub fn run_baz(cwd: &Path) -> Output {{\n    \
-         sneaky(cwd) // was stibbons_cmd(\"baz\", cwd)\n}}\n"
-    );
-    for (label, src, want) in [
-        ("run_* spawning stibbons_bin()", bypass_run, "run_foo"),
-        ("bare CARGO_BIN_EXE spawn", bare_spawn, "sneaky"),
-        ("run_* not calling stibbons_cmd", unrouted_run, "run_bar"),
-        ("stibbons_cmd( only in a trailing comment", trailing_comment_run, "run_baz"),
-    ] {
-        match check_routing(&src) {
+    let common_with = |extra: &str| format!("{COMMON_SRC}\n{extra}\n");
+    let cases = [
+        (
+            "run_* spawning stibbons_bin()",
+            common_with(
+                "pub fn run_foo(cwd: &Path) -> Output {\n    \
+                 Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}",
+            ),
+            true,
+            "`run_foo` uses stibbons_bin outside",
+        ),
+        (
+            "bare CARGO_BIN_EXE spawn",
+            common_with(
+                "pub fn sneaky(cwd: &Path) -> Output {\n    \
+                 Command::new(env!(\"CARGO_BIN_EXE_stibbons\")).current_dir(cwd).output().unwrap()\n}",
+            ),
+            true,
+            "`sneaky` names the stibbons binary",
+        ),
+        (
+            "run_* not calling stibbons_cmd",
+            common_with(
+                "pub fn run_bar(cwd: &Path) -> Output {\n    \
+                 // stibbons_cmd( mentioned only in a comment\n    sneaky(cwd)\n}",
+            ),
+            true,
+            "`run_bar` does not route through stibbons_cmd",
+        ),
+        (
+            "stibbons_cmd( only in a trailing comment",
+            common_with(
+                "pub fn run_baz(cwd: &Path) -> Output {\n    \
+                 sneaky(cwd) // was stibbons_cmd(\"baz\", cwd)\n}",
+            ),
+            true,
+            "`run_baz` does not route through stibbons_cmd",
+        ),
+        (
+            "stibbons_cmd( only in a string literal",
+            common_with(
+                "pub fn run_qux(cwd: &Path) -> Output {\n    \
+                 let _ = \"stibbons_cmd(\\\"qux\\\", cwd)\";\n    sneaky(cwd)\n}",
+            ),
+            true,
+            "`run_qux` does not route through stibbons_cmd",
+        ),
+        (
+            "stibbons_cmd( only in a raw string literal",
+            common_with(
+                "pub fn run_raw(cwd: &Path) -> Output {\n    \
+                 let _ = r#\"stibbons_cmd(\"raw\", cwd)\"#;\n    sneaky(cwd)\n}",
+            ),
+            true,
+            "`run_raw` does not route through stibbons_cmd",
+        ),
+        (
+            "non-common binary with its own stibbons_bin",
+            "const fn stibbons_bin() -> &'static str {\n    env!(\"CARGO_BIN_EXE_stibbons\")\n}\n\
+             fn run(cwd: &Path) -> Output {\n    \
+             Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}\n"
+                .to_owned(),
+            false,
+            "`stibbons_bin` names the stibbons binary",
+        ),
+        (
+            "non-common binary calling a stibbons_bin it imported",
+            "fn run(cwd: &Path) -> Output {\n    \
+             Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}\n"
+                .to_owned(),
+            false,
+            "`run` uses stibbons_bin outside",
+        ),
+        (
+            "non-common binary path nested in a macro",
+            "fn bins() -> Vec<&'static str> {\n    vec![env!(\"CARGO_BIN_EXE_stibbons\")]\n}\n"
+                .to_owned(),
+            false,
+            "`bins` names the stibbons binary",
+        ),
+        (
+            "non-common binary path in a const",
+            "const BIN: &str = env!(r\"CARGO_BIN_EXE_stibbons\");\n".to_owned(),
+            false,
+            "`<file scope>` names the stibbons binary",
+        ),
+    ];
+    for (label, src, is_common, want) in cases {
+        match check_routing(&src, is_common) {
             Ok(()) => panic!("guard accepted a bypass: {label}"),
             Err(e) => assert!(e.contains(want), "{label}: wrong rejection: {e}"),
         }
     }
+}
+
+/// Positive controls: the guard must not reject legitimate shapes.
+#[test]
+fn routing_guard_accepts_routed_spawns() {
+    assert_eq!(check_routing(COMMON_SRC, true), Ok(()));
+    let routed = "fn run(cwd: &Path) -> Output {\n    \
+                  common::hermetic_stibbons(cwd).arg(\"--version\").output().unwrap()\n}\n\
+                  fn fixture() -> &'static str {\n    \
+                  \"Command::new(env!(\\\"CARGO_BIN_EXE_stibbons\\\"))\"\n}\n";
+    assert_eq!(check_routing(routed, false), Ok(()));
 }

@@ -14,7 +14,8 @@ pub fn testdata_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../containers-common/testdata")
 }
 
-/// Path to the stibbons binary under test.
+/// Path to the stibbons binary under test. Private on purpose: spawn through
+/// [`hermetic_stibbons`] / [`stibbons_cmd`].
 const fn stibbons_bin() -> &'static str {
     env!("CARGO_BIN_EXE_stibbons")
 }
@@ -46,20 +47,32 @@ pub fn scrub_git_env(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// Build a hermetic `stibbons <subcommand>` command rooted at `cwd`.
+/// Build a hermetic, argument-less `stibbons` command rooted at `cwd`.
+///
+/// This is the **only** place a stibbons spawn is built. Every integration-test
+/// binary under `tests/` routes through it (directly, or via [`stibbons_cmd`]);
+/// `spawn_hermeticity.rs` fails any file that names the binary itself (#1793).
 ///
 /// stibbons shells out to git (`worktree add`, `status`, `rebase`, ...), so the
 /// enclosing environment must not steer those children: any of
 /// [`LEAKY_GIT_VARS`] leaked from e.g. a pre-push hook would retarget them at
 /// the outer repo, and a host without a global gitconfig would fail any commit or
 /// rebase for lack of an identity.
-pub fn stibbons_cmd(subcommand: &str, cwd: &Path) -> Command {
+pub fn hermetic_stibbons(cwd: &Path) -> Command {
     let mut cmd = Command::new(stibbons_bin());
-    scrub_git_env(cmd.current_dir(cwd).arg(subcommand))
+    scrub_git_env(cmd.current_dir(cwd))
         .env("GIT_AUTHOR_NAME", TEST_GIT_NAME)
         .env("GIT_AUTHOR_EMAIL", TEST_GIT_EMAIL)
         .env("GIT_COMMITTER_NAME", TEST_GIT_NAME)
         .env("GIT_COMMITTER_EMAIL", TEST_GIT_EMAIL);
+    cmd
+}
+
+/// Build a hermetic `stibbons <subcommand>` command rooted at `cwd`
+/// (see [`hermetic_stibbons`]).
+pub fn stibbons_cmd(subcommand: &str, cwd: &Path) -> Command {
+    let mut cmd = hermetic_stibbons(cwd);
+    cmd.arg(subcommand);
     cmd
 }
 

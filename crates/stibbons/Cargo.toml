@@ -25,4 +25,7 @@ inquire = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# Tokenizer for the spawn-hermeticity guard (tests/spawn_hermeticity.rs): it
+# drops comments and keeps a string literal as one token. Already in the tree.
+proc-macro2 = "1"
 tempfile = { workspace = true }

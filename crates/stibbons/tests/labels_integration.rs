@@ -13,33 +13,19 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-/// Path to the stibbons binary under test.
-const fn stibbons_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_stibbons")
-}
+mod common;
 
-/// Run `stibbons <args...>` in `cwd`.
+/// Run `stibbons <args...>` in `cwd`, through the shared hermetic builder.
 ///
-/// Strips the `GIT_*` variables git exports into hook environments. Under a
-/// lefthook pre-push run, `GIT_DIR`/`GIT_WORK_TREE`/etc. point at the *outer*
-/// repo; the stibbons binary shells `git remote get-url origin`, which would
-/// then resolve against the real repo instead of the test's fixture, so
-/// `undetectable_platform_without_remote_errors` (a fixture repo with no
-/// `origin`) would spuriously succeed. See
+/// That builder strips the `GIT_*` variables git exports into hook
+/// environments. Under a lefthook pre-push run, `GIT_DIR`/`GIT_WORK_TREE`/etc.
+/// point at the *outer* repo; the stibbons binary shells
+/// `git remote get-url origin`, which would then resolve against the real repo
+/// instead of the test's fixture, so `undetectable_platform_without_remote_errors`
+/// (a fixture repo with no `origin`) would spuriously succeed. See
 /// `.claude/memory/git-env-leak-breaks-worktree-tests.md`.
 fn run(cwd: &Path, args: &[&str]) -> Output {
-    without_git_env(Command::new(stibbons_bin()).current_dir(cwd).args(args))
-        .output()
-        .expect("failed to spawn stibbons")
-}
-
-/// Remove the git-exported environment variables that leak the outer repo into
-/// a subprocess run in a fixture repo.
-fn without_git_env(cmd: &mut Command) -> &mut Command {
-    for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
-        cmd.env_remove(var);
-    }
-    cmd
+    common::hermetic_stibbons(cwd).args(args).output().expect("failed to spawn stibbons")
 }
 
 /// Write a skill `metadata.yml` under `root/<name>/metadata.yml`.
@@ -189,9 +175,10 @@ fn undetectable_platform_without_remote_errors() {
     // Initialize an empty git repo so `git remote get-url origin` fails cleanly.
     // Strip the leaking GIT_* env vars here too, or `git init` may target the
     // outer repo rather than the fixture.
-    let init = without_git_env(Command::new("git").current_dir(tmp.path()).args(["init", "-q"]))
-        .output()
-        .expect("git init");
+    let init =
+        common::scrub_git_env(Command::new("git").current_dir(tmp.path()).args(["init", "-q"]))
+            .output()
+            .expect("git init");
     assert!(init.status.success());
 
     let out = run(tmp.path(), &["labels", "sync", "--skills-dir", skills.to_str().unwrap()]);

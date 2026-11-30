@@ -5,17 +5,17 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-pub const fn stibbons_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_stibbons")
-}
+/// The shared hermetic spawn builder, so these binaries never name the
+/// stibbons executable themselves (#1793).
+#[path = "../common/mod.rs"]
+pub mod common;
 
 /// Run `stibbons setup standards <args...>` in `cwd`.
 pub fn standards(cwd: &Path, args: &[&str]) -> Output {
-    Command::new(stibbons_bin())
-        .current_dir(cwd)
-        .args(["setup", "standards"])
+    common::stibbons_cmd("setup", cwd)
+        .arg("standards")
         .args(args)
         .output()
         .expect("failed to spawn stibbons")

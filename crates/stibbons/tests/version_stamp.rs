@@ -10,12 +10,8 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
-/// Absolute path to the stibbons binary under test (provided by cargo).
-const fn stibbons_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_stibbons")
-}
+mod common;
 
 /// The crate's own Cargo version — what a regressed build would wrongly stamp.
 const fn cargo_pkg_version() -> &'static str {
@@ -37,7 +33,8 @@ fn repo_version() -> String {
 
 #[test]
 fn version_flag_reports_version_file_not_crate_version() {
-    let out = Command::new(stibbons_bin())
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let out = common::hermetic_stibbons(cwd.path())
         .arg("--version")
         .output()
         .expect("failed to spawn stibbons --version");
@@ -70,10 +67,9 @@ fn version_flag_reports_version_file_not_crate_version() {
 #[test]
 fn startup_log_line_reports_version_file() {
     let cwd = tempfile::tempdir().expect("tempdir");
-    let out = Command::new(stibbons_bin())
+    let out = common::hermetic_stibbons(cwd.path())
         // Default `info` filter must apply; a caller's RUST_LOG could hide it.
         .env_remove("RUST_LOG")
-        .current_dir(cwd.path())
         .output()
         .expect("failed to spawn bare stibbons");
     assert!(out.status.success(), "bare `stibbons` should exit 0");
