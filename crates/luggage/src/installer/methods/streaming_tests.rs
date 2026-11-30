@@ -8,10 +8,10 @@
 use super::*;
 
 use std::fs;
-use std::process::{Command, Stdio};
 
 use tempfile::tempdir;
 
+use crate::installer::methods::test_reexec::reexec_self;
 use crate::installer::methods::{CommandRunner, ProcessRunner, RecordingRunner};
 
 /// Every line a step writes reaches the log callback, stdout then stderr,
@@ -93,19 +93,12 @@ fn process_runner_removes_inherited_variables() {
     const SENTINEL: &str = "env_remove checks ran";
 
     let Some(inherited) = std::env::var_os(MARKER) else {
-        let module = module_path!();
-        let module = module.split_once("::").map_or(module, |(_, rest)| rest);
-        let name = format!("{module}::process_runner_removes_inherited_variables");
-        let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--test-threads=1", "--nocapture"])
-            .env(MARKER, "inherited")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let (stdout, stderr) =
-            (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "child run failed ({}):\n{stdout}\n{stderr}", out.status);
-        assert!(stdout.contains(SENTINEL), "child never ran the checks:\n{stdout}\n{stderr}");
+        reexec_self(
+            module_path!(),
+            "process_runner_removes_inherited_variables",
+            &[(MARKER, "inherited")],
+            SENTINEL,
+        );
         return;
     };
     let inherited = inherited.into_string().unwrap();

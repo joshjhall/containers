@@ -35,6 +35,8 @@ pub mod script_installer;
 pub mod source_build;
 mod streaming;
 pub mod tarball;
+#[cfg(test)]
+mod test_reexec;
 
 use streaming::Tail;
 pub use streaming::{
