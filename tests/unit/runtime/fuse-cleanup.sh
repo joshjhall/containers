@@ -67,6 +67,9 @@ teardown() {
 # before forking its child, so a running parent could fork between `pkill -P`
 # and `kill` and leave that late child holding the fd. A stopped process cannot
 # fork; TERM is then delivered on CONT. A no-op for an empty or dead PID.
+# The suite cannot pin this ordering deterministically (its cases wait for the
+# child first); a 200-iteration reap-right-after-fork probe leaked once with
+# pkill-then-kill and never with STOP-first (#1815). Keep the order.
 reap_holder() {
     local pid="${1:-}"
     [ -n "$pid" ] || return 0
@@ -467,11 +470,12 @@ release_lock() {
         waited=$((waited + 1))
         [ "$waited" -gt 100 ] && break
     done
-    # Explicit: pkill does not wait for the child to die, so under load the
-    # first probe can lose that race and the loop iterates — and a loop ending
-    # in `[ ... ] && break` returned that false status. A case ending in
-    # release_lock then "returned 1 without recording a verdict" (#1815).
-    return 0
+    # Explicit status: pkill does not wait for the child to die, so under load
+    # the first probe can lose that race and the loop iterates — and a loop
+    # ending in `[ ... ] && break` returned that false status, so a case ending
+    # in release_lock flaked as "returned 1 without recording a verdict"
+    # (#1815). Now only a lock still held after the full wait is non-zero.
+    [ "$waited" -le 100 ]
 }
 
 test_skips_when_lock_is_held() {
