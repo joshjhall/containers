@@ -357,9 +357,12 @@ fn apply_write(
         return Err(write_error(api.program(), w, &last).into());
     };
     let mut failed = "failed";
-    // A 4xx (a missing permission, a rejected body) fails the same way again.
+    // A 4xx (a missing permission, a rejected body) fails the same way again;
+    // a status-less failure may be a CLI or auth error, or a write that landed.
+    // Either way the restore below is a second attempt of its own.
     if is_transient(&last) {
-        writeln!(err, "warning: {} failed ({last}); retrying once", w.describe)?;
+        // Best-effort: a broken stderr must not skip the restore below.
+        let _ = writeln!(err, "warning: {} failed ({last}); retrying once", w.describe);
         match send() {
             Ok(_) => return Ok(()),
             Err(e) => (last, failed) = (e, "failed twice"),
@@ -367,7 +370,8 @@ fn apply_write(
     }
     let mut msg = format!("{} {failed}: {last}", w.describe);
     push_403_hint(&mut msg, api.program(), &last);
-    match api.send(w.method, &w.path, Some(&restore.body)) {
+    let restored = api.send(w.method, &w.path, Some(&restore.body));
+    match &restored {
         Ok(_) => {
             let _ = write!(msg, "\n  restored {}", restore.restores);
             if !restore.lost.is_empty() {
@@ -393,7 +397,12 @@ fn apply_write(
         Ok(None) => true,
         Err(e) => {
             let _ = write!(msg, "\n  could not re-read {}: {e}", restore.subject);
-            true
+            // After a restore that succeeded, the branch is most likely
+            // protected: say it is unconfirmed rather than that it is not.
+            if restored.is_ok() {
+                msg.push_str("; run `stibbons setup platform --check` to confirm its protection");
+            }
+            restored.is_err()
         }
     };
     if unprotected && let Some(note) = &w.on_fail {
@@ -402,10 +411,9 @@ fn apply_write(
     Err(msg.into())
 }
 
-/// True for a failure a retry could get past: no HTTP status (a transport or
-/// CLI error), a rate limit, or a server error.
+/// True for a failure a retry could get past: a rate limit or a server error.
 fn is_transient(e: &ApiError) -> bool {
-    e.status.is_none_or(|s| s == 429 || s >= 500)
+    e.status.is_some_and(|s| s == 429 || s >= 500)
 }
 
 /// A failed write as a message that says what to do about it.
@@ -913,6 +921,67 @@ mod tests {
         let e = first_err.expect("apply fails");
         assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
         assert!(e.contains("is now UNPROTECTED"), "{e}");
+    }
+
+    #[test]
+    fn a_restored_branch_that_cannot_be_re_read_is_unconfirmed_not_unprotected() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 403, 1);
+        let labels = FakeLabels::with(&[]);
+        let (settings, label_spec) = load_specs(Platform::GitLab).unwrap();
+        let plan =
+            build_plan(Platform::GitLab, &settings, &label_spec, Path::new("/x"), &api, &labels)
+                .unwrap();
+        api.fail_get_with(GL_MAIN, 502);
+        let e = plan
+            .actions
+            .iter()
+            .find_map(|a| apply(a, &api, &labels, &mut Vec::new()).err())
+            .expect("apply fails")
+            .to_string();
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
+        assert!(e.contains("--check` to confirm its protection"), "{e}");
+        assert!(!e.contains("UNPROTECTED"), "{e}");
+    }
+
+    #[test]
+    fn a_broken_stderr_does_not_skip_the_restore() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 502, 2);
+        let labels = FakeLabels::with(&[]);
+        let (settings, label_spec) = load_specs(Platform::GitLab).unwrap();
+        let plan =
+            build_plan(Platform::GitLab, &settings, &label_spec, Path::new("/x"), &api, &labels)
+                .unwrap();
+        let e = plan
+            .actions
+            .iter()
+            .find_map(|a| apply(a, &api, &labels, &mut Broken).err())
+            .expect("apply fails")
+            .to_string();
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert_eq!(protect_posts(&api), 3);
+    }
+
+    #[test]
+    fn only_rate_limits_and_server_errors_are_transient() {
+        let e = |status| ApiError { status, message: String::new() };
+        for s in [429, 500, 502, 503] {
+            assert!(is_transient(&e(Some(s))), "{s}");
+        }
+        for s in [None, Some(400), Some(403), Some(409), Some(422), Some(499)] {
+            assert!(!is_transient(&e(s)), "{s:?}");
+        }
     }
 
     #[test]

@@ -231,7 +231,10 @@ fn restore_body(name: &str, path: &str, have: &Value) -> Restore {
             }
             // An absent unprotect list is GitLab's own default, not a loss.
             None if key != "unprotect_access_level" || !principals.is_empty() => {
-                lost.push(format!("{label} role level (none to restore)"));
+                lost.push(format!(
+                    "{label} role level (none to restore; GitLab's default applies, \
+                     which may be broader)"
+                ));
             }
             None => {}
         }
@@ -584,7 +587,7 @@ mod tests {
             r.lost,
             [
                 "1 push user/group/deploy-key grant(s)",
-                "merge role level (none to restore)",
+                "merge role level (none to restore; GitLab's default applies, which may be broader)",
                 "1 merge user/group/deploy-key grant(s)",
             ]
         );
@@ -606,9 +609,9 @@ mod tests {
         assert_eq!(
             r.lost,
             [
-                "push role level (none to restore)",
-                "merge role level (none to restore)",
-                "unprotect role level (none to restore)",
+                "push role level (none to restore; GitLab's default applies, which may be broader)",
+                "merge role level (none to restore; GitLab's default applies, which may be broader)",
+                "unprotect role level (none to restore; GitLab's default applies, which may be broader)",
                 "1 unprotect user/group/deploy-key grant(s)",
             ]
         );
