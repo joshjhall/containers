@@ -299,17 +299,32 @@ _step_body() {
         'NR > s && /^      - name:/ { exit } NR >= s { print }' "$1"
 }
 
+# ERE for a step `env:` value (10-space `VAR: ...${{ <expr> }}` line) whose
+# expression is $1, itself an ERE. Anchoring to the env line means a comment
+# that merely mentions the expression cannot satisfy a guard.
+_env_ref() {
+    /usr/bin/printf '^          [A-Z_][A-Z0-9_]*: .*\\$\\{\\{ %s \\}\\}$' "$1"
+}
+
 # #1670: on publish runs the floating tags (latest, vX*) must move only after
 # the Trivy gate and signing pass. build-push may push the immutable sha tag
 # alone; a later `imagetools create` step promotes the floating ones.
 _check_floating_tags_gated() {
     local wf="$1" push_line trivy_line sign_line promote_line push_tags
+    local tags_line target_line summary_line
     push_line="$(_step_line "$wf" 'Build & push (main / tag')"
     trivy_line="$(_step_line "$wf" 'Trivy scan')"
     sign_line="$(_step_line "$wf" 'Sign image and attest SBOM')"
     promote_line="$(_step_line "$wf" 'Promote floating tags')"
-    [ -n "$push_line" ] && [ -n "$trivy_line" ] && [ -n "$sign_line" ] && [ -n "$promote_line" ] || {
-        /usr/bin/echo "missing step (push=$push_line trivy=$trivy_line sign=$sign_line promote=$promote_line)"
+    tags_line="$(_step_line "$wf" 'Compute image tags')"
+    target_line="$(_step_line "$wf" 'Compute Trivy target')"
+    summary_line="$(_step_line "$wf" 'Write build summary')"
+    # Every step read below must exist: _step_body with an empty start line
+    # would compare `NR >= ""` and silently yield the wrong lines.
+    [ -n "$push_line" ] && [ -n "$trivy_line" ] && [ -n "$sign_line" ] && [ -n "$promote_line" ] &&
+        [ -n "$tags_line" ] && [ -n "$target_line" ] && [ -n "$summary_line" ] || {
+        /usr/bin/echo "missing step (push=$push_line trivy=$trivy_line sign=$sign_line promote=$promote_line" \
+            "tags=$tags_line target=$target_line summary=$summary_line)"
         return
     }
     # The `tags:` line inside the build-push step (before the next step).
@@ -334,11 +349,11 @@ _check_floating_tags_gated() {
     }
     # Promotion must copy the scanned digest onto the floating tag set, and
     # only on publish runs (never PRs).
-    /usr/bin/grep -q 'steps\.build_push\.outputs\.digest' <<<"$promote_body" || {
+    /usr/bin/grep -qE "$(_env_ref 'steps\.build_push\.outputs\.digest')" <<<"$promote_body" || {
         /usr/bin/echo "promote source is not the build_push digest"
         return
     }
-    /usr/bin/grep -q 'steps\.tags\.outputs\.floating' <<<"$promote_body" || {
+    /usr/bin/grep -qE "$(_env_ref 'steps\.tags\.outputs\.floating')" <<<"$promote_body" || {
         /usr/bin/echo "promote step does not read steps.tags.outputs.floating"
         return
     }
@@ -366,7 +381,7 @@ _check_floating_tags_gated() {
     # The pushed (immutable) tag must be the sha tag alone, and no floating
     # tag may name it: otherwise a floating tag would be pushed pre-scan.
     local tags_body
-    tags_body="$(_step_body "$wf" "$(_step_line "$wf" 'Compute image tags')")"
+    tags_body="$(_step_body "$wf" "$tags_line")"
     /usr/bin/grep -qE '^ +echo "immutable=\$\{IMAGE\}:sha-\$\{SHORT_SHA\}"$' <<<"$tags_body" || {
         /usr/bin/echo "immutable output must be exactly \${IMAGE}:sha-\${SHORT_SHA}"
         return
@@ -386,20 +401,25 @@ _check_floating_tags_gated() {
         return
     fi
     # Trivy must scan the pushed digest (via trivy_target), not a tag.
-    local target_line target_body
-    target_line="$(_step_line "$wf" 'Compute Trivy target')"
-    target_body="$(_step_body "$wf" "${target_line:-0}")"
-    /usr/bin/grep -qE '^          image-ref: \$\{\{ steps\.trivy_target\.outputs\.ref \}\}$' <<<"$trivy_body" &&
-        /usr/bin/grep -q 'steps\.build_push\.outputs\.digest' <<<"$target_body" || {
-        /usr/bin/echo "Trivy must scan steps.trivy_target.outputs.ref built from the build_push digest"
+    local target_body
+    target_body="$(_step_body "$wf" "$target_line")"
+    /usr/bin/grep -qE '^          image-ref: \$\{\{ steps\.trivy_target\.outputs\.ref \}\}$' <<<"$trivy_body" || {
+        /usr/bin/echo "Trivy image-ref must be steps.trivy_target.outputs.ref"
+        return
+    }
+    /usr/bin/grep -qE "$(_env_ref 'steps\.build_push\.outputs\.digest')" <<<"$target_body" || {
+        /usr/bin/echo "Trivy target must be built from the build_push digest"
         return
     }
     # The summary's promoted/withheld line is driven by the promote output.
     local summary_body
-    summary_body="$(_step_body "$wf" "$(_step_line "$wf" 'Write build summary')")"
-    /usr/bin/grep -q 'promoted=true.*GITHUB_OUTPUT' <<<"$promote_body" &&
-        /usr/bin/grep -q 'steps\.promote\.outputs\.promoted' <<<"$summary_body" || {
-        /usr/bin/echo "promote must emit promoted=true and the summary must read steps.promote.outputs.promoted"
+    summary_body="$(_step_body "$wf" "$summary_line")"
+    /usr/bin/grep -qE '^ +echo "promoted=true" >> "\$GITHUB_OUTPUT"$' <<<"$promote_body" || {
+        /usr/bin/echo "promote must write promoted=true to \$GITHUB_OUTPUT"
+        return
+    }
+    /usr/bin/grep -qE "$(_env_ref 'steps\.promote\.outputs\.promoted')" <<<"$summary_body" || {
+        /usr/bin/echo "summary must read steps.promote.outputs.promoted"
         return
     }
     /usr/bin/echo ok
@@ -433,6 +453,18 @@ trivy-exit0|exit-code|{sub(/exit-code: "1"/, "exit-code: \"0\"")} 1
 trivy-coe|continue-on-error|/- name: Trivy scan/{print; print "        continue-on-error: true"; next} 1
 sign-if-always|sign step if|/- name: Sign image and attest SBOM/{print; getline; print "        if: always()"; next} 1
 promote-always|promote step if|/- name: Promote floating tags/{print; getline; print; getline; print "        if: always()"; next} 1
+promote-src-tag|promote source is not the build_push digest|/- name: Promote floating tags/{p=1} p && /IMAGE_WITH_DIGEST:/{sub(/@\$\{\{ steps\.build_push\.outputs\.digest \}\}/, ":latest"); p=0} 1
+promote-src-in-comment|promote source is not the build_push digest|/- name: Promote floating tags/{p=1} p && /IMAGE_WITH_DIGEST:/{print "          # was ${{ steps.build_push.outputs.digest }}"; sub(/@\$\{\{ steps\.build_push\.outputs\.digest \}\}/, ":latest"); p=0} 1
+floating-renamed|does not read steps.tags.outputs.floating|{sub(/FLOATING_TAGS: \$\{\{ steps\.tags\.outputs\.floating \}\}/, "FLOATING_TAGS: ${{ steps.tags.outputs.floating_tags }}")} 1
+immutable-altered|immutable output must be exactly|{sub(/echo "immutable=\$\{IMAGE\}:sha-\$\{SHORT_SHA\}"/, "echo \"immutable=${IMAGE}:latest\"")} 1
+trivy-ref-tag|Trivy image-ref must be|{sub(/image-ref: \$\{\{ steps\.trivy_target\.outputs\.ref \}\}/, "image-ref: ${{ steps.pr_tag.outputs.tag }}")} 1
+trivy-target-not-digest|Trivy target must be built from the build_push digest|/- name: Compute Trivy target/{t=1} t && /DIGEST:/{print "          # DIGEST was ${{ steps.build_push.outputs.digest }}"; sub(/steps\.build_push\.outputs\.digest/, "steps.pr_tag.outputs.tag"); t=0} 1
+promoted-removed|promote must write promoted=true|!/echo "promoted=true"/
+promoted-in-comment|promote must write promoted=true|{sub(/echo "promoted=true"/, "# echo \"promoted=true\"")} 1
+summary-unread|summary must read steps.promote.outputs.promoted|{sub(/PROMOTED: \$\{\{ steps\.promote\.outputs\.promoted \}\}/, "PROMOTED: ${{ steps.promote.outputs.done }}")} 1
+tags-step-renamed|tags= target=|{sub(/- name: Compute image tags/, "- name: Compute tags")} 1
+target-step-renamed|target= summary=|{sub(/- name: Compute Trivy target/, "- name: Compute scan target")} 1
+summary-step-renamed|summary=)|{sub(/- name: Write build summary/, "- name: Write summary")} 1
 promote-before-trivy|order must be|/- name: Promote floating tags/{sub(/Promote floating tags/, "Promoted")} /- name: Build & push \(main/{print "      - name: Promote floating tags"; print "        run: docker buildx imagetools create"} 1
 MUTANTS
     unset -f _mutant
