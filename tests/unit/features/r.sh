@@ -219,8 +219,19 @@ test_r_sh_installs_exact_cran_version() {
     # revision of the same upstream version (#1824): every R package must be
     # pinned to the exact CRAN version resolved from the filtered listing
     assert_file_contains "$SOURCE_FILE" \
-        '^_r_cran_version=\$(r_cran_version_for "\${R_VERSION}" "\$_r_available")$' \
+        '^if ! _r_cran_version=\$(r_cran_version_for "\${R_VERSION}" "\$_r_available"); then$' \
         "r.sh resolves the exact CRAN version from the filtered madison listing"
+    # ...behind its own fail-closed guard, so a resolver that ever disagrees
+    # with r_version_published logs and exits 1 instead of installing `pkg=`
+    local verdict
+    verdict=$(command awk '
+        /^if ! _r_cran_version=\$\(r_cran_version_for / {inblk = 1; next}
+        inblk && /^[[:space:]]+exit 1$/ {found = 1}
+        inblk && /^fi$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+        END {print ((blocks == 1 && ok == 1) ? "ok" : "bad:" blocks "/" ok)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh exits 1 when the exact CRAN version cannot be resolved"
     local pkg
     for pkg in r-base-core r-base-dev r-recommended; do
         assert_file_contains "$SOURCE_FILE" \

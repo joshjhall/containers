@@ -184,7 +184,11 @@ fi
 # sorts above CRAN's (4.5.0-1~trixiecran.0) and the glob would install Debian's
 # build (#1824). r-base-dev and r-recommended are built from the same r-base
 # source, so they share r-base-core's version string.
-_r_cran_version=$(r_cran_version_for "${R_VERSION}" "$_r_available")
+if ! _r_cran_version=$(r_cran_version_for "${R_VERSION}" "$_r_available"); then
+    log_error "Could not resolve a CRAN package version for R_VERSION=${R_VERSION} from: $(printf '%s' "${_r_available:-<none>}" | command tr '\n' ' ')"
+    log_feature_end
+    exit 1
+fi
 log_message "Resolved R ${R_VERSION} to CRAN package version ${_r_cran_version}"
 
 apt_install \
