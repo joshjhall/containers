@@ -201,19 +201,15 @@ pub fn run(
     selections: &Selections,
     out: &mut dyn Write,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let want = match (want, asker.as_deref_mut()) {
-        (Some(w), _) => w,
-        (None, Some(a)) => a.continue_in_claude()?,
-        (None, None) => false,
-    };
-    if !want {
+    if want == Some(false) || (want.is_none() && asker.is_none()) {
         return Ok(Outcome::Declined);
     }
 
+    // Check what can be checked before asking, so a "yes" is never answered
+    // with "skipping".
     let prompt = render_prompt(selections);
-    writeln!(out)?;
     if !cli.installed() {
-        writeln!(out, "Claude Code (`claude`) is not on PATH; skipping the handoff.")?;
+        writeln!(out, "\nClaude Code (`claude`) is not on PATH; skipping the handoff.")?;
         writeln!(out, "Install Claude Code, then run `claude` in this repo with this prompt:\n")?;
         write!(out, "{prompt}")?;
         return Ok(Outcome::ClaudeMissing);
@@ -221,11 +217,21 @@ pub fn run(
     // An interactive session on piped stdio would hang or exit at once, and
     // installing for a session that cannot start is pointless.
     if !cli.terminal() {
-        writeln!(out, "No terminal to run Claude Code in; skipping the handoff.")?;
+        writeln!(out, "\nNo terminal to run Claude Code in; skipping the handoff.")?;
         writeln!(out, "Run `claude` in this repo from a terminal with this prompt:\n")?;
         write!(out, "{prompt}")?;
         return Ok(Outcome::NoTerminal);
     }
+    if want.is_none() {
+        let yes = match asker.as_deref_mut() {
+            Some(a) => a.continue_in_claude()?,
+            None => false,
+        };
+        if !yes {
+            return Ok(Outcome::Declined);
+        }
+    }
+    writeln!(out)?;
 
     // The baseline is already written, so a `claude` that cannot answer the
     // probe ends the handoff with the manual steps, not a failed wizard.
@@ -713,6 +719,20 @@ Wizard selections:
                 err.starts_with("`claude plugin marketplace list --json` ") && err.contains(want),
                 "{body}: {err}"
             );
+        }
+    }
+
+    /// Nothing is asked when the answer could only be "skipping".
+    #[test]
+    fn nothing_is_asked_when_claude_is_absent_or_there_is_no_terminal() {
+        for (installed, no_tty, want) in
+            [(false, false, Outcome::ClaudeMissing), (true, true, Outcome::NoTerminal)]
+        {
+            let mut cli = FakeClaude { installed, no_tty, ..Default::default() };
+            let mut a = Answers { go: true, install: true, asked: vec![] };
+            let (o, _) = go(&mut cli, Some(&mut a), None);
+            assert_eq!(o, want);
+            assert!(a.asked.is_empty(), "{want:?}: asked {:?}", a.asked);
         }
     }
 
