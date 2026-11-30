@@ -374,11 +374,13 @@ test_madison_versions_drops_non_cran_suites() {
  r-base-core | 4.4.2-1 | https://cran.example.org/debian trixie/main amd64 Packages
  r-base-core | 4.4.3-1~x-cran40/ | http://deb.debian.org/debian trixie/main amd64 Packages
  r-base-core | 4.4.4-1 | http://mirror.example.org/debian-cran40/ trixie/main amd64 Packages
- r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+ r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4.5.3-1~bookwormcran.0 | https://cloud.r-project.org/bin/linux/debian bookworm-cran40/ Packages"
     got=$(bash -c 'source "$1"; printf "%s\n" "$2" | r_madison_versions' \
         _ "$CHECKS_FILE" "$listing")
-    assert_equals "4.5.3-1~trixiecran.0" "$got" \
-        "only the trixie-cran40 row survives the origin filter"
+    # bookworm too: the filter must not be tied to one supported codename
+    assert_equals $'4.5.3-1~trixiecran.0\n4.5.3-1~bookwormcran.0' "$got" \
+        "only the trixie-cran40 and bookworm-cran40 rows survive the origin filter"
 }
 
 test_pin_present_passes() {
