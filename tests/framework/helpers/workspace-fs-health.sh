@@ -14,9 +14,11 @@
 #   tests/unit/runtime/workspace-fs-health-submodules.sh (staleness predicate, submodule traversal)
 #   tests/unit/runtime/workspace-fs-health-scope.sh      (PROJECT_ROOT scope resolution)
 #   tests/unit/runtime/workspace-fs-health-index-lock.sh (stale index.lock diagnostic, #1086)
+#   tests/unit/runtime/workspace-fs-health-signing.sh    (signing override survives setup, #1794)
 #
 # Source it AFTER framework.sh + init_test_framework — setup() reads
-# TEST_SCRATCH_BASE, which init_test_framework establishes.
+# TEST_SCRATCH_BASE, which init_test_framework establishes, and calls the
+# framework's tf_disable_git_signing.
 #
 # Split out of workspace-fs-health.sh in issue #832; the seam was identified by
 # the decomposition dimension of the PR #829 adversarial review.
@@ -67,6 +69,15 @@ setup() {
         GIT_OBJECT_DIRECTORY GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM \
         GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 \
         GIT_CONFIG_VALUE_0 GIT_CONFIG_PARAMETERS GIT_CONFIG 2>/dev/null || true
+
+    # That clear also drops the framework's signing-off override, which lives in
+    # GIT_CONFIG_PARAMETERS (#1789). Re-apply ONLY that override (issue #1794):
+    # without it, this suite's scratch commits — and any child bash, where
+    # BASH_ENV re-exports the drumknott GIT_CONFIG_COUNT with commit.gpgsign=true
+    # — sign through drumknott and fail intermittently with exit 128.
+    # tf_disable_git_signing touches GIT_CONFIG_PARAMETERS alone, so no
+    # GIT_CONFIG_COUNT / redirect variable comes back and #886/#894 still hold.
+    tf_disable_git_signing
 }
 
 teardown() {
@@ -81,6 +92,8 @@ teardown() {
         GIT_OBJECT_DIRECTORY GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM \
         GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 \
         GIT_CONFIG_VALUE_0 GIT_CONFIG_PARAMETERS GIT_CONFIG 2>/dev/null || true
+    # Same re-apply as setup(): git run between or after tests stays unsigned.
+    tf_disable_git_signing
 }
 
 # Run the script with the filesystem verdict forced via FS_CASE_STATE, so the
