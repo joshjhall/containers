@@ -8,7 +8,9 @@ mod standards_common;
 use std::fs;
 use std::path::Path;
 
-use standards_common::{assert_ok, shell_python_repo, standards, stdout_of};
+use standards_common::{
+    assert_ok, baseline_templates, copy_dir, shell_python_repo, standards, stdout_of,
+};
 
 const STATE: &str = ".stibbons-standards.yml";
 
@@ -134,4 +136,78 @@ fn state_without_ide_key_defaults_to_every_ide() {
         fs::read_to_string(tmp.path().join(STATE)).unwrap().contains("\nide:\n- vscode\n- zed\n")
     );
     assert_ok(&standards(tmp.path(), &["check"]), "check");
+}
+
+/// Dropping an IDE leaves its files on disk (said so) and keeps their record,
+/// so re-selecting it after the templates moved updates them in place rather
+/// than mistaking stibbons' own bytes for a user edit.
+#[test]
+fn reselecting_a_dropped_ide_updates_its_files() {
+    let tmp = shell_python_repo();
+    let tpl = tempfile::tempdir().unwrap();
+    copy_dir(&baseline_templates(), tpl.path());
+    let t = tpl.path().to_str().unwrap();
+
+    assert_ok(&standards(tmp.path(), &["init", "--templates-dir", t]), "init");
+    let out = standards(tmp.path(), &["init", "--ide", "zed", "--templates-dir", t]);
+    assert_ok(&out, "init --ide zed");
+    let s = stdout_of(&out);
+    assert!(
+        s.contains(
+            "No longer selected, left on disk (delete if unwanted): \
+             .vscode/extensions.json, .vscode/settings.json"
+        ),
+        "{s}"
+    );
+    assert_eq!(editor_files(tmp.path()), BOTH, "dropping an IDE must not delete its files");
+    assert_ok(&standards(tmp.path(), &["check", "--templates-dir", t]), "check after drop");
+
+    let frag = tpl.path().join("core/editor/vscode-settings-head.json.tmpl");
+    fs::write(&frag, format!("{}\n", fs::read_to_string(&frag).unwrap())).unwrap();
+
+    let out = standards(tmp.path(), &["init", "--ide", "vscode,zed", "--templates-dir", t]);
+    assert_ok(&out, "re-select vscode");
+    let s = stdout_of(&out);
+    assert!(s.contains("update     .vscode/settings.json"), "{s}");
+    assert!(!s.contains("skip"), "stibbons' own bytes read as a user edit: {s}");
+    assert!(!s.contains("No longer selected"), "{s}");
+    assert_ok(&standards(tmp.path(), &["check", "--templates-dir", t]), "check");
+}
+
+#[test]
+fn bad_stored_ide_fails_check_and_init() {
+    let tmp = shell_python_repo();
+    assert_ok(&standards(tmp.path(), &["init", "--ide", "zed"]), "init");
+    let state = fs::read_to_string(tmp.path().join(STATE)).unwrap();
+    assert!(state.contains("\nide:\n- zed\n"), "{state}");
+    fs::write(tmp.path().join(STATE), state.replace("\nide:\n- zed\n", "\nide:\n- emacs\n"))
+        .unwrap();
+    for cmd in ["check", "init"] {
+        let out = standards(tmp.path(), &[cmd]);
+        assert_eq!(out.status.code(), Some(1), "{cmd}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("unknown IDE 'emacs' (known: vscode zed none)"), "{cmd}: {err}");
+    }
+}
+
+#[test]
+fn empty_ide_flag_is_rejected() {
+    let tmp = shell_python_repo();
+    let out = standards(tmp.path(), &["init", "--ide="]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--ide needs at least one of: vscode zed none"), "{err}");
+    assert!(!tmp.path().join(STATE).exists());
+}
+
+#[test]
+fn dry_run_reports_the_ide_and_writes_nothing() {
+    let tmp = shell_python_repo();
+    let out = standards(tmp.path(), &["init", "--dry-run", "--ide", "zed"]);
+    assert_ok(&out, "dry run");
+    let s = stdout_of(&out);
+    assert!(s.contains("ide [zed] — dry run, nothing written"), "{s}");
+    assert!(s.contains(".zed/settings.json") && !s.contains(".vscode/"), "{s}");
+    assert!(!tmp.path().join(STATE).exists());
+    assert_eq!(editor_files(tmp.path()), Vec::<String>::new());
 }

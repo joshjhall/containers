@@ -240,6 +240,14 @@ pub fn init(opts: &InitOptions, out: &mut impl Write) -> Result<(), Box<dyn std:
 
     let skipped = actions.iter().filter(|a| matches!(a, InitAction::Skipped)).count();
     writeln!(out, "\nWrote {STATE_FILE}.")?;
+    let gone = unrendered(prev, &rendered);
+    if !gone.is_empty() {
+        writeln!(
+            out,
+            "No longer selected, left on disk (delete if unwanted): {}",
+            join(gone.iter().map(|t| t.as_str()))
+        )?;
+    }
     if skipped > 0 {
         writeln!(
             out,
@@ -354,6 +362,33 @@ fn seed_state(
             new.accepted.insert(t.clone(), h.clone());
         }
     }
+    // A target the new selection no longer renders (an IDE or CI platform
+    // dropped) is left on disk untouched; keep its record, so re-selecting it
+    // later still recognizes stibbons' bytes (update, not skip) and an
+    // accepted edit stays accepted. `check`/`accept` only walk the render, so
+    // the carried entries never read as drift.
+    for t in unrendered(prev, rendered) {
+        if let Some(h) = prev.files.get(t) {
+            new.files.insert(t.clone(), h.clone());
+        }
+        if let Some(h) = prev.accepted.get(t) {
+            new.accepted.insert(t.clone(), h.clone());
+        }
+    }
+}
+
+/// Targets `prev` records that `rendered` no longer includes, sorted.
+fn unrendered<'a>(prev: &'a StandardsState, rendered: &[RenderedFile]) -> Vec<&'a String> {
+    let now: BTreeSet<&str> = rendered.iter().map(|f| f.target.as_str()).collect();
+    let mut gone: Vec<&String> = prev
+        .files
+        .keys()
+        .chain(prev.accepted.keys())
+        .filter(|t| !now.contains(t.as_str()))
+        .collect();
+    gone.sort();
+    gone.dedup();
+    gone
 }
 
 /// Load the required state file and render its recorded selection.
@@ -462,7 +497,14 @@ fn resolve_ide(
     old: Option<&StandardsState>,
 ) -> Result<BTreeSet<Ide>, Box<dyn std::error::Error>> {
     match (flag, old) {
-        (Some(values), _) => parse_ide(values),
+        (Some(values), _) => {
+            // An empty `--ide` (an unset shell variable) must not silently
+            // turn editor configs off for every later run: say `none`.
+            if values.iter().all(|v| v.trim().is_empty()) {
+                return Err("--ide needs at least one of: vscode zed none".into());
+            }
+            parse_ide(values)
+        }
         (None, Some(s)) => stored_ide(s),
         (None, None) => Ok(Ide::ALL.into_iter().collect()),
     }
@@ -544,6 +586,62 @@ mod tests {
                 "{mode:?} present={present} symlinks={symlinks}"
             );
         }
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_ide_matches_render_sh_shapes() {
+        let ide = |v: &[&str]| parse_ide(&strings(v)).unwrap();
+        assert_eq!(ide(&["none"]), BTreeSet::new());
+        assert_eq!(ide(&[]), BTreeSet::new());
+        // `render.sh` skips `none` inside a list, so `none,zed` is zed.
+        assert_eq!(ide(&["none", "zed"]), BTreeSet::from([Ide::Zed]));
+        assert_eq!(ide(&[" zed ", ""]), BTreeSet::from([Ide::Zed]));
+        assert_eq!(ide(&["zed", "vscode", "zed"]), BTreeSet::from(Ide::ALL));
+        let err = parse_ide(&strings(&["zed", "emacs"])).unwrap_err().to_string();
+        assert_eq!(err, "unknown IDE 'emacs' (known: vscode zed none)");
+    }
+
+    #[test]
+    fn resolve_ide_precedence_and_empty_flag() {
+        let mut stored = StandardsState::new();
+        stored.ide = Some(strings(&["zed"]));
+        let legacy = StandardsState::new();
+        let all: BTreeSet<Ide> = Ide::ALL.into_iter().collect();
+        assert_eq!(resolve_ide(None, None).unwrap(), all);
+        assert_eq!(resolve_ide(None, Some(&legacy)).unwrap(), all);
+        assert_eq!(resolve_ide(None, Some(&stored)).unwrap(), BTreeSet::from([Ide::Zed]));
+        let flag = strings(&["vscode"]);
+        assert_eq!(resolve_ide(Some(&flag), Some(&stored)).unwrap(), BTreeSet::from([Ide::VsCode]));
+        for empty in [strings(&[""]), strings(&[" ", ""]), Vec::new()] {
+            let err = resolve_ide(Some(&empty), Some(&stored)).unwrap_err().to_string();
+            assert_eq!(err, "--ide needs at least one of: vscode zed none", "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn unrendered_targets_keep_their_records() {
+        let mut prev = StandardsState::new();
+        prev.files.insert("kept".into(), "h1".into());
+        prev.files.insert(".vscode/settings.json".into(), "h2".into());
+        prev.accepted.insert(".vscode/extensions.json".into(), "h3".into());
+        let rendered = vec![RenderedFile {
+            target: "kept".into(),
+            content: b"x".to_vec(),
+            executable: false,
+            mode: Mode::Tracked,
+        }];
+        assert_eq!(
+            unrendered(&prev, &rendered),
+            [".vscode/extensions.json", ".vscode/settings.json"]
+        );
+        let mut new = StandardsState::new();
+        seed_state(&mut new, &prev, &rendered, &[InitAction::Created]);
+        assert_eq!(new.files.get(".vscode/settings.json").map(String::as_str), Some("h2"));
+        assert_eq!(new.accepted.get(".vscode/extensions.json").map(String::as_str), Some("h3"));
     }
 
     #[test]
