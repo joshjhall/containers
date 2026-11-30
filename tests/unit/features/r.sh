@@ -656,7 +656,7 @@ test_r_sh_guards_cran_origin() {
         '^_r_pkg_status=\$(dpkg-query -W -f='"'"'\${db:Status-Abbrev}|\${Package}|\${Version}\\n'"'"' \\$' \
         "r.sh queries dpkg for status|package|version rows"
     assert_file_contains "$SOURCE_FILE" \
-        '^    '"'"'r-base\*'"'"' '"'"'r-cran-\*'"'"' r-recommended 2>"\$_r_dpkg_err") || true$' \
+        '^    '"'"'r-base\*'"'"' '"'"'r-cran-\*'"'"' r-recommended 2>/dev/null) || true$' \
         "r.sh queries r-base*, r-cran-* and r-recommended"
     assert_file_contains "$SOURCE_FILE" \
         '^if ! _r_non_cran=\$(r_packages_all_cran "\${VERSION_CODENAME}" <<<"\$_r_pkg_status"); then$' \
