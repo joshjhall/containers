@@ -674,6 +674,59 @@ test_r_sh_guards_cran_origin() {
         "r.sh exits 1 after the R install when a package is not a CRAN build"
 }
 
+# _run_guard <dpkg-query stdout> — run r.sh's own origin-guard block (the
+# dpkg-query call through its closing `fi`) against a stub dpkg-query that
+# prints the given rows and, when they are empty, the "no packages found"
+# stderr and exit 1 dpkg-query gives. Prints the logged errors then "rc=<n>".
+_run_guard() {
+    local sandbox
+    sandbox=$(command mktemp -d)
+    printf '%s' "$1" >"$sandbox/rows"
+    command cat >"$sandbox/dpkg-query" <<'STUB'
+#!/bin/bash
+rows=$(< "$(dirname "$0")/rows")
+if [ -z "$rows" ]; then
+    echo "dpkg-query: no packages found matching r-cran-*" >&2
+    exit 1
+fi
+printf '%s\n' "$rows"
+STUB
+    command chmod +x "$sandbox/dpkg-query"
+    command sed -n '/^_r_pkg_status=\$(dpkg-query/,/^fi$/p' "$SOURCE_FILE" >"$sandbox/guard.sh"
+    # PATH is set inside the child: BASH_ENV can rebuild an inherited PATH
+    bash -c '
+        set -euo pipefail
+        PATH="$3:$PATH"
+        source "$1"
+        log_error() { printf "ERR: %s\n" "$*"; }
+        log_feature_end() { :; }
+        VERSION_CODENAME=trixie
+        R_VERSION_SHORT=40
+        source "$2"
+        echo "rc=0"
+    ' _ "$CHECKS_FILE" "$sandbox/guard.sh" "$sandbox" || echo "rc=$?"
+    command rm -rf "$sandbox"
+}
+
+test_r_sh_guard_block_behaviour() {
+    local out
+    out=$(_run_guard "$DPKG_ALL_CRAN")
+    assert_equals "rc=0" "$out" "the guard passes an all-CRAN install"
+
+    out=$(_run_guard "$DPKG_ALL_CRAN
+ii |r-cran-class|7.3-23-1")
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-cran-class 7.3-23-1
+rc=1" "$out" "the guard exits 1 naming the Debian main package"
+
+    # The stderr line keeps a trailing space (tr turns its newline into one),
+    # spelled as ${sp} so no source line ends in whitespace
+    local sp=' '
+    out=$(_run_guard "")
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): <no installed R packages found>
+ERR: dpkg-query: dpkg-query: no packages found matching r-cran-*${sp}
+rc=1" "$out" "with no rows the guard exits 1 and logs dpkg-query's stderr"
+}
+
 test_all_cran_passes() {
     assert_equals "pass" "$(_all_cran trixie "$DPKG_ALL_CRAN")" \
         "all-CRAN trixie packages pass"
@@ -792,6 +845,7 @@ run_test test_cran_version_absent_fails "CRAN version: absent version fails"
 run_test test_installed_version_line "Installed R --version line matches pin"
 run_test test_r_sh_pins_cran_origin "r.sh pins R packages to the CRAN origin before install"
 run_test test_r_sh_guards_cran_origin "r.sh fails closed when an R package is not a CRAN build"
+run_test test_r_sh_guard_block_behaviour "r.sh origin guard block: pass / offender / empty behaviour"
 run_test test_all_cran_passes "CRAN origin: all-CRAN packages pass"
 run_test test_all_cran_debian_main_row_fails "CRAN origin: Debian main rows fail and are named"
 run_test test_all_cran_wrong_codename_fails "CRAN origin: codename must match"
