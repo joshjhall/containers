@@ -230,7 +230,13 @@ fn restore_body(name: &str, path: &str, have: &Value, planned: [u64; 2]) -> Rest
             roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
         levels.sort_unstable();
         levels.dedup();
-        match most_restrictive(&levels) {
+        // `no_access` is not a valid unprotect level: never send it there.
+        let candidates: Vec<u64> = if key == "unprotect_access_level" {
+            levels.iter().copied().filter(|l| *l != 0).collect()
+        } else {
+            levels.clone()
+        };
+        match most_restrictive(&candidates) {
             Some(l) => {
                 body[key] = json!(l);
                 restores.push(format!("{label} {}", level_name(l)));
@@ -250,8 +256,8 @@ fn restore_body(name: &str, path: &str, have: &Value, planned: [u64; 2]) -> Rest
             }
             // An absent unprotect list is GitLab's own default, not a loss;
             // `no_access` is not a valid unprotect level, so there is no
-            // fail-closed value to send.
-            None if !principals.is_empty() => {
+            // fail-closed value to send (and a lone `no_access` is a loss).
+            None if !principals.is_empty() || !levels.is_empty() => {
                 lost.push(format!(
                     "{label} role level (none to restore; GitLab's default applies, \
                      which may be broader)"
@@ -686,6 +692,34 @@ mod tests {
             ]
         );
         assert_eq!(most_restrictive(&[]), None);
+
+        // Unprotect: the highest of two roles is kept and the other named; a
+        // `no_access` there is never sent, since GitLab rejects it.
+        let unprotect = |entries: Value| {
+            restore_body("main", MAIN, &json!({"unprotect_access_levels": entries}), [0, 40])
+        };
+        let r = unprotect(json!([{"access_level": 40}, {"access_level": 60}]));
+        assert_eq!(r.body["unprotect_access_level"], 60);
+        assert_eq!(
+            r.lost,
+            ["unprotect maintainer role level (only one role level can be restored; admin was)"]
+        );
+        let r = unprotect(json!([{"access_level": 0}, {"access_level": 40}]));
+        assert_eq!(r.body["unprotect_access_level"], 40);
+        assert_eq!(
+            r.lost,
+            [
+                "unprotect no_access role level (only one role level can be restored; maintainer was)"
+            ]
+        );
+        let r = unprotect(json!([{"access_level": 0}]));
+        assert!(r.body.get("unprotect_access_level").is_none(), "{}", r.body);
+        assert_eq!(
+            r.lost,
+            [
+                "unprotect role level (none to restore; GitLab's default applies, which may be broader)"
+            ]
+        );
         assert_eq!(most_restrictive(&[30, 60]), Some(60));
     }
 

@@ -129,6 +129,7 @@ impl FakeApi {
     }
 
     fn queue(&self, method: &str, path: &str, f: FailSend) {
+        assert!(f.left > 0, "queue at least one send for {method} {path}");
         let key = (method.to_string(), path.to_string());
         self.fail_sends.borrow_mut().entry(key).or_default().push_back(f);
     }

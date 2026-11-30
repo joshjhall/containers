@@ -113,11 +113,17 @@ fn apply_write(
                 restore.restores
             );
         }
-        (Ok(_), _) => {
+        (Ok(_), read) => {
+            // Unreadable afterwards: accepted, but not confirmed.
+            let lead = if read.is_ok() {
+                "restored"
+            } else {
+                "the restore was accepted but not confirmed:"
+            };
             let _ = write!(
                 msg,
-                "\n  restored {} as read while planning (changes made on the host since \
-                 then are not kept)",
+                "\n  {lead} {} as read while planning (changes made on the host since then \
+                 are not kept)",
                 restore.restores
             );
             if !restore.lost.is_empty() {
@@ -586,6 +592,24 @@ mod tests {
     }
 
     #[test]
+    fn the_fake_runs_queued_outcomes_in_order() {
+        let api = FakeApi::gitlab_empty();
+        api.fail_send_times("POST", GL_PROTECT, 502, 2);
+        api.succeed_without_landing("POST", GL_PROTECT, 1);
+        let body = json!({"name": "main", "push_access_level": 40, "merge_access_level": 40});
+        let status = || api.send("POST", GL_PROTECT, Some(&body)).map_err(|e| e.status);
+        assert_eq!(status(), Err(Some(502)));
+        assert_eq!(status(), Err(Some(502)));
+        assert_eq!(api.get(GL_MAIN).unwrap(), None);
+        // Accepted, but not landed.
+        assert_eq!(status(), Ok(Value::Null));
+        assert_eq!(api.get(GL_MAIN).unwrap(), None);
+        // The queue is used up: this one lands.
+        assert_eq!(status(), Ok(Value::Null));
+        assert!(api.get(GL_MAIN).unwrap().is_some());
+    }
+
+    #[test]
     fn a_reprotect_accepted_without_landing_leaves_the_branch_unprotected() {
         // The hook on its own: a send that reports success but changes nothing.
         let api = gitlab_push_drift();
@@ -619,7 +643,13 @@ mod tests {
         let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
         assert!(api.all_sent(), "the restore was sent");
         assert!(e.contains("failed twice: HTTP 409"), "{e}");
-        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert!(
+            e.contains(
+                "the restore was accepted but not confirmed: the previous protection of `main`"
+            ),
+            "{e}"
+        );
+        assert!(!e.contains("restored the previous"), "{e}");
         assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
     }
 
@@ -676,7 +706,13 @@ mod tests {
             .find_map(|a| apply(a, &api, &labels, &mut Vec::new()).err())
             .expect("apply fails")
             .to_string();
-        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert!(
+            e.contains(
+                "the restore was accepted but not confirmed: the previous protection of `main`"
+            ),
+            "{e}"
+        );
+        assert!(!e.contains("restored the previous"), "{e}");
         assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
         assert!(e.contains("--check` to confirm its protection"), "{e}");
         assert!(!e.contains("UNPROTECTED"), "{e}");

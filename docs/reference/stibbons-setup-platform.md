@@ -90,8 +90,9 @@ it creates the ruleset or approval rule.
   unprotect role). Changes made on the host since then are not kept. The error
   lists what it restored and what it could not: user, group or deploy-key
   grants; extra role levels (only one per list can be sent, so the most
-  restrictive is restored: `no_access` if present, else the highest); and an
-  unprotect list with no role level, where GitLab's default applies.
+  restrictive is restored: `no_access` if present, else the highest; unprotect
+  never gets `no_access`, which GitLab rejects there); and an unprotect list
+  with no role level, where GitLab's default applies.
   A push or merge list with no role level is restored as `no_access`, so it
   fails closed instead of taking GitLab's broader default. If the restore gets
   a 409 while the branch shows the spec's levels, an earlier attempt had
