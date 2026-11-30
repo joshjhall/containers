@@ -164,16 +164,21 @@ impl HostApi for CliApi {
     }
 }
 
-/// A failure to start `program`. Missing or not executable is the same on
-/// every attempt; anything else (out of processes, file descriptors) may clear.
+/// A failure to start `program`. A missing, non-executable or malformed
+/// program fails the same way on every attempt; anything else (out of
+/// processes, file descriptors, a busy executable) may clear. The default is
+/// transient because EMFILE/ENFILE have no stable `ErrorKind` to match.
 fn spawn_error(program: &str, io: &std::io::Error) -> ApiError {
+    use std::io::ErrorKind as K;
     match io.kind() {
-        std::io::ErrorKind::NotFound => {
+        K::NotFound => {
             ApiError::permanent(format!("`{program}` not found on PATH — install it, or pass --ci"))
         }
-        std::io::ErrorKind::PermissionDenied => {
-            ApiError::permanent(format!("failed to run `{program}`: {io}"))
-        }
+        K::PermissionDenied
+        | K::InvalidInput
+        | K::ArgumentListTooLong
+        | K::NotADirectory
+        | K::Unsupported => ApiError::permanent(format!("failed to run `{program}`: {io}")),
         _ => ApiError::transient(format!("failed to run `{program}`: {io}")),
     }
 }
@@ -335,15 +340,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_spawn_error_is_transient_unless_the_cli_is_missing_or_not_executable() {
+    fn a_spawn_error_is_transient_unless_the_cli_cannot_ever_start() {
         use std::io::{Error, ErrorKind};
-        for kind in [ErrorKind::WouldBlock, ErrorKind::OutOfMemory, ErrorKind::Other] {
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::OutOfMemory,
+            ErrorKind::ExecutableFileBusy,
+            ErrorKind::Other,
+        ] {
             let e = spawn_error("gh", &Error::from(kind));
             assert!(e.transient, "{kind:?}: {e}");
             assert_eq!(e.status, None);
             assert!(e.message.starts_with("failed to run `gh`: "), "{e}");
         }
-        for kind in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+            ErrorKind::ArgumentListTooLong,
+            ErrorKind::NotADirectory,
+            ErrorKind::Unsupported,
+        ] {
             let e = spawn_error("gh", &Error::from(kind));
             assert!(!e.transient, "{kind:?}: {e}");
             assert_eq!(e.status, None);
