@@ -64,7 +64,9 @@ conversation, so `new` can hand the repo to librarian's repo-setup skill. If
 the platform pass failed, `new` exits with that error and skips this step.
 
 1. If `claude` is not on `PATH`, `new` says so, prints the starting prompt to
-   use by hand, and exits 0. A missing `claude` is not an error.
+   use by hand, and exits 0. A missing `claude` is not an error. On Windows
+   only `claude.exe` counts. An npm shim cannot be launched directly, so it is
+   treated as missing.
 1. If stdin and stdout are not both a terminal (even with `--claude yes`),
    `new` prints the starting prompt instead of launching an interactive
    session, and exits 0. It checks and installs nothing.

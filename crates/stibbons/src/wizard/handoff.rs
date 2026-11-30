@@ -310,17 +310,16 @@ impl SystemClaude {
 /// Empty and relative entries are skipped. Such an entry would resolve against
 /// the current directory, which is the repo just bootstrapped, so a `claude`
 /// committed to that repo could otherwise be run.
-/// On Windows `name.exe` is tried before `name`.
+/// On Windows only `name.exe` counts. `Command` can spawn nothing else
+/// directly: npm's extensionless shell shim and its `.cmd` wrapper would both
+/// fail to start. Such an install is reported as not on PATH, and the user
+/// gets the manual prompt.
 #[must_use]
 pub fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let names: Vec<String> = if cfg!(windows) {
-        vec![format!("{name}.exe"), name.to_string()]
-    } else {
-        vec![name.to_string()]
-    };
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     std::env::split_paths(path)
         .filter(|d| d.is_absolute())
-        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .map(|d| d.join(&file))
         .find(|p| is_executable(p))
 }
 
