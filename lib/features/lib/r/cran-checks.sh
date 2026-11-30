@@ -93,9 +93,13 @@ r_cran_version_for() {
 }
 
 # r_packages_all_cran CODENAME — read `dpkg-query -W -f='${db:Status-Abbrev}|
-# ${Package}|${Version}\n'` on stdin and succeed only when every INSTALLED row
-# (status `ii`) carries CRAN's Debian revision suffix `~<CODENAME>cran.`, e.g.
-# 1.3-32-1~trixiecran.0. Each offending row is printed as "<pkg> <version>".
+# ${Package}|${Version}\n'` on stdin and succeed only when every row whose
+# package files are on disk carries CRAN's Debian revision suffix
+# `~<CODENAME>cran.`, e.g. 1.3-32-1~trixiecran.0. That is any row whose second
+# status letter (the actual state) is not `n` (not-installed) or `c`
+# (config-files only) — so held (`hi`) and half-installed or unconfigured
+# (`iH`, `iU`, `iF`) rows are checked, not skipped. Each offending row is
+# printed as "<pkg> <version>".
 # Debian main carries the same upstream versions of r-recommended's r-cran-*
 # deps with a plain `-1` revision, which sorts above CRAN's `-1~trixiecran.0`,
 # so without r.sh's apt origin pin they resolve from Debian main (#1834).
@@ -104,7 +108,7 @@ r_cran_version_for() {
 r_packages_all_cran() {
     [ -n "$1" ] || return 1
     command awk -F'|' -v suffix="~${1}cran." '
-        $1 ~ /^ii/ {
+        substr($1, 2, 1) !~ /^[nc ]?$/ {
             seen++
             if (index($3, suffix) == 0) {print $2 " " $3; bad++}
         }

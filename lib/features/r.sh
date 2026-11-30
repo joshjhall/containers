@@ -162,8 +162,10 @@ log_command "Adding R repository" \
 # several at the SAME upstream version with a plain `-1` revision, which sorts
 # above CRAN's `-1~trixiecran.0` — so apt took r-cran-class, -mass, -nlme, ...
 # from Debian main and the rest from CRAN (#1834). Priority 600 (> the default
-# 500) makes CRAN's version the candidate whenever CRAN publishes the package;
-# packages CRAN does not publish still resolve from Debian main. The pin keys
+# 500) makes CRAN's version the candidate whenever CRAN publishes the package.
+# A matching package CRAN does not publish would still resolve from Debian
+# main — and the origin guard after the install then fails the build, so a
+# gap in CRAN's repo surfaces loudly rather than as a silent mix. The pin keys
 # on the repo HOST (apt's `origin`), not the Release file's `Origin: CRAN`
 # label, which any other configured repo could also claim.
 R_CRAN_HOST="${R_CRAN_REPO_URL#https://}"

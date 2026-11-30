@@ -695,6 +695,22 @@ rc |r-cran-class|7.3-23-1"
         "rows that are not installed (un/rc) are ignored"
 }
 
+test_all_cran_checks_held_and_half_installed() {
+    # Only the actual-state letter decides whether a row is checked: a held
+    # (`hi`) or half-installed / unconfigured (`iH`, `iU`, `iF`) Debian main
+    # build is on disk and must fail, not be skipped
+    local state
+    for state in 'hi' 'iH' 'iU' 'iF'; do
+        assert_equals "fail:r-cran-class 7.3-23-1" \
+            "$(_all_cran trixie "$DPKG_ALL_CRAN
+${state} |r-cran-class|7.3-23-1")" \
+            "a ${state} Debian main row fails"
+    done
+    assert_equals "pass" \
+        "$(_all_cran trixie 'hi |r-cran-mass|7.3-65-1~trixiecran.0')" \
+        "a held CRAN build passes"
+}
+
 test_all_cran_empty_fails() {
     assert_equals "fail" "$(_all_cran trixie '')" \
         "no installed R packages fails closed"
@@ -770,6 +786,7 @@ run_test test_all_cran_passes "CRAN origin: all-CRAN packages pass"
 run_test test_all_cran_debian_main_row_fails "CRAN origin: Debian main rows fail and are named"
 run_test test_all_cran_wrong_codename_fails "CRAN origin: codename must match"
 run_test test_all_cran_ignores_not_installed "CRAN origin: not-installed rows ignored"
+run_test test_all_cran_checks_held_and_half_installed "CRAN origin: held / half-installed rows are checked"
 run_test test_all_cran_empty_fails "CRAN origin: empty input / codename fails closed"
 run_test test_all_cran_suffix_not_substring_of_upstream "CRAN origin: suffix requires the tilde"
 
