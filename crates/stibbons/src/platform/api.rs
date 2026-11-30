@@ -112,20 +112,7 @@ impl CliApi {
             cmd.args(["-H", "Content-Type: application/json", "--input", "-"]);
         }
         let output = exec::run_with_input(cmd, input, self.timeout).map_err(|e| match e {
-            // Missing or not executable: the same on every attempt.
-            ExecError::Spawn(io) if io.kind() == std::io::ErrorKind::NotFound => {
-                ApiError::permanent(format!(
-                    "`{}` not found on PATH — install it, or pass --ci",
-                    self.program
-                ))
-            }
-            ExecError::Spawn(io) if io.kind() == std::io::ErrorKind::PermissionDenied => {
-                ApiError::permanent(format!("failed to run `{}`: {io}", self.program))
-            }
-            // Anything else (out of processes, file descriptors) may clear.
-            ExecError::Spawn(io) => {
-                ApiError::transient(format!("failed to run `{}`: {io}", self.program))
-            }
+            ExecError::Spawn(io) => spawn_error(self.program, &io),
             ExecError::Timeout(d) => ApiError::transient(format!(
                 "`{} api -X {method} {path}` timed out after {}s",
                 self.program,
@@ -174,6 +161,20 @@ impl HostApi for CliApi {
         let out = self.call(method, path, body)?;
         // The host accepted the write; an unreadable echo does not undo it.
         Ok(self.parse(path, &out).unwrap_or(Value::Null))
+    }
+}
+
+/// A failure to start `program`. Missing or not executable is the same on
+/// every attempt; anything else (out of processes, file descriptors) may clear.
+fn spawn_error(program: &str, io: &std::io::Error) -> ApiError {
+    match io.kind() {
+        std::io::ErrorKind::NotFound => {
+            ApiError::permanent(format!("`{program}` not found on PATH — install it, or pass --ci"))
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            ApiError::permanent(format!("failed to run `{program}`: {io}"))
+        }
+        _ => ApiError::transient(format!("failed to run `{program}`: {io}")),
     }
 }
 
@@ -332,6 +333,22 @@ mod cli_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spawn_error_is_transient_unless_the_cli_is_missing_or_not_executable() {
+        use std::io::{Error, ErrorKind};
+        for kind in [ErrorKind::WouldBlock, ErrorKind::OutOfMemory, ErrorKind::Other] {
+            let e = spawn_error("gh", &Error::from(kind));
+            assert!(e.transient, "{kind:?}: {e}");
+            assert_eq!(e.status, None);
+            assert!(e.message.starts_with("failed to run `gh`: "), "{e}");
+        }
+        for kind in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+            let e = spawn_error("gh", &Error::from(kind));
+            assert!(!e.transient, "{kind:?}: {e}");
+            assert_eq!(e.status, None);
+        }
+    }
 
     #[test]
     fn http_status_from_gh_and_glab_errors() {
