@@ -719,15 +719,19 @@ process_identity() {
 }
 
 # #1815: run teardown on a holder the case never released, and require the
-# holder and every child captured from it (the fd-inheriting `sleep`) to be
-# gone. Args: holder PID, label. Records the verdict.
+# holder, every child captured from it (the fd-inheriting `sleep`) and any extra
+# PIDs passed (fd holders found by the caller's handshake) to be gone.
+# Args: holder PID, label, [extra PID...]. Records the verdict.
 assert_teardown_reaps() {
     # An array, never a word-split string: the `PID:?` sentinel is a glob.
     local holder="$1" label="$2" pid id
+    shift 2
     local -a ids=()
-    for pid in "$holder" $(command pgrep -P "$holder" || true); do
+    for pid in "$holder" $(command pgrep -P "$holder" || true) "$@"; do
         id=$(process_identity "$pid")
-        [ -n "$id" ] && ids+=("$id")
+        [ -n "$id" ] || continue
+        # The holder can also be a reported fd holder; track each process once.
+        [[ " ${ids[*]} " == *" $id "* ]] || ids+=("$id")
     done
     if [ "${#ids[@]}" -eq 0 ]; then
         LOCK_HOLDER_PID="" HOLDER_PID="" # already gone; nothing to re-kill
@@ -810,7 +814,39 @@ test_teardown_reaps_unreleased_open_holder() {
         fail_test "Setup: fuser never saw the background holder of $file"
         return 0
     fi
-    assert_teardown_reaps "$HOLDER_PID" "hold_open"
+
+    # Handshake: hold_open returns once fuser sees fd 3, which the holder bash
+    # opens BEFORE it reaches `sleep`. Whether bash then execs the sleep (holder
+    # PID becomes it) or forks it (a child inherits fd 3) varies, so wait until
+    # a process named `sleep` itself holds the file, and snapshot those PIDs —
+    # otherwise a teardown that kills only the parent could pass.
+    local -a sleepers=()
+    local waited=0
+    while :; do
+        sleep_fd_holders "$file" sleepers
+        [ "${#sleepers[@]}" -gt 0 ] && break
+        waited=$((waited + 1))
+        if [ "$waited" -gt 50 ]; then
+            release_open "$HOLDER_PID"
+            fail_test "Setup: no \`sleep\` ever held $file — leak not reproduced"
+            return 0
+        fi
+        command sleep 0.1
+    done
+    assert_teardown_reaps "$HOLDER_PID" "hold_open" "${sleepers[@]}"
+}
+
+# Fill array $2 with the PIDs fuser reports holding FILE whose command is
+# `sleep`. fuser prints PIDs on stdout (access codes go to stderr).
+sleep_fd_holders() {
+    local file="$1" pid comm
+    local -n _out="$2"
+    _out=()
+    for pid in $(command fuser "$file" 2>/dev/null || true); do
+        { read -r comm <"/proc/$pid/comm"; } 2>/dev/null || continue
+        [ "$comm" = "sleep" ] && _out+=("$pid")
+    done
+    return 0
 }
 
 test_default_lock_path_is_documented_one() {
