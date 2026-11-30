@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use containers_common::config::{AgentConfig, IgorConfig, ProjectConfig, ServiceConfig};
+use containers_common::config::{
+    AgentConfig, IgorConfig, KNOWN_IDES, ProjectConfig, ServiceConfig,
+};
 use containers_common::feature::{self, Registry, Selection};
 use containers_common::template::RenderContext;
 
@@ -103,14 +105,26 @@ fn load_from_config(reg: &Registry, path: &Path) -> Result<InitInputs, Box<dyn s
 /// `root`, so `init` does not ask it again (#1766). `None` when there is no
 /// state file, it predates IDE support, or it cannot be read (a warning: the
 /// devcontainer must not be blocked by a broken baseline state file).
+///
+/// Every entry must be a known IDE: the state file is repo content, and its
+/// values are rendered into `.igor.yml`. One unknown entry discards the whole
+/// answer (with a warning) rather than silently dropping editors.
 fn stored_ides(root: &Path) -> Option<Vec<String>> {
-    match StandardsState::load(&root.join(STATE_FILE)) {
-        Ok(state) => state.and_then(|s| s.ide),
+    let ides = match StandardsState::load(&root.join(STATE_FILE)) {
+        Ok(state) => state.and_then(|s| s.ide)?,
         Err(e) => {
             eprintln!("warning: ignoring the IDE answer in {STATE_FILE}: {e}");
-            None
+            return None;
         }
+    };
+    if let Some(bad) = ides.iter().find(|i| !KNOWN_IDES.contains(&i.as_str())) {
+        eprintln!(
+            "warning: ignoring the IDE answer in {STATE_FILE}: unknown IDE {bad:?} (known: {})",
+            KNOWN_IDES.join(" ")
+        );
+        return None;
     }
+    Some(ides)
 }
 
 /// Fill in default versions from the registry for any feature that doesn't already have one.
@@ -531,5 +545,22 @@ services:
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join(STATE_FILE), "version: [not a number\n").unwrap();
         assert_eq!(stored_ides(tmp.path()), None);
+    }
+
+    /// A stored answer naming an unknown IDE, or smuggling YAML into an entry,
+    /// is discarded whole, so nothing unvalidated reaches `.igor.yml`; a valid
+    /// one (including `none` as an empty list) comes through.
+    #[test]
+    fn stored_ides_rejects_unknown_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join(STATE_FILE);
+        for bad in ["ide:\n  - emacs\n", "ide:\n  - zed\n  - \"zed\\ncontainers_dir: /etc\"\n"] {
+            fs::write(&state, format!("version: 1\n{bad}")).unwrap();
+            assert_eq!(stored_ides(tmp.path()), None, "{bad}");
+        }
+        fs::write(&state, "version: 1\nide:\n  - vscode\n  - zed\n").unwrap();
+        assert_eq!(stored_ides(tmp.path()), Some(vec!["vscode".into(), "zed".into()]));
+        fs::write(&state, "version: 1\nide: []\n").unwrap();
+        assert_eq!(stored_ides(tmp.path()), Some(Vec::new()));
     }
 }
