@@ -394,6 +394,23 @@ mod tests {
             "{err}"
         );
         assert_eq!(protect_posts(&api), 2);
+        // The first POST's protection stands: the spec's levels, not the old ones.
+        let main = api.get(GL_MAIN).unwrap().unwrap();
+        assert_eq!(main["push_access_levels"], json!([{"access_level": 0}]));
+        assert_eq!(main["merge_access_levels"], json!([{"access_level": 40}]));
+    }
+
+    #[test]
+    fn a_reprotect_that_times_out_twice_is_restored() {
+        let api = gitlab_push_drift();
+        api.fail_send_timeout("POST", GL_PROTECT, false, 2);
+        let (r, err) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert!(err.contains("failed (glab timed out); retrying once"), "{err}");
+        assert!(e.contains("protect branch main failed twice: glab timed out"), "{e}");
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert_eq!(protect_posts(&api), 3);
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 40);
     }
 
     #[test]
