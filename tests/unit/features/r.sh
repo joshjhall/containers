@@ -192,6 +192,23 @@ test_r_sh_sources_cran_checks() {
         "r.sh gates the installed version on r_version_line_matches"
 }
 
+test_r_sh_guards_exit_nonzero() {
+    # Each helper-gated block in r.sh must be a negated `if ! r_*` whose body
+    # reaches `exit 1` before its `fi` — an inverted guard or a dropped exit
+    # would let a wrong key / unpublished pin / wrong R ship (#1783 review).
+    local fn verdict
+    for fn in r_keyring_holds_only r_version_published r_version_line_matches; do
+        verdict=$(command awk -v fn="$fn" '
+            $0 ~ "^if ! " fn " " && $0 ~ /; then$/ {inblk = 1; next}
+            inblk && /^[[:space:]]+exit 1$/ {found = 1}
+            inblk && /^fi$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+            END {print ((blocks == 1 && ok == 1) ? "ok" : "bad:" blocks "/" ok)}
+        ' "$SOURCE_FILE")
+        assert_equals "ok" "$verdict" \
+            "r.sh fails closed on ${fn}: one 'if ! ${fn} ...; then ... exit 1 ... fi' block"
+    done
+}
+
 test_r_sh_cran_key_fingerprint() {
     # The tests' CRAN_FPR must be the fingerprint r.sh actually pins
     local pinned
@@ -346,6 +363,7 @@ run_test test_rprofile_sets_user_agent "Rprofile.site sets HTTPUserAgent"
 run_test test_rprofile_cran_fallback "Rprofile.site CRAN fallback"
 
 run_test test_r_sh_sources_cran_checks "r.sh sources and calls the cran-checks helper"
+run_test test_r_sh_guards_exit_nonzero "r.sh guard blocks exit 1 on a failed check"
 run_test test_r_sh_cran_key_fingerprint "Test fixture fingerprint matches r.sh pin"
 run_test test_keyring_correct_key_passes "Keyring: exactly the CRAN key passes"
 run_test test_keyring_wrong_key_fails "Keyring: wrong key fails"
