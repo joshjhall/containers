@@ -677,6 +677,51 @@ test_fallback_sweeps_while_default_lock_held() {
     release_lock "$holder" "$held_default"
 }
 
+test_teardown_reaps_unreleased_holder() {
+    # #1815: a case that returns between hold_lock and release_lock must not
+    # orphan its holder. Reproduce that leak directly — hold, never release,
+    # run teardown — and require both the flock parent and its fd-inheriting
+    # child to be gone. Without the reap in teardown both outlive it by ~30s.
+    if ! command -v flock >/dev/null 2>&1; then
+        skip_test "flock not available on this host"
+        return
+    fi
+
+    local holder children
+    hold_lock "$TEST_TEMP_DIR/leaked.lock"
+    holder="$LOCK_HOLDER_PID"
+    children=$(command pgrep -P "$holder" || true)
+    if [ -z "$children" ]; then
+        reap_holder "$holder"
+        fail_test "Setup: holder $holder has no child — leak not reproduced"
+        return
+    fi
+
+    teardown
+    setup # restore per-case state; run_test's own teardown runs after this
+
+    # A killed child can linger briefly as a zombie until it is reaped, so
+    # poll rather than check once.
+    local pid alive waited=0
+    while :; do
+        alive=""
+        for pid in "$holder" $children; do
+            command kill -0 "$pid" 2>/dev/null && alive="$alive $pid"
+        done
+        [ -z "$alive" ] && break
+        waited=$((waited + 1))
+        [ "$waited" -gt 50 ] && break
+        command sleep 0.1
+    done
+
+    if [ -n "$alive" ]; then
+        for pid in $alive; do reap_holder "$pid"; done
+        fail_test "teardown left unreleased lock holder(s) alive:$alive"
+    else
+        pass_test "teardown reaps a lock holder the case never released"
+    fi
+}
+
 test_default_lock_path_is_documented_one() {
     # The default path is load-bearing: both callers rely on it being the SAME
     # file, and lib/features/bindfs.sh creates exactly this path at build time.
@@ -850,6 +895,7 @@ run_test_with_setup test_unopenable_lock_path_still_sweeps "Unopenable lock path
 run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queueing"
 run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
 run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
+run_test_with_setup test_teardown_reaps_unreleased_holder "Teardown reaps an unreleased lock holder (#1815)"
 
 # Held-open skip and findmnt discovery (#976)
 run_test_with_setup test_skips_file_held_open "Skips a file a live process holds open (#976)"
