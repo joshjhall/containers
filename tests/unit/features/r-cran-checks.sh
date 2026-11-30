@@ -236,7 +236,22 @@ _cran_version() {
     ' _ "$CHECKS_FILE" "$1" "$2" "$TRIXIE_SUITE" "$CRAN_URL"
 }
 
+# _require_dpkg — return 0 when dpkg is on PATH. Otherwise record a verdict
+# and return 1 so the caller can `|| return 0`: SKIP on a dev host without dpkg
+# (e.g. macOS), but FAIL under CI, where a skip would silently drop the
+# dpkg-ordering guard these tests exist for (#1840).
+_require_dpkg() {
+    command -v dpkg >/dev/null 2>&1 && return 0
+    if [ "${CI:-}" = "true" ]; then
+        fail_test "dpkg not available under CI: the dpkg-ordering tests cannot run"
+    else
+        skip_test "dpkg not available"
+    fi
+    return 1
+}
+
 test_cran_version_prefers_cran_over_debian_main() {
+    _require_dpkg || return 0
     # Both origins carry upstream 4.5.0; Debian's 4.5.0-3 sorts higher, so an
     # `=4.5.0-*` glob would install it. The exact CRAN version must win.
     local both="$MADISON_TRIXIE
@@ -248,6 +263,7 @@ test_cran_version_prefers_cran_over_debian_main() {
 }
 
 test_cran_version_highest_revision() {
+    _require_dpkg || return 0
     # Neither order may decide the answer: madison lists highest first, so a
     # dropped `sort -V` would pick the first line in one order and the last in
     # the other. -10 vs -9 also defeats a plain lexical sort.
@@ -261,6 +277,7 @@ test_cran_version_highest_revision() {
 }
 
 test_cran_version_near_miss() {
+    _require_dpkg || return 0
     # Same anchor and literal-dot rules as r_version_published: 14.5.3-1 sorts
     # above 4.5.3-1, so a lost `^` anchor would install the wrong R
     local near=" r-base-core | 14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
@@ -274,6 +291,7 @@ test_cran_version_near_miss() {
 }
 
 test_cran_version_dpkg_ordering() {
+    _require_dpkg || return 0
     # apt ranks with dpkg rules, and so must the helper. These are pairs where
     # GNU `sort -V` disagrees with dpkg: an epoch outranks any epoch-less
     # revision, and a letter outranks a digit after `~trixiecran.`
@@ -354,6 +372,7 @@ test_version_listed_matching_passes() {
 }
 
 test_version_listed_binnmu_mismatch_fails() {
+    _require_dpkg || return 0
     # The #1835 scenario end to end: r-base-core carries a +b1 binNMU that
     # r_cran_version_for picks; arch:all r-base-dev has only the plain build
     local core resolved
