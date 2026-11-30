@@ -6,8 +6,10 @@
 //! tools, cloud/infrastructure, and tools/services.
 //!
 //! [`new_project`] holds the answers for `stibbons new`, the repo-foundation
-//! wizard; its IDE prompt is the one this wizard reuses.
+//! wizard; its IDE prompt is the one this wizard reuses. [`handoff`] is its
+//! last step, "Continue in Claude Code".
 
+pub mod handoff;
 pub mod new_project;
 mod review;
 mod steps;

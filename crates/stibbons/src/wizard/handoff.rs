@@ -1,0 +1,563 @@
+//! The last step of `stibbons new`: "Continue in Claude Code".
+//!
+//! `stibbons new` lays down an agent-free foundation. Tailoring it to the
+//! project (deployment targets, extra slices, release flow, the README and
+//! CLAUDE.md stubs) needs a conversation, so this step hands the repo to
+//! librarian's repo-setup skill (joshjhall/librarian#1267).
+//!
+//! It never fails the wizard for a missing tool. When `claude` is not on PATH,
+//! the step is skipped with the manual next step. It never installs anything
+//! without an explicit yes. When the librarian marketplace or `dev-core`
+//! plugin is missing, it asks first, and a "no" (or no terminal to ask on)
+//! prints the commands and stops without launching.
+//!
+//! Every process it would spawn goes through [`ClaudeCli`], so tests drive
+//! [`run`] without a real `claude` binary.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use inquire::Confirm;
+
+use super::new_project::PlatformChoice;
+
+/// The librarian marketplace's name, as `claude plugin marketplace list` shows it.
+pub const LIBRARIAN_MARKETPLACE: &str = "librarian";
+/// What `claude plugin marketplace add` is given to register librarian.
+pub const LIBRARIAN_SOURCE: &str = "joshjhall/librarian";
+/// The plugin that carries the repo-setup skill.
+pub const LIBRARIAN_PLUGIN: &str = "dev-core@librarian";
+
+/// The starting prompt the launched session opens with.
+///
+/// The wording belongs to librarian#1267, which documents the prompt the skill
+/// expects. This copy must match it character for character; the
+/// `prompt_renders_exactly` test pins the rendered bytes, so a change here is
+/// a visible test change. Placeholders: `{slices}`, `{ci}`, `{ides}`,
+/// `{platform}`, `{snapshot}`.
+pub const HANDOFF_PROMPT: &str = "/dev-core:repo-setup Tailor the repo baseline that \
+`stibbons new` just rendered here to this project.
+
+Wizard selections:
+- Language slices: {slices}
+- CI host: {ci}
+- IDEs: {ides}
+- Platform settings: {platform}
+- Baseline snapshot: {snapshot}
+";
+
+/// The wizard's answers, as the starting prompt reports them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selections {
+    /// Language slices (empty: core only).
+    pub slices: Vec<String>,
+    /// The CI host (`github` or `gitlab`).
+    pub ci: String,
+    /// IDEs (empty: none).
+    pub ides: Vec<String>,
+    /// What was done with the platform settings.
+    pub platform: PlatformChoice,
+    /// The containers-db commit the baseline was rendered from; empty for a
+    /// `--templates-dir` render.
+    pub snapshot: String,
+}
+
+/// Fill [`HANDOFF_PROMPT`] with `s`.
+#[must_use]
+#[allow(clippy::literal_string_with_formatting_args)] // placeholders, not format args
+pub fn render_prompt(s: &Selections) -> String {
+    let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+    let platform = match s.platform {
+        PlatformChoice::Apply => "applied",
+        PlatformChoice::DryRun => "not applied (dry run)",
+        PlatformChoice::Skip => "not applied (skipped)",
+    };
+    let snapshot = if s.snapshot.is_empty() { "none (--templates-dir)" } else { &s.snapshot };
+    HANDOFF_PROMPT
+        .replace("{slices}", &list(&s.slices))
+        .replace("{ci}", &s.ci)
+        .replace("{ides}", &list(&s.ides))
+        .replace("{platform}", platform)
+        .replace("{snapshot}", snapshot)
+}
+
+/// What `claude` already has of librarian.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Librarian {
+    /// The marketplace is registered.
+    pub marketplace: bool,
+    /// The plugin is installed.
+    pub plugin: bool,
+    /// The plugin is enabled (meaningless when it is not installed).
+    pub enabled: bool,
+}
+
+/// One change to the user's Claude Code setup that needs a yes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    /// `claude plugin marketplace add joshjhall/librarian`.
+    Marketplace,
+    /// `claude plugin install dev-core@librarian`.
+    Plugin,
+    /// `claude plugin enable dev-core@librarian`.
+    Enable,
+}
+
+impl Install {
+    /// The arguments to `claude`.
+    #[must_use]
+    pub const fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Marketplace => &["plugin", "marketplace", "add", LIBRARIAN_SOURCE],
+            Self::Plugin => &["plugin", "install", LIBRARIAN_PLUGIN],
+            Self::Enable => &["plugin", "enable", LIBRARIAN_PLUGIN],
+        }
+    }
+
+    /// The command line, as shown to the user.
+    #[must_use]
+    pub fn command(self) -> String {
+        format!("claude {}", self.args().join(" "))
+    }
+}
+
+/// What is missing from `have`, in the order it must be done.
+#[must_use]
+pub fn missing(have: Librarian) -> Vec<Install> {
+    let mut steps = Vec::new();
+    if !have.marketplace {
+        steps.push(Install::Marketplace);
+    }
+    if !have.plugin {
+        steps.push(Install::Plugin);
+    } else if !have.enabled {
+        steps.push(Install::Enable);
+    }
+    steps
+}
+
+/// Every process the handoff spawns. The seam that keeps tests off a real
+/// `claude`.
+pub trait ClaudeCli {
+    /// Whether `claude` can be run at all.
+    fn installed(&mut self) -> bool;
+    /// What `claude` has of librarian.
+    fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>>;
+    /// Make one change. Only called after the user said yes.
+    fn install(&mut self, step: Install) -> Result<(), Box<dyn std::error::Error>>;
+    /// Start an interactive session in `root` opening with `prompt`, and wait
+    /// for it to end.
+    fn launch(&mut self, root: &Path, prompt: &str) -> Result<(), Box<dyn std::error::Error>>;
+}
+
+/// The two questions the handoff may ask.
+pub trait Asker {
+    /// "Continue in Claude Code?"
+    fn continue_in_claude(&mut self) -> Result<bool, Box<dyn std::error::Error>>;
+    /// "Run these install commands?" `steps` is never empty.
+    fn install(&mut self, steps: &[Install]) -> Result<bool, Box<dyn std::error::Error>>;
+}
+
+/// How the handoff ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Not wanted: `--claude no`, a "no", or no terminal and no flag.
+    Declined,
+    /// `claude` is not on PATH.
+    ClaudeMissing,
+    /// librarian is missing and the install was not confirmed.
+    InstallDeclined,
+    /// The session ran.
+    Launched,
+}
+
+/// Run the handoff.
+///
+/// `want` is `--claude` (`None`: ask, or with no `asker`, do nothing). With no
+/// `asker` nothing is installed, however `want` was given.
+///
+/// # Errors
+///
+/// Returns an error when a prompt, the librarian probe, a confirmed install, or
+/// the launch fails. A missing `claude` and every "no" are not errors.
+pub fn run(
+    cli: &mut dyn ClaudeCli,
+    mut asker: Option<&mut dyn Asker>,
+    want: Option<bool>,
+    root: &Path,
+    selections: &Selections,
+    out: &mut dyn Write,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let want = match (want, asker.as_deref_mut()) {
+        (Some(w), _) => w,
+        (None, Some(a)) => a.continue_in_claude()?,
+        (None, None) => false,
+    };
+    if !want {
+        return Ok(Outcome::Declined);
+    }
+
+    let prompt = render_prompt(selections);
+    writeln!(out)?;
+    if !cli.installed() {
+        writeln!(out, "Claude Code (`claude`) is not on PATH; skipping the handoff.")?;
+        writeln!(out, "Install Claude Code, then run `claude` in this repo with this prompt:\n")?;
+        write!(out, "{prompt}")?;
+        return Ok(Outcome::ClaudeMissing);
+    }
+
+    let steps = missing(cli.librarian()?);
+    if !steps.is_empty() {
+        let yes = if let Some(a) = asker {
+            a.install(&steps)?
+        } else {
+            writeln!(out, "librarian is not set up, and there is no terminal to confirm on.")?;
+            false
+        };
+        if !yes {
+            writeln!(out, "Not launching Claude Code. To set up librarian yourself, run:")?;
+            for s in &steps {
+                writeln!(out, "  {}", s.command())?;
+            }
+            writeln!(out, "then run `claude` in this repo and invoke /dev-core:repo-setup.")?;
+            return Ok(Outcome::InstallDeclined);
+        }
+        for s in steps {
+            writeln!(out, "Running `{}`", s.command())?;
+            cli.install(s)?;
+        }
+    }
+
+    writeln!(out, "Launching Claude Code with librarian's repo-setup skill...")?;
+    out.flush()?;
+    cli.launch(root, &prompt)?;
+    Ok(Outcome::Launched)
+}
+
+/// The real [`ClaudeCli`]: the `claude` found on PATH.
+#[derive(Debug, Default)]
+pub struct SystemClaude {
+    bin: Option<PathBuf>,
+}
+
+impl SystemClaude {
+    fn bin(&self) -> Result<&Path, Box<dyn std::error::Error>> {
+        self.bin.as_deref().ok_or_else(|| "`claude` is not on PATH".into())
+    }
+
+    fn json(&self, args: &[&str]) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+        let out = Command::new(self.bin()?).args(args).output()?;
+        if !out.status.success() {
+            return Err(format!(
+                "`claude {}` failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| {
+            format!("`claude {}` printed unexpected output: {e}", args.join(" ")).into()
+        })
+    }
+}
+
+/// The first executable file named `name` in `path` (a `PATH` value).
+#[must_use]
+pub fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
+}
+
+impl ClaudeCli for SystemClaude {
+    fn installed(&mut self) -> bool {
+        self.bin = std::env::var_os("PATH").and_then(|p| find_on_path("claude", &p));
+        self.bin.is_some()
+    }
+
+    fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>> {
+        let marketplaces = self.json(&["plugin", "marketplace", "list", "--json"])?;
+        let plugins = self.json(&["plugin", "list", "--json"])?;
+        Ok(librarian_from(&marketplaces, &plugins))
+    }
+
+    fn install(&mut self, step: Install) -> Result<(), Box<dyn std::error::Error>> {
+        let status = Command::new(self.bin()?).args(step.args()).status()?;
+        if status.success() { Ok(()) } else { Err(format!("`{}` failed", step.command()).into()) }
+    }
+
+    fn launch(&mut self, root: &Path, prompt: &str) -> Result<(), Box<dyn std::error::Error>> {
+        // The session's own exit status (e.g. the user quitting with Ctrl-C) is
+        // not the wizard's failure; only a failure to start it is.
+        Command::new(self.bin()?).arg(prompt).current_dir(root).status()?;
+        Ok(())
+    }
+}
+
+/// Read the librarian state from `claude plugin marketplace list --json` and
+/// `claude plugin list --json`.
+#[must_use]
+pub fn librarian_from(
+    marketplaces: &[serde_json::Value],
+    plugins: &[serde_json::Value],
+) -> Librarian {
+    let marketplace =
+        marketplaces.iter().any(|m| m["name"].as_str() == Some(LIBRARIAN_MARKETPLACE));
+    let plugin = plugins.iter().find(|p| p["id"].as_str() == Some(LIBRARIAN_PLUGIN));
+    Librarian {
+        marketplace,
+        plugin: plugin.is_some(),
+        enabled: plugin.is_some_and(|p| p["enabled"].as_bool() != Some(false)),
+    }
+}
+
+/// The terminal [`Asker`].
+pub struct InquireAsker;
+
+impl Asker for InquireAsker {
+    fn continue_in_claude(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        Ok(Confirm::new("Continue in Claude Code?")
+            .with_default(true)
+            .with_help_message("tailor the baseline with librarian's repo-setup skill")
+            .prompt()?)
+    }
+
+    fn install(&mut self, steps: &[Install]) -> Result<bool, Box<dyn std::error::Error>> {
+        let cmds: Vec<String> = steps.iter().map(|s| s.command()).collect();
+        Ok(Confirm::new("librarian is not set up for Claude Code. Install it now?")
+            .with_default(false)
+            .with_help_message(&format!("runs: {}", cmds.join(" && ")))
+            .prompt()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A [`ClaudeCli`] that records every call and never spawns anything.
+    #[derive(Default)]
+    struct FakeClaude {
+        installed: bool,
+        have: Option<Librarian>,
+        calls: Vec<String>,
+    }
+
+    impl ClaudeCli for FakeClaude {
+        fn installed(&mut self) -> bool {
+            self.installed
+        }
+        fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>> {
+            self.calls.push("probe".into());
+            Ok(self.have.expect("probe not scripted"))
+        }
+        fn install(&mut self, step: Install) -> Result<(), Box<dyn std::error::Error>> {
+            self.calls.push(step.command());
+            Ok(())
+        }
+        fn launch(&mut self, root: &Path, prompt: &str) -> Result<(), Box<dyn std::error::Error>> {
+            self.calls.push(format!("launch {} {prompt}", root.display()));
+            Ok(())
+        }
+    }
+
+    struct Answers {
+        go: bool,
+        install: bool,
+        asked: Vec<String>,
+    }
+
+    impl Asker for Answers {
+        fn continue_in_claude(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+            self.asked.push("continue".into());
+            Ok(self.go)
+        }
+        fn install(&mut self, steps: &[Install]) -> Result<bool, Box<dyn std::error::Error>> {
+            let cmds: Vec<String> = steps.iter().map(|s| s.command()).collect();
+            self.asked.push(format!("install {}", cmds.join(" && ")));
+            Ok(self.install)
+        }
+    }
+
+    const ALL: Librarian = Librarian { marketplace: true, plugin: true, enabled: true };
+    const NONE: Librarian = Librarian { marketplace: false, plugin: false, enabled: false };
+
+    fn sel() -> Selections {
+        Selections {
+            slices: vec!["python".into(), "shell".into()],
+            ci: "github".into(),
+            ides: vec!["vscode".into(), "zed".into()],
+            platform: PlatformChoice::DryRun,
+            snapshot: "0123abcd".into(),
+        }
+    }
+
+    fn go(
+        cli: &mut FakeClaude,
+        asker: Option<&mut Answers>,
+        want: Option<bool>,
+    ) -> (Outcome, String) {
+        let mut out = Vec::new();
+        let asker = asker.map(|a| a as &mut dyn Asker);
+        let o = run(cli, asker, want, Path::new("/repo"), &sel(), &mut out).unwrap();
+        (o, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn prompt_renders_exactly() {
+        let want = "/dev-core:repo-setup Tailor the repo baseline that `stibbons new` just \
+rendered here to this project.
+
+Wizard selections:
+- Language slices: python, shell
+- CI host: github
+- IDEs: vscode, zed
+- Platform settings: not applied (dry run)
+- Baseline snapshot: 0123abcd
+";
+        assert_eq!(render_prompt(&sel()), want);
+    }
+
+    #[test]
+    fn prompt_renders_empty_and_other_choices() {
+        let s = Selections {
+            slices: vec![],
+            ci: "gitlab".into(),
+            ides: vec![],
+            platform: PlatformChoice::Apply,
+            snapshot: String::new(),
+        };
+        let p = render_prompt(&s);
+        assert!(p.contains("\n- Language slices: none\n"), "{p}");
+        assert!(p.contains("\n- CI host: gitlab\n"), "{p}");
+        assert!(p.contains("\n- IDEs: none\n"), "{p}");
+        assert!(p.contains("\n- Platform settings: applied\n"), "{p}");
+        assert!(p.contains("\n- Baseline snapshot: none (--templates-dir)\n"), "{p}");
+        assert!(!p.contains('{'), "unfilled placeholder: {p}");
+
+        let s = Selections { platform: PlatformChoice::Skip, ..sel() };
+        assert!(render_prompt(&s).contains("\n- Platform settings: not applied (skipped)\n"));
+    }
+
+    #[test]
+    fn claude_absent_skips_with_the_manual_step() {
+        let mut cli = FakeClaude::default();
+        let (o, out) = go(&mut cli, None, Some(true));
+        assert_eq!(o, Outcome::ClaudeMissing);
+        assert!(cli.calls.is_empty(), "{:?}", cli.calls);
+        assert!(out.contains("`claude`) is not on PATH; skipping the handoff."), "{out}");
+        assert!(out.ends_with(&render_prompt(&sel())), "{out}");
+    }
+
+    #[test]
+    fn declining_never_touches_claude() {
+        for (asker, want) in [(Some(false), None), (None, Some(false)), (None, None)] {
+            let mut cli = FakeClaude { installed: true, have: Some(ALL), ..Default::default() };
+            let mut a = asker.map(|go| Answers { go, install: true, asked: vec![] });
+            let (o, out) = go(&mut cli, a.as_mut(), want);
+            assert_eq!(o, Outcome::Declined, "{asker:?} {want:?}");
+            assert!(cli.calls.is_empty(), "{:?}", cli.calls);
+            assert!(out.is_empty(), "{out}");
+        }
+    }
+
+    #[test]
+    fn librarian_present_launches_with_the_rendered_prompt() {
+        let mut cli = FakeClaude { installed: true, have: Some(ALL), ..Default::default() };
+        let mut a = Answers { go: true, install: false, asked: vec![] };
+        let (o, _) = go(&mut cli, Some(&mut a), None);
+        assert_eq!(o, Outcome::Launched);
+        assert_eq!(a.asked, ["continue"], "no install question when nothing is missing");
+        assert_eq!(
+            cli.calls,
+            ["probe".to_string(), format!("launch /repo {}", render_prompt(&sel()))]
+        );
+    }
+
+    #[test]
+    fn install_only_after_a_yes() {
+        let mut cli = FakeClaude { installed: true, have: Some(NONE), ..Default::default() };
+        let mut a = Answers { go: true, install: true, asked: vec![] };
+        let (o, _) = go(&mut cli, Some(&mut a), None);
+        assert_eq!(o, Outcome::Launched);
+        assert_eq!(
+            a.asked,
+            [
+                "continue",
+                "install claude plugin marketplace add joshjhall/librarian && \
+                 claude plugin install dev-core@librarian"
+            ]
+        );
+        assert_eq!(
+            cli.calls[..3],
+            [
+                "probe",
+                "claude plugin marketplace add joshjhall/librarian",
+                "claude plugin install dev-core@librarian"
+            ]
+        );
+        assert!(cli.calls[3].starts_with("launch "), "{:?}", cli.calls);
+    }
+
+    #[test]
+    fn a_no_to_install_exits_without_installing_or_launching() {
+        let mut cli = FakeClaude { installed: true, have: Some(NONE), ..Default::default() };
+        let mut a = Answers { go: true, install: false, asked: vec![] };
+        let (o, out) = go(&mut cli, Some(&mut a), None);
+        assert_eq!(o, Outcome::InstallDeclined);
+        assert_eq!(cli.calls, ["probe"]);
+        assert!(out.contains("  claude plugin marketplace add joshjhall/librarian\n"), "{out}");
+        assert!(out.contains("  claude plugin install dev-core@librarian\n"), "{out}");
+    }
+
+    #[test]
+    fn no_terminal_never_installs_even_with_the_flag() {
+        let mut cli = FakeClaude { installed: true, have: Some(NONE), ..Default::default() };
+        let (o, out) = go(&mut cli, None, Some(true));
+        assert_eq!(o, Outcome::InstallDeclined);
+        assert_eq!(cli.calls, ["probe"]);
+        assert!(out.contains("no terminal to confirm on"), "{out}");
+    }
+
+    #[test]
+    fn missing_steps_cover_each_gap() {
+        assert_eq!(missing(ALL), []);
+        assert_eq!(missing(NONE), [Install::Marketplace, Install::Plugin]);
+        assert_eq!(missing(Librarian { plugin: false, ..ALL }), [Install::Plugin]);
+        assert_eq!(missing(Librarian { enabled: false, ..ALL }), [Install::Enable]);
+        assert_eq!(missing(Librarian { marketplace: false, ..ALL }), [Install::Marketplace]);
+    }
+
+    #[test]
+    fn librarian_is_read_from_the_list_json() {
+        let m: Vec<serde_json::Value> =
+            serde_json::from_str(r#"[{"name":"other"},{"name":"librarian"}]"#).unwrap();
+        let p: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"dev-core@other","enabled":true},{"id":"dev-core@librarian","enabled":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            librarian_from(&m, &p),
+            Librarian { marketplace: true, plugin: true, enabled: false }
+        );
+        assert_eq!(librarian_from(&[], &[]), NONE);
+    }
+
+    #[test]
+    fn find_on_path_needs_an_executable_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::write(a.path().join("claude"), "").unwrap(); // not executable
+        std::fs::create_dir(b.path().join("x")).unwrap();
+        let bin = b.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
+        assert_eq!(find_on_path("claude", &path), Some(bin));
+        assert_eq!(find_on_path("x", &path), None, "a directory is not a binary");
+        assert_eq!(find_on_path("claude", std::ffi::OsStr::new("")), None);
+    }
+}
