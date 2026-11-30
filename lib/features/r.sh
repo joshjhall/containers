@@ -204,14 +204,31 @@ fi
 # Install CRAN's exact Debian version, not an R_VERSION-based glob: when
 # Debian main also carries this upstream version, its revision (e.g. 4.5.0-3)
 # sorts above CRAN's (4.5.0-1~trixiecran.0) and the glob would install Debian's
-# build (#1824). r-base-dev and r-recommended are built from the same r-base
-# source, so they share r-base-core's version string.
+# build (#1824).
 if ! _r_cran_version=$(r_cran_version_for "${R_VERSION}" "$_r_available"); then
     log_error "Could not resolve a CRAN package version for R_VERSION=${R_VERSION} from: $(printf '%s' "${_r_available:-<none>}" | command tr '\n' ' ')"
     log_feature_end
     exit 1
 fi
 log_message "Resolved R ${R_VERSION} to CRAN package version ${_r_cran_version}"
+
+# r-base-dev and r-recommended are built from the same r-base source, so they
+# normally share r-base-core's version string — but a binNMU (e.g. `+b1` on
+# arch:any r-base-core only) would break that, and apt_install would then fail
+# with an opaque "version not found". Check each package's own CRAN listing so
+# a mismatch fails here and names the package (#1835). Never resolve them to
+# separate versions: the three must come from one r-base build.
+for _r_pkg in r-base-dev r-recommended; do
+    _r_pkg_available=$(apt-cache madison "${_r_pkg}" 2>/dev/null |
+        r_madison_versions "${R_CRAN_SUITE}" "${R_CRAN_REPO_URL}" || true)
+    if ! r_version_listed "${_r_cran_version}" "$_r_pkg_available"; then
+        log_error "${_r_pkg} is not published at r-base-core's CRAN version ${_r_cran_version} in ${VERSION_CODENAME}-cran${R_VERSION_SHORT}"
+        log_error "Available ${_r_pkg} versions: $(printf '%s' "${_r_pkg_available:-<none>}" | command tr '\n' ' ')"
+        log_error "CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match"
+        log_feature_end
+        exit 1
+    fi
+done
 
 apt_install \
     r-base-core="${_r_cran_version}" \

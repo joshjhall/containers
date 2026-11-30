@@ -14,6 +14,8 @@
 #   avail=$(apt-cache madison r-base-core | r_madison_versions "$SUITE" "$REPO_URL")
 #   r_version_published "$R_VERSION" "$avail" || exit 1
 #   deb_version=$(r_cran_version_for "$R_VERSION" "$avail")
+#   dev=$(apt-cache madison r-base-dev | r_madison_versions "$SUITE" "$REPO_URL")
+#   r_version_listed "$deb_version" "$dev" || exit 1
 #   dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Version}\n' \
 #       'r-base*' 'r-cran-*' r-recommended | r_packages_all_cran "$CODENAME" || exit 1
 #   r_version_line_matches "$R_VERSION" "$(R --version | first line)" || exit 1
@@ -90,6 +92,21 @@ r_cran_version_for() {
         fi
     done < <(command grep -E -- "$(_r_upstream_pattern "$1")" <<<"$2" || true)
     [ -n "$best" ] && printf '%s\n' "$best"
+}
+
+# r_version_listed VERSION AVAILABLE — succeed when the newline-separated
+# AVAILABLE list (rows from r_madison_versions) holds exactly the full Debian
+# VERSION as a whole line. r.sh installs r-base-dev and r-recommended at
+# r-base-core's resolved version; they are built from the same r-base source,
+# but a binNMU (`+b1` on arch:any r-base-core, not on arch:all r-base-dev)
+# would leave one of them without that exact version, and apt_install would
+# fail with an opaque error. Checking each package's own listing first makes
+# that mismatch name the package (#1835). Fixed-string, whole-line match:
+# 4.5.3-1~trixiecran.0 does not match 4.5.3-1~trixiecran.0+b1. Empty VERSION
+# fails. A here-string, not a pipe, for the same pipefail reason as
+# r_version_published.
+r_version_listed() {
+    [ -n "$1" ] && command grep -qxF -- "$1" <<<"$2"
 }
 
 # r_packages_all_cran CODENAME — read `dpkg-query -W -f='${db:Status-Abbrev}|
