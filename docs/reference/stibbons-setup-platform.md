@@ -82,12 +82,14 @@ it creates the ruleset or approval rule.
 - **GitLab protected branch** (`DEFAULT_BRANCH` is the project's default
   branch): created if absent. GitLab Free cannot edit access levels in place,
   so a push or merge access-level change unprotects the branch and then
-  protects it again. If the second step fails, it is retried once. If the
-  retry fails too, stibbons restores the protection it read before the reset
-  (role levels, `allow_force_push`, code-owner approval, the unprotect role)
-  and the error lists what it restored and what it could not (user, group or
-  deploy-key grants). If the restore fails as well, the error says the branch
-  is unprotected. A change to `allow_force_push` alone is a plain `PATCH`.
+  protects it again. If the second step fails with a transient error (no
+  HTTP status, 429 or 5xx), it is retried once. If it still fails, stibbons
+  restores the protection it read before the reset (role levels,
+  `allow_force_push`, code-owner approval, the unprotect role) and the error
+  lists what it restored and what it could not (user, group or deploy-key
+  grants). It then re-reads the branch, because a failed call may still have
+  landed: the error says the branch is unprotected only when the host shows
+  it unprotected or cannot be read. A change to `allow_force_push` alone is a plain `PATCH`.
   Every grant counts, not just the role level: a user, group or deploy-key
   grant beside `no_access` is drift. The access-level reset removes it, and
   the apply log says how many grants it removed. Settings the spec does not

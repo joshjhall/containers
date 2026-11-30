@@ -17,6 +17,15 @@ use crate::labels::backend::LabelBackend;
 const RULESETS: &str = "repos/{owner}/{repo}/rulesets";
 const RULESET_LIST: &str = "repos/{owner}/{repo}/rulesets?per_page=100";
 
+/// A scripted failure for one `(method, path)`.
+#[derive(Clone, Copy)]
+struct FailSend {
+    status: u16,
+    left: usize,
+    /// Apply the write, then report the failure (a timeout after the fact).
+    landed: bool,
+}
+
 /// A fake REST host.
 #[derive(Default)]
 pub struct FakeApi {
@@ -25,7 +34,7 @@ pub struct FakeApi {
     writes: RefCell<Vec<(String, String)>>,
     fail_writes: RefCell<Option<u16>>,
     fail_gets: RefCell<BTreeMap<String, u16>>,
-    fail_sends: RefCell<BTreeMap<(String, String), (u16, usize)>>,
+    fail_sends: RefCell<BTreeMap<(String, String), FailSend>>,
 }
 
 impl FakeApi {
@@ -122,9 +131,15 @@ impl FakeApi {
 
     /// Make the next `times` sends of `method path` fail with HTTP `status`.
     pub fn fail_send_times(&self, method: &str, path: &str, status: u16, times: usize) {
-        self.fail_sends
-            .borrow_mut()
-            .insert((method.to_string(), path.to_string()), (status, times));
+        let f = FailSend { status, left: times, landed: false };
+        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
+    }
+
+    /// Like [`Self::fail_send_times`], but each failing send is applied first,
+    /// as when a write lands and the response is lost.
+    pub fn fail_send_after_landing(&self, method: &str, path: &str, status: u16, times: usize) {
+        let f = FailSend { status, left: times, landed: true };
+        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
     }
 
     /// Make `GET path` fail with HTTP `status`.
@@ -159,12 +174,23 @@ impl HostApi for FakeApi {
             return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
         }
         let key = (method.to_string(), path.to_string());
-        if let Some((status, left)) = self.fail_sends.borrow_mut().get_mut(&key)
-            && *left > 0
-        {
-            *left -= 1;
-            return Err(ApiError { status: Some(*status), message: format!("HTTP {status}") });
+        let fail = self.fail_sends.borrow_mut().get_mut(&key).filter(|f| f.left > 0).map(|f| {
+            f.left -= 1;
+            *f
+        });
+        if let Some(f) = fail {
+            if f.landed {
+                self.write(method, path, body)?;
+            }
+            let status = f.status;
+            return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
         }
+        self.write(method, path, body)
+    }
+}
+
+impl FakeApi {
+    fn write(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
         let body = body.cloned().unwrap_or(Value::Null);
         let mut state = self.state.borrow_mut();
         match (method, path) {
@@ -182,8 +208,13 @@ impl HostApi for FakeApi {
             }
             ("POST", "projects/:id/protected_branches") => {
                 let name = body["name"].as_str().unwrap().to_string();
+                let at = format!("projects/:id/protected_branches/{}", encode_segment(&name));
+                // GitLab refuses to protect a branch twice.
+                if state.contains_key(&at) {
+                    return Err(ApiError { status: Some(409), message: "HTTP 409".into() });
+                }
                 state.insert(
-                    format!("projects/:id/protected_branches/{}", encode_segment(&name)),
+                    at,
                     json!({
                         "name": name,
                         "push_access_levels": [{"access_level": body["push_access_level"]}],

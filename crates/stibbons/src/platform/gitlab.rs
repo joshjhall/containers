@@ -146,7 +146,7 @@ fn plan_protected_branch(
             "resetting the access levels of `{name}` unprotects it and then protects it \
              again; the branch is unprotected between those two calls"
         ));
-        let restore = restore_body(&name, &have);
+        let restore = restore_body(&name, &path, &have);
         let (reprotect, dropped_unprotect) = reprotect_body(create_body, &have);
         extra_grants += dropped_unprotect;
         let dropped = if extra_grants > 0 {
@@ -208,7 +208,7 @@ fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
 /// the re-protect after an access-level reset fails. Only role levels can be
 /// sent on Free; per-principal grants, and a list with no role level (GitLab
 /// then applies its default), are reported as not restored.
-fn restore_body(name: &str, have: &Value) -> Restore {
+fn restore_body(name: &str, path: &str, have: &Value) -> Restore {
     let mut body = json!({ "name": name });
     let mut restores = Vec::new();
     let mut lost = Vec::new();
@@ -245,11 +245,12 @@ fn restore_body(name: &str, have: &Value) -> Restore {
             restores.push(format!("{key} {v}"));
         }
     }
-    Restore {
-        body,
-        restores: format!("the previous protection of `{name}` ({})", restores.join(", ")),
-        lost,
-    }
+    let restores = if restores.is_empty() {
+        format!("the protection of `{name}` (GitLab defaults)")
+    } else {
+        format!("the previous protection of `{name}` ({})", restores.join(", "))
+    };
+    Restore { body, restores, lost, check: path.to_string(), subject: format!("branch `{name}`") }
 }
 
 /// True for an access entry that grants a role, not a user, group or key.
@@ -557,6 +558,8 @@ mod tests {
         );
     }
 
+    const MAIN: &str = "projects/:id/protected_branches/main";
+
     #[test]
     fn restore_body_puts_back_roles_and_flags_and_names_what_it_cannot() {
         let have = json!({
@@ -566,7 +569,7 @@ mod tests {
             "allow_force_push": true,
             "code_owner_approval_required": false,
         });
-        let r = restore_body("main", &have);
+        let r = restore_body("main", MAIN, &have);
         assert_eq!(
             r.body,
             json!({"name": "main", "push_access_level": 30, "unprotect_access_level": 60,
@@ -587,13 +590,30 @@ mod tests {
         );
 
         // No unprotect list at all is GitLab's default, not a loss.
-        let r = restore_body(
-            "main",
-            &json!({"push_access_levels": [{"access_level": 40}],
-                                              "merge_access_levels": [{"access_level": 40}]}),
-        );
+        let roles_only = json!({
+            "push_access_levels": [{"access_level": 40}],
+            "merge_access_levels": [{"access_level": 40}],
+        });
+        let r = restore_body("main", MAIN, &roles_only);
         assert!(r.lost.is_empty(), "{:?}", r.lost);
         assert!(r.body.get("unprotect_access_level").is_none());
+        assert_eq!((r.check.as_str(), r.subject.as_str()), (MAIN, "branch `main`"));
+
+        // Only a principal may unprotect: its role level is a loss too.
+        let principal_only =
+            json!({"unprotect_access_levels": [{"access_level": 40, "user_id": 3}]});
+        let r = restore_body("main", MAIN, &principal_only);
+        assert_eq!(
+            r.lost,
+            [
+                "push role level (none to restore)",
+                "merge role level (none to restore)",
+                "unprotect role level (none to restore)",
+                "1 unprotect user/group/deploy-key grant(s)",
+            ]
+        );
+        // Nothing to name: no empty parentheses.
+        assert_eq!(r.restores, "the protection of `main` (GitLab defaults)");
     }
 
     #[test]

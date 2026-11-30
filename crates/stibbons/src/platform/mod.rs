@@ -125,7 +125,8 @@ pub struct HostWrite {
     /// Extra context appended when this write fails.
     pub on_fail: Option<String>,
     /// How to put back what an earlier write in the plan removed, should this
-    /// write fail. A write that carries one is retried once before restoring.
+    /// write fail. A write that carries one is retried once on a transient
+    /// failure before restoring.
     pub restore: Option<Restore>,
 }
 
@@ -138,6 +139,10 @@ pub struct Restore {
     pub restores: String,
     /// What it cannot restore (empty when the restore is complete).
     pub lost: Vec<String>,
+    /// Path to re-read afterwards: present means the resource is in place.
+    pub check: String,
+    /// The resource, for the error message (e.g. "branch `main`").
+    pub subject: String,
 }
 
 /// One write in apply order.
@@ -336,42 +341,71 @@ fn apply(
     Ok(())
 }
 
-/// Send one write. A write that carries a [`Restore`] is retried once; if the
-/// retry fails too, the restore is sent and the error says whether it worked.
+/// Send one write. A write that carries a [`Restore`] is retried once on a
+/// transient failure; if it still fails, the restore is sent, the host is
+/// re-read, and the error says what was restored and what the host now shows.
 fn apply_write(
     w: &HostWrite,
     api: &dyn HostApi,
     err: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let send = || api.send(w.method, &w.path, w.body.as_ref());
-    let Err(first) = send() else {
+    let Err(mut last) = send() else {
         return Ok(());
     };
     let Some(restore) = &w.restore else {
-        return Err(write_error(api.program(), w, &first).into());
+        return Err(write_error(api.program(), w, &last).into());
     };
-    writeln!(err, "warning: {} failed ({first}); retrying once", w.describe)?;
-    let Err(second) = send() else {
-        return Ok(());
-    };
-    let mut msg = format!("{} failed twice: {second}", w.describe);
-    push_403_hint(&mut msg, api.program(), &second);
+    let mut failed = "failed";
+    // A 4xx (a missing permission, a rejected body) fails the same way again.
+    if is_transient(&last) {
+        writeln!(err, "warning: {} failed ({last}); retrying once", w.describe)?;
+        match send() {
+            Ok(_) => return Ok(()),
+            Err(e) => (last, failed) = (e, "failed twice"),
+        }
+    }
+    let mut msg = format!("{} {failed}: {last}", w.describe);
+    push_403_hint(&mut msg, api.program(), &last);
     match api.send(w.method, &w.path, Some(&restore.body)) {
         Ok(_) => {
             let _ = write!(msg, "\n  restored {}", restore.restores);
             if !restore.lost.is_empty() {
                 let _ = write!(msg, "; not restored: {}", restore.lost.join(", "));
             }
-            msg.push_str("\n  the drifted settings were not changed; fix the cause and re-run");
         }
         Err(e) => {
             let _ = write!(msg, "\n  the restore also failed: {e}");
-            if let Some(note) = &w.on_fail {
-                let _ = write!(msg, "\n  {note}");
-            }
         }
     }
+    // A failed call may still have landed (a timeout, a 5xx after the write),
+    // so report what the host shows, not what the calls implied.
+    let unprotected = match api.get(&restore.check) {
+        Ok(Some(_)) => {
+            let _ = write!(
+                msg,
+                "\n  {} is protected on the host now; run `stibbons setup platform --check` \
+                 to see its settings",
+                restore.subject
+            );
+            false
+        }
+        Ok(None) => true,
+        Err(e) => {
+            let _ = write!(msg, "\n  could not re-read {}: {e}", restore.subject);
+            true
+        }
+    };
+    if unprotected && let Some(note) = &w.on_fail {
+        let _ = write!(msg, "\n  {note}");
+    }
     Err(msg.into())
+}
+
+/// True for a failure a retry could get past: no HTTP status (a transport or
+/// CLI error), a rate limit, or a server error.
+fn is_transient(e: &ApiError) -> bool {
+    e.status.is_none_or(|s| s == 429 || s >= 500)
 }
 
 /// A failed write as a message that says what to do about it.
@@ -793,12 +827,12 @@ mod tests {
     #[test]
     fn a_reprotect_failing_twice_restores_the_previous_protection() {
         let api = gitlab_push_drift();
-        api.fail_send_times("POST", GL_PROTECT, 403, 2);
-        let (r, _) = gitlab_apply(&api);
+        api.fail_send_times("POST", GL_PROTECT, 502, 2);
+        let (r, err) = gitlab_apply(&api);
         let e = r.unwrap_err();
+        assert!(err.contains("retrying once"), "{err}");
         assert_eq!(protect_posts(&api), 3);
-        assert!(e.contains("protect branch main failed twice: HTTP 403"), "{e}");
-        assert!(e.contains("Maintainer role"), "{e}");
+        assert!(e.contains("protect branch main failed twice: HTTP 502"), "{e}");
         assert!(
             e.contains(
                 "restored the previous protection of `main` (push maintainer, merge maintainer"
@@ -806,11 +840,27 @@ mod tests {
             "{e}"
         );
         assert!(e.contains("not restored: 1 push user/group/deploy-key grant(s)"), "{e}");
+        assert!(e.contains("branch `main` is protected on the host now"), "{e}");
         assert!(!e.contains("UNPROTECTED"), "{e}");
         // The branch is protected again, at the levels read before the reset.
         let main = api.get(GL_MAIN).unwrap().expect("main is protected");
         assert_eq!(main["push_access_levels"][0]["access_level"], 40);
         assert_eq!(main["merge_access_levels"][0]["access_level"], 40);
+    }
+
+    #[test]
+    fn a_permanent_failure_restores_without_a_retry() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 403, 1);
+        let (r, err) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert!(!err.contains("retrying"), "{err}");
+        // The re-protect, then the restore: no retry in between.
+        assert_eq!(protect_posts(&api), 2);
+        assert!(e.contains("protect branch main failed: HTTP 403"), "{e}");
+        assert!(e.contains("Maintainer role"), "{e}");
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 40);
     }
 
     #[test]
@@ -822,8 +872,47 @@ mod tests {
         assert_eq!(protect_posts(&api), 3);
         assert!(e.contains("the restore also failed: HTTP 500"), "{e}");
         assert!(e.contains("branch `main` is now UNPROTECTED"), "{e}");
-        assert!(!e.contains("restored the previous"), "{e}");
+        assert!(!e.contains("restored the previous") && !e.contains("on the host now"), "{e}");
         assert_eq!(api.get(GL_MAIN).unwrap(), None);
+    }
+
+    #[test]
+    fn a_reprotect_that_landed_is_not_reported_unprotected() {
+        // The first POST protects the branch but its response is lost; the
+        // retry and the restore then conflict with the protection it created.
+        let api = gitlab_push_drift();
+        api.fail_send_after_landing("POST", GL_PROTECT, 504, 1);
+        let (r, _) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert_eq!(protect_posts(&api), 3);
+        assert!(e.contains("failed twice: HTTP 409"), "{e}");
+        assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
+        assert!(e.contains("branch `main` is protected on the host now"), "{e}");
+        assert!(!e.contains("UNPROTECTED"), "{e}");
+        // At the spec's levels: the first POST is the one that landed.
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
+    }
+
+    #[test]
+    fn an_unreadable_branch_after_a_failed_restore_keeps_the_note() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 500, 3);
+        let o = Options { host: Platform::GitLab, ..opts(Mode::Apply) };
+        let labels = FakeLabels::with(&[]);
+        // Plan against the readable host, then lose the read before apply's re-read.
+        let (settings, label_spec) = load_specs(Platform::GitLab).unwrap();
+        let plan = build_plan(o.host, &settings, &label_spec, &o.root, &api, &labels).unwrap();
+        api.fail_get_with(GL_MAIN, 502);
+        let mut first_err = None;
+        for action in &plan.actions {
+            if let Err(e) = apply(action, &api, &labels, &mut Vec::new()) {
+                first_err = Some(e.to_string());
+                break;
+            }
+        }
+        let e = first_err.expect("apply fails");
+        assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
+        assert!(e.contains("is now UNPROTECTED"), "{e}");
     }
 
     #[test]
