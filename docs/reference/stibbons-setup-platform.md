@@ -84,6 +84,10 @@ it creates the ruleset or approval rule.
   so a push or merge access-level change unprotects the branch and then
   protects it again. If the second step fails, the error says the branch is
   unprotected. A change to `allow_force_push` alone is a plain `PATCH`.
+  Every grant counts, not just the role level: a user, group or deploy-key
+  grant beside `no_access` is drift. The access-level reset removes it, and
+  the apply log says how many grants it removed. Every mode warns before that
+  reset that the branch is briefly unprotected.
 - **GitLab approval rule / push rule**: these are paid-tier features. If
   reading them returns 403 or 404, the section is `UNVERIFIED` and nothing is
   written to it.

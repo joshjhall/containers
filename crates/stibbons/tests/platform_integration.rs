@@ -498,3 +498,17 @@ fn gitlab_is_detected_from_the_origin_remote() {
     assert!(text(&out.stdout).starts_with("Platform: gitlab"));
     assert!(h.log().starts_with("glab "), "{}", h.log());
 }
+
+#[test]
+fn unreadable_github_rulesets_fail_check_unless_allowed() {
+    let h = matching();
+    h.forbid("repos/{owner}/{repo}/rulesets?per_page=100");
+    let out = h.run(&["setup", "platform", "check", "--ci", "github"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("UNVERIFIED ruleset default-branch: HTTP 403"), "{stdout}");
+    assert!(!stdout.contains("Host matches the spec."), "{stdout}");
+
+    let out = h.run(&["setup", "platform", "check", "--ci", "github", "--allow-unverified"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}

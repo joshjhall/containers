@@ -137,10 +137,12 @@ pub fn http_status(stderr: &str) -> Option<u16> {
     if let Some(code) = stderr.find("HTTP ").and_then(|i| three_digits(&stderr[i + 5..])) {
         return Some(code);
     }
+    // glab's form puts the status first: `glab: 404 Not Found`. Only that
+    // position counts — a number elsewhere (a project id, a path) is not a status.
     stderr
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|t| t.len() == 3)
-        .filter_map(|t| t.parse::<u16>().ok())
+        .lines()
+        .filter_map(|line| line.split_once(": ").map(|(_, rest)| rest))
+        .filter_map(|rest| three_digits(rest).filter(|_| rest.as_bytes().get(3) == Some(&b' ')))
         .find(|c| (400..600).contains(c))
 }
 
@@ -155,5 +157,8 @@ mod tests {
         assert_eq!(http_status("gh: Resource not accessible (HTTP 403)"), Some(403));
         assert_eq!(http_status("error connecting to api.github.com"), None);
         assert_eq!(http_status("took 1234 ms"), None);
+        // A stray 3-digit number is not a status.
+        assert_eq!(http_status("glab: could not reach project 404 times"), None);
+        assert_eq!(http_status("error: project 503 not found at /api/v4/projects/412"), None);
     }
 }

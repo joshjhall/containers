@@ -111,20 +111,20 @@ fn plan_protected_branch(
     };
 
     let mut levels_drift = false;
+    let mut extra_grants = 0;
     for (key, field, want) in [
         ("push_access_level", "push_access_levels", push),
         ("merge_access_level", "merge_access_levels", merge),
     ] {
-        let roles = role_levels(have.get(field));
-        if roles == [want] {
+        // Every entry counts: a user, group or deploy-key grant beside the
+        // role level is access the spec does not give, so it is drift too.
+        let grants = access_grants(have.get(field));
+        extra_grants += grants.iter().filter(|g| g.contains(' ')).count();
+        if grants == [level_name(want)] {
             plan.row(&resource, key, Status::Ok);
         } else {
             levels_drift = true;
-            let have_s = if roles.is_empty() {
-                "absent".to_string()
-            } else {
-                roles.iter().map(|l| level_name(*l)).collect::<Vec<_>>().join("+")
-            };
+            let have_s = if grants.is_empty() { "absent".to_string() } else { grants.join(" + ") };
             plan.row(&resource, key, Status::Drift { have: have_s, want: level_name(want) });
         }
     }
@@ -140,12 +140,22 @@ fn plan_protected_branch(
     }
 
     if levels_drift {
-        // Free-tier GitLab cannot PATCH access levels: unprotect, then protect.
+        // Free-tier GitLab cannot PATCH access levels, and POST on a protected
+        // branch is a conflict: unprotect, then protect.
+        plan.warnings.push(format!(
+            "resetting the access levels of `{name}` unprotects it and then protects it \
+             again; the branch is unprotected between those two calls"
+        ));
+        let dropped = if extra_grants > 0 {
+            format!("; removes {extra_grants} user/group/deploy-key grant(s)")
+        } else {
+            String::new()
+        };
         plan.write(
             "DELETE",
             path,
             None,
-            format!("unprotect branch {name} (to reset access levels)"),
+            format!("unprotect branch {name} (to reset access levels{dropped})"),
         );
         plan.actions.push(Action::Api(HostWrite {
             method: "POST",
@@ -168,22 +178,32 @@ fn plan_protected_branch(
     Ok(())
 }
 
-/// The role-based access levels (no user, group or deploy key) in `entries`.
-fn role_levels(entries: Option<&Value>) -> Vec<u64> {
-    let mut levels: Vec<u64> = entries
+/// Every grant in an access-level list, sorted: a role level by name
+/// (`maintainer`), anything else with its principal (`user 7: developer`).
+fn access_grants(entries: Option<&Value>) -> Vec<String> {
+    let mut grants: Vec<String> = entries
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|e| {
-            ["user_id", "group_id", "deploy_key_id"]
-                .iter()
-                .all(|k| e.get(k).is_none_or(Value::is_null))
+        .map(|e| {
+            let level = e
+                .get("access_level")
+                .and_then(Value::as_u64)
+                .map_or_else(|| "unknown".to_string(), level_name);
+            let principal =
+                [("user_id", "user"), ("group_id", "group"), ("deploy_key_id", "deploy key")]
+                    .iter()
+                    .find_map(|(k, label)| {
+                        e.get(*k)
+                            .filter(|v| !v.is_null())
+                            .map(|v| format!("{label} {}", show(Some(v))))
+                    });
+            principal.map_or_else(|| level.clone(), |p| format!("{p}: {level}"))
         })
-        .filter_map(|e| e.get("access_level").and_then(Value::as_u64))
         .collect();
-    levels.sort_unstable();
-    levels.dedup();
-    levels
+    grants.sort();
+    grants.dedup();
+    grants
 }
 
 /// The row for a section the host would not show.
@@ -267,7 +287,10 @@ fn plan_push_rule(api: &dyn HostApi, plan: &mut Plan) -> Result<(), Box<dyn std:
     match api.get(PUSH_RULE) {
         Err(e) if e.status == Some(403) => plan.row(resource, "", unverified(e.status)),
         Err(e) => return Err(e.into()),
-        Ok(None | Some(Value::Null)) => {
+        // 404: push rules are not available here. A project without one
+        // answers 200 with `null`.
+        Ok(None) => plan.row(resource, "", unverified(None)),
+        Ok(Some(Value::Null)) => {
             plan.row(resource, "", Status::Missing);
             plan.write(
                 "POST",
@@ -352,7 +375,10 @@ mod tests {
         let row = p.rows.iter().find(|r| r.setting == "push_access_level").unwrap();
         assert_eq!(
             row.status,
-            Status::Drift { have: "maintainer".into(), want: "no_access".into() }
+            Status::Drift {
+                have: "maintainer + user 7: developer".into(),
+                want: "no_access".into()
+            }
         );
         let methods: Vec<_> = p
             .actions
@@ -399,8 +425,54 @@ mod tests {
     }
 
     #[test]
-    fn role_levels_ignore_user_and_group_entries() {
-        let v = json!([{"access_level": 40}, {"access_level": 30, "group_id": 3}]);
-        assert_eq!(role_levels(Some(&v)), [40]);
+    fn access_grants_name_every_principal() {
+        let v = json!([{"access_level": 40}, {"access_level": 30, "group_id": 3, "user_id": null}]);
+        assert_eq!(access_grants(Some(&v)), ["group 3: developer", "maintainer"]);
+    }
+
+    #[test]
+    fn a_user_push_grant_beside_no_access_is_drift_and_is_reported_dropped() {
+        let api = FakeApi::gitlab_converged();
+        api.edit("projects/:id/protected_branches/main", |b| {
+            b["push_access_levels"] =
+                json!([{"access_level": 0, "user_id": null}, {"access_level": 30, "user_id": 7}]);
+        });
+        let p = plan_for(&api);
+        let row = p.rows.iter().find(|r| r.setting == "push_access_level").unwrap();
+        assert_eq!(
+            row.status,
+            Status::Drift {
+                have: "no_access + user 7: developer".into(),
+                want: "no_access".into()
+            }
+        );
+        let Action::Api(del) = &p.actions[0] else { panic!() };
+        assert!(
+            del.describe.contains("removes 1 user/group/deploy-key grant(s)"),
+            "{}",
+            del.describe
+        );
+        assert!(p.warnings.iter().any(|w| w.contains("unprotected between")));
+    }
+
+    #[test]
+    fn push_rule_404_is_unverified_and_null_is_missing() {
+        let spec = SpecFile::parse(
+            "gitlab.yml",
+            &String::from_utf8_lossy(repo_baseline::platform::get("gitlab.yml").unwrap())
+                .replace("reject_unsigned_commits: optional", "reject_unsigned_commits: required"),
+        )
+        .unwrap();
+        let api = FakeApi::gitlab_converged();
+        let mut p = Plan::default();
+        plan(&spec, &api, &mut p).unwrap();
+        let row = p.rows.iter().find(|r| r.resource == "push rule").unwrap();
+        assert!(matches!(row.status, Status::Unverified { .. }), "{row:?}");
+
+        api.set("projects/:id/push_rule", Value::Null);
+        let mut p = Plan::default();
+        plan(&spec, &api, &mut p).unwrap();
+        let row = p.rows.iter().find(|r| r.resource == "push rule").unwrap();
+        assert_eq!(row.status, Status::Missing);
     }
 }

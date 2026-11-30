@@ -99,6 +99,11 @@ impl FakeApi {
         f(self.state.borrow_mut().get_mut(path).unwrap_or_else(|| panic!("no {path}")));
     }
 
+    /// Store `value` at `path`.
+    pub fn set(&self, path: &str, value: Value) {
+        self.state.borrow_mut().insert(path.to_string(), value);
+    }
+
     /// Writes issued so far, as `(method, path)`.
     pub fn writes(&self) -> Vec<(String, String)> {
         self.writes.borrow().clone()
