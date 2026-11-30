@@ -27,6 +27,28 @@ fn editor_files(root: &Path) -> Vec<String> {
     out
 }
 
+/// The targets `init` reported with `mark` (`  {mark:<10} {target}` lines).
+fn marked(stdout: &str, mark: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|l| {
+            let rest = l.strip_prefix("  ")?;
+            let (m, target) = rest.split_once(' ')?;
+            (m == mark).then(|| target.trim_start().to_string())
+        })
+        .collect()
+}
+
+/// `skip` targets other than `AGENTS.md` where symlinks are unsupported: that
+/// link is skipped on every Windows run, which is not a user edit.
+fn user_edits(stdout: &str) -> Vec<String> {
+    let mut skipped = marked(stdout, "skip");
+    if !cfg!(unix) {
+        skipped.retain(|t| t != "AGENTS.md");
+    }
+    skipped
+}
+
 const BOTH: [&str; 3] = [".vscode/extensions.json", ".vscode/settings.json", ".zed/settings.json"];
 
 /// `init` with `args`, then `check` (must be clean), then a flagless re-`init`
@@ -50,7 +72,7 @@ fn init_round_trip(args: &[&str], header: &str) -> Vec<String> {
     assert_ok(&out, "re-init");
     let s = stdout_of(&out);
     assert!(s.contains(header), "{args:?}: re-init lost the selection: {s}");
-    assert!(!s.contains("create "), "{args:?}: re-init created files: {s}");
+    assert_eq!(marked(&s, "create"), Vec::<String>::new(), "{args:?}: re-init created files: {s}");
     assert_eq!(editor_files(tmp.path()), files, "{args:?}: re-init changed editor files");
     files
 }
@@ -168,8 +190,12 @@ fn reselecting_a_dropped_ide_updates_its_files() {
     let out = standards(tmp.path(), &["init", "--ide", "vscode,zed", "--templates-dir", t]);
     assert_ok(&out, "re-select vscode");
     let s = stdout_of(&out);
-    assert!(s.contains("update     .vscode/settings.json"), "{s}");
-    assert!(!s.contains("skip"), "stibbons' own bytes read as a user edit: {s}");
+    assert_eq!(marked(&s, "update"), [".vscode/settings.json"], "{s}");
+    assert_eq!(
+        user_edits(&s),
+        Vec::<String>::new(),
+        "stibbons' own bytes read as a user edit: {s}"
+    );
     assert!(!s.contains("No longer selected"), "{s}");
     assert_ok(&standards(tmp.path(), &["check", "--templates-dir", t]), "check");
 }
