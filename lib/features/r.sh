@@ -157,6 +157,20 @@ R_CRAN_SUITE="${VERSION_CODENAME}-cran${R_VERSION_SHORT}/"
 log_command "Adding R repository" \
     bash -c "echo 'deb [signed-by=/usr/share/keyrings/r-project-archive-keyring.gpg] ${R_CRAN_REPO_URL} ${R_CRAN_SUITE}' > /etc/apt/sources.list.d/r-cran.list"
 
+# Prefer CRAN's builds of R and its r-cran-* packages over Debian main's.
+# CRAN's repo publishes every r-recommended dependency, but Debian main carries
+# several at the SAME upstream version with a plain `-1` revision, which sorts
+# above CRAN's `-1~trixiecran.0` — so apt took r-cran-class, -mass, -nlme, ...
+# from Debian main and the rest from CRAN (#1834). Priority 600 (> the default
+# 500) makes CRAN's version the candidate whenever CRAN publishes the package;
+# packages CRAN does not publish still resolve from Debian main. The pin keys
+# on the repo HOST (apt's `origin`), not the Release file's `Origin: CRAN`
+# label, which any other configured repo could also claim.
+R_CRAN_HOST="${R_CRAN_REPO_URL#https://}"
+R_CRAN_HOST="${R_CRAN_HOST%%/*}"
+log_command "Pinning R packages to the CRAN origin" \
+    bash -c "printf 'Package: r-base* r-cran-* r-recommended\nPin: origin %s\nPin-Priority: 600\n' '${R_CRAN_HOST}' > /etc/apt/preferences.d/r-cran"
+
 # Update and install specific R version
 # Update package lists with R repository
 apt_update
@@ -200,6 +214,18 @@ apt_install \
     r-base-core="${_r_cran_version}" \
     r-base-dev="${_r_cran_version}" \
     r-recommended="${_r_cran_version}"
+
+# Fail closed if any installed R package came from outside CRAN — e.g. the
+# origin pin above stopped matching and r-recommended's r-cran-* deps fell back
+# to Debian main's higher-sorting revisions (#1834).
+_r_pkg_status=$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Version}\n' \
+    'r-base*' 'r-cran-*' r-recommended 2>/dev/null || true)
+if ! _r_non_cran=$(r_packages_all_cran "${VERSION_CODENAME}" <<<"$_r_pkg_status"); then
+    log_error "R packages not installed from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT}): $(printf '%s' "${_r_non_cran:-<no installed R packages found>}" | command tr '\n' ' ')"
+    log_feature_end
+    exit 1
+fi
+log_message "All installed R packages are CRAN builds"
 
 # ============================================================================
 # Build Dependencies
