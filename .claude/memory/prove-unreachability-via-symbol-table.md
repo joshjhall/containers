@@ -44,7 +44,7 @@ in a quieter way.
 
 Note `.trivyignore` entries are **global bare CVE IDs** — not per-binary or
 per-image, and with no native expiry (unlike `.osv-scanner.toml`'s
-`ignoreUntil`). So an expiry is only a `REVIEW BY:` comment the quarterly sweep
+`effectiveUntil`). So an expiry is only a `REVIEW BY:` comment the quarterly sweep
 reads, and a suppression proven for one binary silently covers every other
 binary in every scanned image. **State in the entry how many copies of the tool
 the repo ships**, so the next reader can tell whether the proof still spans all

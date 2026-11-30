@@ -11,6 +11,8 @@
 #   - Every deny.toml RUSTSEC id is also ignored in .osv-scanner.toml (osv also
 #     carries GHSA-only entries with no RUSTSEC id, so it's a superset).
 #   - Every .cargo/audit.toml entry carries a reason comment.
+#   - Every .osv-scanner.toml [[IgnoredVulns]] entry expires via
+#     `effectiveUntil`; the deprecated `ignoreUntil` key is rejected (#1808).
 
 set -euo pipefail
 
@@ -210,6 +212,57 @@ test_mutation_missing_reason_detected() {
         "an entry with its reason stripped must be reported (exactly one bare line)"
 }
 
+# _osv_deprecated_keys <file> — `ignoreUntil` keys. osv-scanner deprecated it in
+# favor of `effectiveUntil` (#1808); a release that drops it would either error
+# or silently ignore the expiry, making the suppression permanent.
+_osv_deprecated_keys() {
+    command grep -nE '^[[:space:]]*ignoreUntil[[:space:]]*=' "$1" || true
+}
+
+# _osv_entries_without_expiry <file> — ids of [[IgnoredVulns]] tables with no
+# `effectiveUntil` key. The file header requires an expiry on every entry.
+_osv_entries_without_expiry() {
+    command awk '
+        function flush() { if (in_entry && !has_expiry) print (id == "" ? "<no id>" : id) }
+        /^[[:space:]]*\[/ { flush(); in_entry = ($0 ~ /^[[:space:]]*\[\[IgnoredVulns\]\]/); id = ""; has_expiry = 0; next }
+        in_entry && /^[[:space:]]*id[[:space:]]*=/ { id = $0; sub(/^[^"]*"/, "", id); sub(/".*/, "", id) }
+        in_entry && /^[[:space:]]*effectiveUntil[[:space:]]*=/ { has_expiry = 1 }
+        END { flush() }
+    ' "$1"
+}
+
+# _osv_entry_count <file> — number of [[IgnoredVulns]] tables.
+_osv_entry_count() {
+    command grep -cE '^[[:space:]]*\[\[IgnoredVulns\]\]' "$1" || true
+}
+
+test_osv_no_deprecated_ignore_until() {
+    assert_equals "" "$(_osv_deprecated_keys "$OSV")" \
+        ".osv-scanner.toml must use 'effectiveUntil', not the deprecated 'ignoreUntil'"
+}
+
+test_osv_entries_have_expiry() {
+    assert_not_equals "0" "$(_osv_entry_count "$OSV")" \
+        ".osv-scanner.toml must have [[IgnoredVulns]] entries, or the expiry check passes vacuously"
+    assert_equals "" "$(_osv_entries_without_expiry "$OSV")" \
+        "every .osv-scanner.toml [[IgnoredVulns]] entry needs an 'effectiveUntil' expiry"
+}
+
+# Reintroducing the deprecated key on one entry must surface as exactly one
+# deprecated line AND exactly that entry losing its expiry.
+test_mutation_ignore_until_detected() {
+    local scratch="$TEST_SCRATCH_BASE/advisory-sync-mutation-ignoreuntil" deprecated noexp first
+    first="$(command sed -nE '0,/^[[:space:]]*id[[:space:]]*=/s/^[[:space:]]*id[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$OSV")"
+    assert_not_empty "$first" "need an osv entry id to mutate, or this mutation passes vacuously"
+    /bin/mkdir -p "$scratch"
+    command sed -E '0,/^effectiveUntil = /s//ignoreUntil = /' "$OSV" >"$scratch/osv.toml"
+    deprecated="$(_osv_deprecated_keys "$scratch/osv.toml")"
+    noexp="$(_osv_entries_without_expiry "$scratch/osv.toml")"
+    /bin/rm -rf "$scratch"
+    assert_equals "1" "$(_count "$deprecated")" "one reintroduced ignoreUntil must be reported exactly once"
+    assert_equals "$first" "$noexp" "the entry switched to ignoreUntil must be reported as lacking an expiry"
+}
+
 run_test test_each_file_yields_ids "each config parses to a non-empty RUSTSEC list"
 run_test test_parsers_find_known_entry "each parser finds a known entry"
 run_test test_parsers_see_every_entry "parsers see every RUSTSEC id in each ignore block"
@@ -223,5 +276,8 @@ run_test test_mutation_unparsed_shape_detected "an id in an unparsed shape trips
 run_test test_mutation_bracket_in_comment_ignored "a ']' in a comment does not end the block"
 run_test test_mutation_dropped_osv_id_detected "a dropped .osv-scanner.toml id is detected"
 run_test test_mutation_missing_reason_detected "an audit.toml entry without a reason is detected"
+run_test test_osv_no_deprecated_ignore_until ".osv-scanner.toml uses effectiveUntil, not ignoreUntil"
+run_test test_osv_entries_have_expiry "every .osv-scanner.toml entry carries an effectiveUntil"
+run_test test_mutation_ignore_until_detected "a reintroduced ignoreUntil is detected"
 
 generate_report
