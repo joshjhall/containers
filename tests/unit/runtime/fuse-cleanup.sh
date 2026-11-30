@@ -462,6 +462,11 @@ release_lock() {
         waited=$((waited + 1))
         [ "$waited" -gt 100 ] && break
     done
+    # Explicit: a loop that iterated even once otherwise returns the false
+    # `[ ... ] && break` status, and pkill does not wait for the child to die,
+    # so under load the first probe can lose that race. A case ending in
+    # release_lock then "returned 1 without recording a verdict" (#1815).
+    return 0
 }
 
 test_skips_when_lock_is_held() {
@@ -677,6 +682,33 @@ test_fallback_sweeps_while_default_lock_held() {
     release_lock "$holder" "$held_default"
 }
 
+# True if PID names a running (non-zombie) process. Reads the state field of
+# /proc/PID/stat (the token after "(comm) "); falls back to kill -0 without /proc.
+process_is_live() {
+    local pid="$1" stat
+    if [ ! -d /proc/self ]; then
+        command kill -0 "$pid" 2>/dev/null
+        return
+    fi
+    # `read`, not $(<): under set -e a $(<) of a vanished /proc entry kills the
+    # whole suite even inside `|| return`; a failed `read` redirection does not.
+    { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || return 1
+    stat="${stat##*) }"
+    [ "${stat%% *}" != "Z" ]
+}
+
+test_fallback_sweeps_with_special_chars_in_path() {
+    # #1815: the default-lock rewrite must treat the scratch path literally.
+    # `&` (sed's / patsub's "the match"), `#` (the old sed delimiter) and `\`
+    # all corrupted the old sed-interpolated copy. Re-run the held-default case
+    # with TEST_TEMP_DIR — which it builds every path from — pointed at such a
+    # directory; dynamic scoping carries it into the callee. teardown removes
+    # the outer dir, so the nested one goes with it.
+    local TEST_TEMP_DIR="$TEST_TEMP_DIR/a&b#c\\d"
+    command mkdir -p "$TEST_TEMP_DIR"
+    test_fallback_sweeps_while_default_lock_held
+}
+
 test_teardown_reaps_unreleased_holder() {
     # #1815: a case that returns between hold_lock and release_lock must not
     # orphan its holder. Reproduce that leak directly — hold, never release,
@@ -693,6 +725,7 @@ test_teardown_reaps_unreleased_holder() {
     children=$(command pgrep -P "$holder" || true)
     if [ -z "$children" ]; then
         reap_holder "$holder"
+        LOCK_HOLDER_PID="" # reaped here; teardown must not re-kill a reused PID
         fail_test "Setup: holder $holder has no child — leak not reproduced"
         return
     fi
@@ -700,13 +733,14 @@ test_teardown_reaps_unreleased_holder() {
     teardown
     setup # restore per-case state; run_test's own teardown runs after this
 
-    # A killed child can linger briefly as a zombie until it is reaped, so
-    # poll rather than check once.
+    # A killed child is reparented and lingers as a zombie until PID 1 reaps
+    # it, and `kill -0` succeeds on a zombie — so count only live processes,
+    # and poll rather than check once.
     local pid alive waited=0
     while :; do
         alive=""
         for pid in "$holder" $children; do
-            command kill -0 "$pid" 2>/dev/null && alive="$alive $pid"
+            process_is_live "$pid" && alive="$alive $pid"
         done
         [ -z "$alive" ] && break
         waited=$((waited + 1))
@@ -895,6 +929,7 @@ run_test_with_setup test_unopenable_lock_path_still_sweeps "Unopenable lock path
 run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queueing"
 run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
 run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
+run_test_with_setup test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
 run_test_with_setup test_teardown_reaps_unreleased_holder "Teardown reaps an unreleased lock holder (#1815)"
 
 # Held-open skip and findmnt discovery (#976)
