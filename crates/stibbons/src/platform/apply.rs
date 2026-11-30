@@ -71,7 +71,7 @@ fn apply_write(
             Ok(_) => return Ok(()),
             // A conflict on the retry means the first attempt landed after
             // all, if the host shows the write's own levels: nothing to undo.
-            Err(e) if e.status == Some(409) && landed(api, restore) => {
+            Err(e) if e.status == Some(409) && landed(&api.get(&restore.check), restore) => {
                 let _ = writeln!(
                     err,
                     "warning: the retry was refused ({e}): the first attempt had landed and \
@@ -85,11 +85,15 @@ fn apply_write(
     }
     let mut msg = format!("{} {failed}: {last}", w.describe);
     let restored = api.send(w.method, &w.path, Some(&restore.body));
+    // A failed call may still have landed (a timeout, a 5xx after the write),
+    // so report what the host shows, not what the calls implied. One read
+    // serves both the landed verdict and the report, so they cannot disagree.
+    let reread = api.get(&restore.check);
     // The same rule after the restore: a status-less failure, or a 5xx, may
     // have landed, and the restore then conflicts with it.
     if let Err(e) = &restored
         && e.status == Some(409)
-        && landed(api, restore)
+        && landed(&reread, restore)
     {
         let _ = writeln!(
             err,
@@ -102,9 +106,6 @@ fn apply_write(
     }
     // Only now: a write that landed had the permission the hint says it lacks.
     push_403_hint(&mut msg, api.program(), &last);
-    // A failed call may still have landed (a timeout, a 5xx after the write),
-    // so report what the host shows, not what the calls implied.
-    let reread = api.get(&restore.check);
     match (&restored, &reread) {
         // Accepted, yet absent: do not claim it was restored.
         (Ok(_), Ok(None)) => {
@@ -162,11 +163,11 @@ fn apply_write(
     Err(msg.into())
 }
 
-/// True when the host shows `restore.check` with each of `restore.landed`'s
+/// True when `read` (of `restore.check`) shows each of `restore.landed`'s
 /// lists as exactly that one role level: the failed write is what is there.
 /// An unreadable or absent resource, or an empty `landed`, is not proof.
-fn landed(api: &dyn HostApi, restore: &super::Restore) -> bool {
-    let Ok(Some(have)) = api.get(&restore.check) else {
+fn landed(read: &Result<Option<serde_json::Value>, ApiError>, restore: &super::Restore) -> bool {
+    let Ok(Some(have)) = read else {
         return false;
     };
     !restore.landed.is_empty()
@@ -411,11 +412,12 @@ mod tests {
     struct Scripted {
         sends: std::cell::RefCell<Vec<Result<Value, ApiError>>>,
         read: Result<Option<Value>, ApiError>,
+        reads: std::cell::Cell<usize>,
     }
 
     impl Scripted {
         fn new(sends: Vec<Result<Value, ApiError>>, read: Result<Option<Value>, ApiError>) -> Self {
-            Self { sends: std::cell::RefCell::new(sends), read }
+            Self { sends: std::cell::RefCell::new(sends), read, reads: std::cell::Cell::new(0) }
         }
 
         fn all_sent(&self) -> bool {
@@ -428,6 +430,7 @@ mod tests {
             "glab"
         }
         fn get(&self, _: &str) -> Result<Option<Value>, ApiError> {
+            self.reads.set(self.reads.get() + 1);
             self.read.clone()
         }
         fn send(&self, _: &str, _: &str, _: Option<&Value>) -> Result<Value, ApiError> {
@@ -485,9 +488,7 @@ mod tests {
     #[test]
     fn landed_needs_exactly_the_planned_role_level_in_every_list() {
         let restore = reprotect_main().restore.unwrap();
-        let at = |push: &Value, merge: &Value| {
-            landed(&Scripted::new(Vec::new(), Ok(Some(main_with(push, merge)))), &restore)
-        };
+        let at = |push: &Value, merge: &Value| landed(&Ok(Some(main_with(push, merge))), &restore);
         let planned = json!([{"access_level": 0}]);
         let maint = json!([{"access_level": 40}]);
         assert!(at(&planned, &maint));
@@ -498,12 +499,11 @@ mod tests {
         assert!(!at(&planned, &json!([{"access_level": 40}, {"access_level": 30}])));
         assert!(!at(&planned, &Value::Null));
         // Absent, unreadable, or nothing to compare: never proof.
-        assert!(!landed(&Scripted::new(Vec::new(), Ok(None)), &restore));
-        assert!(!landed(&Scripted::new(Vec::new(), Err(http(502))), &restore));
+        assert!(!landed(&Ok(None), &restore));
+        assert!(!landed(&Err(http(502)), &restore));
         let mut empty = restore.clone();
         empty.landed.clear();
-        let host = Scripted::new(Vec::new(), Ok(Some(main_with(&planned, &maint))));
-        assert!(!landed(&host, &empty));
+        assert!(!landed(&Ok(Some(main_with(&planned, &maint))), &empty));
     }
 
     #[test]
@@ -540,6 +540,8 @@ mod tests {
         let err = String::from_utf8(err).unwrap();
         assert!(err.contains("an earlier attempt had landed"), "{err}");
         assert!(!err.contains("lacks permission"), "{err}");
+        // One read decides the verdict; no second read to disagree with it.
+        assert_eq!(api.reads.get(), 1);
     }
 
     #[test]
@@ -553,6 +555,8 @@ mod tests {
         let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
         assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
         assert!(e.contains("is protected on the host now"), "{e}");
+        // The report and the landed verdict come from the same read.
+        assert_eq!(api.reads.get(), 1);
     }
 
     #[test]
