@@ -146,6 +146,79 @@ pub fn http_status(stderr: &str) -> Option<u16> {
         .find(|c| (400..600).contains(c))
 }
 
+#[cfg(all(test, unix))]
+mod cli_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// A `CliApi` over a shell script that runs `body` (args in `$@`).
+    fn stub(body: &str) -> (tempfile::TempDir, CliApi) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("fakecli");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
+        (dir, CliApi { program })
+    }
+
+    #[test]
+    fn get_maps_404_to_none_and_parses_json() {
+        let (_d, api) = stub(
+            r#"case "$4" in ok) echo '{"a":1}';; *) echo 'x: 404 Not Found' >&2; exit 1;; esac"#,
+        );
+        assert_eq!(api.get("ok").unwrap(), Some(json!({"a": 1})));
+        assert_eq!(api.get("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn a_403_keeps_its_status_and_is_not_none() {
+        let (_d, api) = stub("echo 'gh: Forbidden (HTTP 403)' >&2; exit 1");
+        let e = api.get("x").unwrap_err();
+        assert_eq!(e.status, Some(403));
+        assert!(e.message.contains("Forbidden"), "{e}");
+    }
+
+    #[test]
+    fn unauthenticated_cli_points_at_auth_status() {
+        let (_d, api) = stub("echo 'please run:  gh auth login' >&2; exit 4");
+        let e = api.get("x").unwrap_err();
+        assert!(e.message.contains("auth status"), "{e}");
+        let (_d, api) = stub("echo 'glab: 401 Unauthorized' >&2; exit 1");
+        let e = api.get("x").unwrap_err();
+        assert_eq!(e.status, Some(401));
+        assert!(e.message.contains("auth status"), "{e}");
+    }
+
+    #[test]
+    fn missing_binary_is_a_clear_error() {
+        let api = CliApi { program: "stibbons-no-such-cli-xyz" };
+        let e = api.get("x").unwrap_err();
+        assert!(e.message.contains("not found on PATH"), "{e}");
+        assert_eq!(e.status, None);
+    }
+
+    #[test]
+    fn invalid_json_is_an_error_and_empty_output_is_null() {
+        let (_d, api) = stub("echo 'not json'");
+        assert!(api.get("x").unwrap_err().message.contains("invalid JSON"));
+        let (_d, api) = stub("true");
+        assert_eq!(api.send("DELETE", "x", None).unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn send_pipes_the_body_on_stdin_with_method_and_path() {
+        let (_d, api) = stub(r#"printf '{"argv":"%s","body":%s}' "$*" "$(cat)""#);
+        let out = api.send("PATCH", "repos/{owner}/{repo}", Some(&json!({"k": true}))).unwrap();
+        assert_eq!(out["body"], json!({"k": true}));
+        let argv = out["argv"].as_str().unwrap();
+        assert!(argv.starts_with("api -X PATCH repos/{owner}/{repo}"), "{argv}");
+        assert!(argv.ends_with("--input -"), "{argv}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
