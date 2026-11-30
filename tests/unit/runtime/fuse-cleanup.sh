@@ -460,10 +460,7 @@ release_lock() {
     until flock -n "$lock" -c true 2>/dev/null; do
         sleep 0.1
         waited=$((waited + 1))
-        if [ "$waited" -gt 100 ]; then
-            fail_test "Lock $lock still held 10s after release_lock"
-            return 1
-        fi
+        [ "$waited" -gt 100 ] && break
     done
     # Explicit: pkill does not wait for the child to die, so under load the
     # first probe can lose that race and the loop iterates — and a loop ending
@@ -769,6 +766,20 @@ test_teardown_reaps_unreleased_lock_holder() {
         return 0
     fi
     hold_lock "$TEST_TEMP_DIR/leaked.lock"
+    # flock takes the lock BEFORE forking its `sleep` child, so hold_lock can
+    # return first. Wait for the child: a snapshot without it would let a
+    # teardown that kills only the parent — leaving the fd holder — pass.
+    local waited=0
+    until command pgrep -P "$LOCK_HOLDER_PID" >/dev/null 2>&1; do
+        waited=$((waited + 1))
+        if [ "$waited" -gt 50 ]; then
+            reap_holder "$LOCK_HOLDER_PID"
+            LOCK_HOLDER_PID=""
+            fail_test "Setup: flock holder never forked its child"
+            return 0
+        fi
+        command sleep 0.1
+    done
     assert_teardown_reaps "$LOCK_HOLDER_PID" "hold_lock"
 }
 
