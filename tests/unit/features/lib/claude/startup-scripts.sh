@@ -284,13 +284,48 @@ _watcher_helpers() {
     printf '%s' "$out"
 }
 
-# Stub op: whoami exits $1; read prints a fixed token.
+CLAUDE_OP_TOKEN_REF="op://vault/anthropic/token"
+CLAUDE_OP_BASE_URL_REF="op://vault/anthropic/base-url"
+CLAUDE_OP_BASE_URL_VALUE="https://llm-proxy.example.test"
+
+# Stub op: whoami exits $1; read answers per ref (#1736) so a test can tell
+# which ref was read — the token ref and the base-URL ref yield distinct
+# values, and any other ref fails like a missing 1Password item.
 _stub_claude_op() {
-    printf '#!/bin/bash\necho "$*" >>"%s/op.calls"\ncase "$1" in whoami) exit %s ;; read) printf fake-anthropic-token-1711 ;; esac\n' \
-        "$TEST_TEMP_DIR" "$1" >"$TEST_TEMP_DIR/bin/op"
+    printf '#!/bin/bash
+echo "$*" >>"%s/op.calls"
+case "$1" in
+    whoami) exit %s ;;
+    read)
+        case "$2" in
+            %s) printf fake-anthropic-token-1711 ;;
+            %s) printf %s ;;
+            *) exit 1 ;;
+        esac ;;
+esac
+' "$TEST_TEMP_DIR" "$1" "$CLAUDE_OP_TOKEN_REF" "$CLAUDE_OP_BASE_URL_REF" \
+        "$CLAUDE_OP_BASE_URL_VALUE" >"$TEST_TEMP_DIR/bin/op"
     chmod +x "$TEST_TEMP_DIR/bin/op"
 }
 
+# A PATH holding only the tools the gate needs and no op binary (#1736): the
+# image's real op lives in /usr/bin, so "/usr/bin:/bin" cannot model op-absent.
+# The wrappers log every command-not-found, so a tool missing from this list
+# (or an op call that slipped past the gate) shows up in not-found.calls.
+_op_free_path() {
+    local dir="$TEST_TEMP_DIR/no-op-bin" tool
+    command mkdir -p "$dir"
+    for tool in bash cat chmod date grep jq rm sed stat; do
+        command ln -sf "/usr/bin/$tool" "$dir/$tool"
+    done
+    printf '%s' "$dir"
+}
+
+# Both wrappers run the gate in an `env -i` shell that (a) logs any
+# command-not-found to $TEST_TEMP_DIR/not-found.calls, (b) refuses to run
+# (fail-closed) unless the sourced token-path variable is the one being
+# redirected and no token helper hardcodes /dev/shm, and (c) records
+# ANTHROPIC_BASE_URL after the gate (or "<unset>") to $TEST_TEMP_DIR/base-url.
 _resolve_via_watcher() {
     local helpers
     helpers=$(_watcher_helpers)
@@ -299,9 +334,15 @@ _resolve_via_watcher() {
         OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
         OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR" \
         CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
-        OP_ANTHROPIC_AUTH_TOKEN_REF="op://vault/anthropic/token" \
+        OP_ANTHROPIC_AUTH_TOKEN_REF="$CLAUDE_OP_TOKEN_REF" \
         "$@" \
-        bash -c '. "$1" >/dev/null; if _try_resolve_op_secrets >/dev/null; then echo resolved; else echo skipped; fi' _ "$helpers"
+        bash -c 'nf="$2/not-found.calls"
+                 command_not_found_handle() { printf "%s\n" "$1" >>"$nf"; return 127; }
+                 . "$1" >/dev/null
+                 [ "$_ANTHROPIC_TOKEN_FILE" = "$2/anthropic-auth-token" ] || { echo unsafe-token-path; exit 1; }
+                 if _try_resolve_op_secrets >/dev/null; then echo resolved; else echo skipped; fi
+                 printf "%s" "${ANTHROPIC_BASE_URL-<unset>}" >"$2/base-url"' \
+        _ "$helpers" "$TEST_TEMP_DIR"
 }
 
 test_watcher_resolves_with_external_op() {
@@ -357,11 +398,21 @@ _resolve_via_setup() {
         OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR" \
         CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
         CLAUDE_PLUGIN_LIB="$TEST_TEMP_DIR/no-plugin-lib.sh" \
-        OP_ANTHROPIC_AUTH_TOKEN_REF="op://vault/anthropic/token" \
+        OP_ANTHROPIC_AUTH_TOKEN_REF="$CLAUDE_OP_TOKEN_REF" \
         "$@" \
-        bash -c '. "$1"
+        bash -c 'nf="$2/not-found.calls"
+                 command_not_found_handle() { printf "%s\n" "$1" >>"$nf"; return 127; }
+                 . "$1"
+                 [ "${ANTHROPIC_TOKEN_FILE:-}" = /dev/shm/anthropic-auth-token ] || { echo unsafe-token-path; exit 1; }
                  ANTHROPIC_TOKEN_FILE="$2/anthropic-auth-token"
-                 if is_claude_authenticated; then echo resolved; else echo skipped; fi' \
+                 for fn in _store_anthropic_token _read_anthropic_token _has_anthropic_token is_claude_authenticated; do
+                     declare -F "$fn" >/dev/null || { echo unsafe-token-path; exit 1; }
+                     if command grep -q /dev/shm <<<"$(declare -f "$fn")"; then
+                         echo unsafe-token-path; exit 1
+                     fi
+                 done
+                 if is_claude_authenticated; then echo resolved; else echo skipped; fi
+                 printf "%s" "${ANTHROPIC_BASE_URL-<unset>}" >"$2/base-url"' \
         _ "$CLAUDE_SETUP_BIN" "$TEST_TEMP_DIR" 2>&1
 }
 
@@ -457,6 +508,114 @@ test_claude_setup_no_legacy_token_gate() {
     fi
 }
 
+# Reset per-case scratch state: a stored token would short-circuit the next
+# gate call before any op read, a cached whoami verdict would outlive a stub
+# change, and the call logs must start empty.
+_reset_op_gate_scratch() {
+    command rm -f "$TEST_TEMP_DIR/anthropic-auth-token" "$TEST_TEMP_DIR/op.calls" \
+        "$TEST_TEMP_DIR/base-url" "$TEST_TEMP_DIR/not-found.calls" \
+        "$TEST_TEMP_DIR"/op-whoami.*
+}
+
+# OP_ANTHROPIC_BASE_URL_REF (#1736), shared by both scripts. $1 is the
+# resolver (_resolve_via_watcher or _resolve_via_setup), $2 a label.
+_assert_base_url_ref_cases() {
+    local resolve="$1" who="$2"
+    _stub_claude_op 0
+
+    _reset_op_gate_scratch
+    assert_equals "resolved" "$("$resolve" OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
+        "$who: token + base-URL refs resolve"
+    assert_equals "$CLAUDE_OP_BASE_URL_VALUE" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+        "$who: ANTHROPIC_BASE_URL is set from OP_ANTHROPIC_BASE_URL_REF (not the token ref)"
+    assert_file_contains "$TEST_TEMP_DIR/op.calls" "^read $CLAUDE_OP_BASE_URL_REF\$" \
+        "$who: base-URL ref was read"
+    assert_file_contains "$TEST_TEMP_DIR/anthropic-auth-token" "fake-anthropic-token-1711" \
+        "$who: token stored at the scratch path"
+
+    _reset_op_gate_scratch
+    assert_equals "resolved" \
+        "$("$resolve" OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF" ANTHROPIC_BASE_URL=https://preset.example.test)" \
+        "$who: preset ANTHROPIC_BASE_URL still resolves"
+    assert_equals "https://preset.example.test" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+        "$who: an existing ANTHROPIC_BASE_URL is not overwritten"
+    assert_file_not_contains "$TEST_TEMP_DIR/op.calls" "base-url" \
+        "$who: preset ANTHROPIC_BASE_URL: base-URL ref never read"
+
+    _reset_op_gate_scratch
+    assert_equals "resolved" \
+        "$("$resolve" OP_ANTHROPIC_BASE_URL_REF=op://vault/anthropic/missing)" \
+        "$who: a failing base-URL read does not fail the gate"
+    assert_equals "<unset>" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+        "$who: failed base-URL read leaves ANTHROPIC_BASE_URL unset"
+    assert_file_contains "$TEST_TEMP_DIR/op.calls" "^read op://vault/anthropic/missing\$" \
+        "$who: the failing base-URL read was attempted"
+    assert_file_contains "$TEST_TEMP_DIR/anthropic-auth-token" "fake-anthropic-token-1711" \
+        "$who: failed base-URL read: token still stored at the scratch path"
+
+    # The base-URL read is nested under a resolved token: when op is not usable
+    # the gate skips and must not touch the base-URL ref at all.
+    _stub_claude_op 1
+    _reset_op_gate_scratch
+    assert_equals "skipped" "$("$resolve" OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
+        "$who: op unusable: skip even with a base-URL ref"
+    assert_equals "<unset>" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+        "$who: op unusable: ANTHROPIC_BASE_URL stays unset"
+    assert_file_not_contains "$TEST_TEMP_DIR/op.calls" "base-url" \
+        "$who: op unusable: base-URL ref never read"
+}
+
+test_watcher_base_url_ref() {
+    _assert_base_url_ref_cases _resolve_via_watcher "auth-watcher"
+}
+
+test_claude_setup_base_url_ref() {
+    _assert_base_url_ref_cases _resolve_via_setup "claude-setup"
+}
+
+# No op binary on PATH while op otherwise looks usable (#1736). Run with the
+# op-usable.sh helper present (production) AND absent: only the helper-absent
+# token-only fallback leaves `command -v op` as the sole barrier, and the
+# not-found log is what proves no `op` call was attempted past it.
+_assert_op_absent_cases() {
+    local resolve="$1" who="$2" no_op_path lib
+    no_op_path=$(_op_free_path)
+    for lib in "$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" "$TEST_TEMP_DIR/absent-op-usable.sh"; do
+        # Positive control: the same restricted PATH plus an op stub resolves,
+        # so the skip below is down to op's absence, not a missing tool.
+        _stub_claude_op 1
+        command cp "$TEST_TEMP_DIR/bin/op" "$no_op_path/op"
+        _reset_op_gate_scratch
+        assert_equals "resolved" \
+            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok \
+                OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
+            "$who: control (OP_USABLE_LIB=${lib##*/}): restricted PATH + op stub resolves"
+        assert_equals "$CLAUDE_OP_BASE_URL_VALUE" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+            "$who: control (OP_USABLE_LIB=${lib##*/}): base-URL read works on the restricted PATH"
+        command rm -f "$no_op_path/op"
+
+        _reset_op_gate_scratch
+        assert_equals "skipped" \
+            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok \
+                OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
+            "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): skip"
+        assert_equals "<unset>" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+            "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): ANTHROPIC_BASE_URL stays unset"
+        assert_file_not_exists "$TEST_TEMP_DIR/anthropic-auth-token" \
+            "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): no token file written"
+        assert_file_not_exists "$TEST_TEMP_DIR/not-found.calls" \
+            "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): no missing command invoked (incl. op)"
+    done
+}
+
+test_watcher_op_absent() {
+    _assert_op_absent_cases _resolve_via_watcher "auth-watcher"
+}
+
+test_claude_setup_op_absent() {
+    _assert_op_absent_cases _resolve_via_setup "claude-setup"
+}
+
 run_test test_watcher_resolves_with_external_op "#1711: auth-watcher resolves Anthropic ref via externally authenticated op"
 run_test test_watcher_skips_without_auth "#1711: auth-watcher skips cleanly with no auth"
 run_test test_watcher_token_path_unchanged "#1711: auth-watcher token path unchanged (no whoami)"
@@ -468,5 +627,9 @@ run_test test_claude_setup_helper_absent_token_only "#1722: claude-setup falls b
 run_test test_claude_setup_executed_passes_guard "#1722: executed claude-setup (direct + symlink) passes the source guard"
 run_test test_claude_setup_lock_precedes_first_auth_call "#1722: claude-setup takes its lock before the first auth call"
 run_test test_claude_setup_no_legacy_token_gate "#1711: claude-setup no longer requires OP_SERVICE_ACCOUNT_TOKEN"
+run_test test_watcher_base_url_ref "#1736: auth-watcher resolves OP_ANTHROPIC_BASE_URL_REF without clobbering or failing"
+run_test test_claude_setup_base_url_ref "#1736: claude-setup resolves OP_ANTHROPIC_BASE_URL_REF without clobbering or failing"
+run_test test_watcher_op_absent "#1736: auth-watcher skips when no op binary is on PATH"
+run_test test_claude_setup_op_absent "#1736: claude-setup skips when no op binary is on PATH"
 
 generate_report
