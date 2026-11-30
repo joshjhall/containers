@@ -569,6 +569,114 @@ test_pin_empty_madison_fails() {
         "nothing published (empty madison) fails"
 }
 
+# ============================================================================
+# r-base-dev / r-recommended at r-base-core's exact version (#1835)
+# ============================================================================
+# r.sh installs all three at the version resolved from r-base-core's listing.
+# A binNMU on r-base-core alone would leave the others without that version;
+# r.sh checks each package's own CRAN listing first so the build error names it.
+
+# _listed_verdict <deb-version> <madison-text> — "pass" or "fail" from the
+# real helpers, the listing filtered exactly as r.sh filters it
+_listed_verdict() {
+    bash -c '
+        set -euo pipefail
+        source "$1"
+        avail=$(printf "%s\n" "$3" | r_madison_versions "$4" "$5")
+        if r_version_listed "$2" "$avail"; then echo pass; else echo fail; fi
+    ' _ "$CHECKS_FILE" "$1" "$2" "$TRIXIE_SUITE" "$CRAN_URL"
+}
+
+MADISON_DEV_TRIXIE=" r-base-dev | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-dev | 4.5.2-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-dev |    4.5.0-3 | http://deb.debian.org/debian trixie/main amd64 Packages"
+
+test_version_listed_matching_passes() {
+    assert_equals "pass" "$(_listed_verdict 4.5.3-1~trixiecran.0 "$MADISON_DEV_TRIXIE")" \
+        "r-base-dev listing holds r-base-core's 4.5.3-1~trixiecran.0"
+}
+
+test_version_listed_binnmu_mismatch_fails() {
+    # The #1835 scenario end to end: r-base-core carries a +b1 binNMU that
+    # r_cran_version_for picks; arch:all r-base-dev has only the plain build
+    local core resolved
+    core="$MADISON_TRIXIE
+ r-base-core | 4.5.3-1~trixiecran.0+b1 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    resolved=$(_cran_version 4.5.3 "$core")
+    assert_equals "4.5.3-1~trixiecran.0+b1" "$resolved" \
+        "r-base-core resolves to its binNMU 4.5.3-1~trixiecran.0+b1"
+    assert_equals "fail" "$(_listed_verdict "$resolved" "$MADISON_DEV_TRIXIE")" \
+        "r-base-dev without the +b1 build fails the per-package check"
+    # ...and the reverse: a binNMU on the other package only is no match either
+    assert_equals "fail" "$(_listed_verdict 4.5.3-1~trixiecran.0 \
+        " r-recommended | 4.5.3-1~trixiecran.0+b1 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages")" \
+        "r-recommended carrying only +b1 does not list the plain version"
+}
+
+test_version_listed_whole_line_only() {
+    # Fixed-string, whole-line: no prefix, suffix or regex-dot matches
+    local near=" r-base-dev | 4.5.3-1~trixiecran.01 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-dev | 14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-dev | 4x5x3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "fail" "$(_listed_verdict 4.5.3-1~trixiecran.0 "$near")" \
+        "4.5.3-1~trixiecran.0 matches none of ~trixiecran.01, 14.5.3-1, 4x5x3-1"
+}
+
+test_version_listed_other_origin_fails() {
+    # Only the configured CRAN source counts — Debian main's 4.5.0-3 is not
+    # a CRAN r-base-dev at that version
+    assert_equals "fail" "$(_listed_verdict 4.5.0-3 "$MADISON_DEV_TRIXIE")" \
+        "a version listed only by Debian main fails"
+    assert_equals "fail" "$(_listed_verdict 4.5.3-1~trixiecran.0 \
+        " r-base-dev | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian bookworm-cran40/ Packages")" \
+        "the same version under another codename's suite fails"
+}
+
+test_version_listed_empty_fails() {
+    assert_equals "fail" "$(_listed_verdict 4.5.3-1~trixiecran.0 "")" \
+        "empty package listing fails"
+    assert_equals "fail" "$(_listed_verdict "" "$MADISON_DEV_TRIXIE")" \
+        "empty resolved version fails"
+    # An empty VERSION against a listing with a blank line must not match it
+    local got
+    got=$(bash -c 'source "$1"; r_version_listed "" $'"'"'a\n\nb'"'"' && echo pass || echo fail' _ "$CHECKS_FILE")
+    assert_equals "fail" "$got" "empty version never matches a blank line"
+}
+
+test_r_sh_checks_each_package_version() {
+    # The loop must cover both packages installed at _r_cran_version, read each
+    # one's OWN madison listing through the same source filter, and gate on
+    # the resolved version
+    assert_file_contains "$SOURCE_FILE" \
+        '^for _r_pkg in r-base-dev r-recommended; do$' \
+        "r.sh checks r-base-dev and r-recommended"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    _r_pkg_available=\$(apt-cache madison "\${_r_pkg}" 2>/dev/null |$' \
+        "r.sh reads each package's own madison listing"
+    assert_file_contains "$SOURCE_FILE" \
+        '^        r_madison_versions "\${R_CRAN_SUITE}" "\${R_CRAN_REPO_URL}" || true)$' \
+        "r.sh filters each package listing to the configured CRAN source"
+    # Order matters: the check must sit between resolution and apt_install
+    local verdict
+    verdict=$(command awk '
+        /^if ! _r_cran_version=\$\(r_cran_version_for / {r = NR}
+        /^    if ! r_version_listed "\${_r_cran_version}" "\$_r_pkg_available"; then$/ {c = NR}
+        /^    r-base-core="\${_r_cran_version}" \\$/ {i = NR}
+        END {print ((r && c && i && r < c && c < i) ? "ok" : "bad:" r "/" c "/" i)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh runs the per-package check after resolving and before apt_install"
+    # ...and the guard exits 1 before its fi
+    verdict=$(command awk '
+        /^    if ! r_version_listed / && /; then$/ {inblk = 1; next}
+        inblk && /^[[:space:]]+exit 1$/ {found = 1}
+        inblk && /^    fi$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+        END {print ((blocks == 1 && ok == 1) ? "ok" : "bad:" blocks "/" ok)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh exits 1 when a package lacks r-base-core's version"
+}
+
 # _version_line_verdict <version> <line>
 _version_line_verdict() {
     bash -c '
@@ -887,6 +995,12 @@ run_test test_cran_version_near_miss "CRAN version: near-miss versions do not ma
 run_test test_cran_version_dpkg_ordering "CRAN version: dpkg ordering, not sort -V"
 run_test test_cran_version_without_dpkg_fails "CRAN version: fails closed without dpkg"
 run_test test_cran_version_absent_fails "CRAN version: absent version fails"
+run_test test_version_listed_matching_passes "Per-package version: matching listing passes"
+run_test test_version_listed_binnmu_mismatch_fails "Per-package version: binNMU mismatch fails"
+run_test test_version_listed_whole_line_only "Per-package version: whole-line exact match only"
+run_test test_version_listed_other_origin_fails "Per-package version: non-CRAN-source rows do not count"
+run_test test_version_listed_empty_fails "Per-package version: empty listing / version fails"
+run_test test_r_sh_checks_each_package_version "r.sh checks r-base-dev/r-recommended at the resolved version"
 run_test test_installed_version_line "Installed R --version line matches pin"
 run_test test_r_sh_pins_cran_origin "r.sh pins R packages to the CRAN origin before install"
 run_test test_r_sh_guards_cran_origin "r.sh fails closed when an R package is not a CRAN build"
