@@ -208,7 +208,7 @@ mod tests {
 
     /// Run [`execute`] against fake hosts, returning stdout and the writes each
     /// fake saw.
-    fn exec(root: &Path, a: &NewAnswers) -> (String, Vec<(String, String)>, Vec<String>, bool) {
+    fn run_new(root: &Path, a: &NewAnswers) -> (String, Vec<(String, String)>, Vec<String>, bool) {
         let api = match a.host {
             Platform::GitHub => FakeApi::github_empty(),
             Platform::GitLab => FakeApi::gitlab_empty(),
@@ -230,13 +230,14 @@ mod tests {
         for host in [Platform::GitHub, Platform::GitLab] {
             let tmp = repo();
             let (out, api, labels, called) =
-                exec(tmp.path(), &answers(host, PlatformChoice::DryRun));
+                run_new(tmp.path(), &answers(host, PlatformChoice::DryRun));
             assert!(called, "dry run must still show the diff");
             assert!(api.is_empty() && labels.is_empty(), "{host}: {api:?} {labels:?}");
             assert!(out.contains("(dry run)"), "{out}");
 
             let tmp = repo();
-            let (out, api, labels, called) = exec(tmp.path(), &answers(host, PlatformChoice::Skip));
+            let (out, api, labels, called) =
+                run_new(tmp.path(), &answers(host, PlatformChoice::Skip));
             assert!(!called, "skip must not contact the host");
             assert!(api.is_empty() && labels.is_empty());
             assert!(out.contains("skipped  platform settings (--platform skip)"), "{out}");
@@ -247,7 +248,7 @@ mod tests {
     fn apply_writes_to_the_host() {
         for host in [Platform::GitHub, Platform::GitLab] {
             let tmp = repo();
-            let (out, api, labels, _) = exec(tmp.path(), &answers(host, PlatformChoice::Apply));
+            let (out, api, labels, _) = run_new(tmp.path(), &answers(host, PlatformChoice::Apply));
             assert!(!api.is_empty() || !labels.is_empty(), "{host}: apply wrote nothing");
             assert!(out.contains(&format!("applied  platform settings on {host}")), "{out}");
         }
@@ -259,7 +260,7 @@ mod tests {
             [(Platform::GitHub, ".github/workflows"), (Platform::GitLab, ".gitlab-ci.yml")]
         {
             let tmp = repo();
-            exec(tmp.path(), &answers(host, PlatformChoice::Skip));
+            run_new(tmp.path(), &answers(host, PlatformChoice::Skip));
             assert!(tmp.path().join(ci_file).exists(), "{host}: no {ci_file}");
             assert!(tmp.path().join(".vscode/settings.json").exists());
             assert!(tmp.path().join(".zed/settings.json").exists());
@@ -295,8 +296,8 @@ mod tests {
             let from_prompts = resolve(&NewFlags::default(), &ctx, Some(&mut p)).unwrap();
             assert_eq!(p.asked.len(), 4);
 
-            let (out_f, ..) = exec(flag_repo.path(), &from_flags);
-            let (out_p, ..) = exec(prompt_repo.path(), &from_prompts);
+            let (out_f, ..) = run_new(flag_repo.path(), &from_flags);
+            let (out_p, ..) = run_new(prompt_repo.path(), &from_prompts);
             assert_eq!(out_f, out_p, "{host}: stdout differs");
             assert_eq!(tree(flag_repo.path()), tree(prompt_repo.path()), "{host}: trees differ");
             assert!(!prompt_repo.path().join(".vscode").exists(), "ide=zed wrote .vscode");
@@ -331,7 +332,7 @@ mod tests {
         let tmp = repo();
         let mut a = answers(Platform::GitHub, PlatformChoice::Skip);
         a.ides = BTreeSet::new();
-        exec(tmp.path(), &a);
+        run_new(tmp.path(), &a);
         let state =
             standards::state::StandardsState::load(&tmp.path().join(standards::state::STATE_FILE))
                 .unwrap()
