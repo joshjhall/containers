@@ -16,6 +16,8 @@ use super::{Plan, Status, ci_job_names, covers, diff_flat, show};
 
 const REPO: &str = "repos/{owner}/{repo}";
 const RULESETS: &str = "repos/{owner}/{repo}/rulesets";
+/// Rulesets read per request (the API maximum).
+const RULESET_PAGE: usize = 100;
 
 /// One spec rule: its type, its parameters (if any), and whether it must exist.
 struct SpecRule {
@@ -137,7 +139,32 @@ fn plan_ruleset(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("platform spec `{}`: `ruleset.name` is missing", spec.name))?;
     let resource = format!("ruleset {name}");
-    let list = api.get(&format!("{RULESETS}?per_page=100"))?.unwrap_or_else(|| json!([]));
+    let list = match api.get(&format!("{RULESETS}?per_page={RULESET_PAGE}")) {
+        Ok(list) => list.unwrap_or_else(|| json!([])),
+        // Rulesets are plan-gated on private repos; a token may also lack read.
+        Err(e) if e.status == Some(403) => {
+            plan.row(
+                &resource,
+                "",
+                Status::Unverified {
+                    reason: "HTTP 403: rulesets are not available on this plan, or not \
+                             readable with this token"
+                        .to_string(),
+                },
+            );
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if list.as_array().is_some_and(|l| l.len() >= RULESET_PAGE) {
+        // A full page may hide the managed ruleset on page 2; creating a
+        // second `default-branch` would be worse than stopping.
+        return Err(format!(
+            "the repository has {RULESET_PAGE} or more rulesets; stibbons reads one page and \
+             cannot tell whether `{name}` exists"
+        )
+        .into());
+    }
     let existing = list.as_array().into_iter().flatten().find(|r| {
         r.get("name").and_then(Value::as_str) == Some(name)
             && r.get("source_type").and_then(Value::as_str).is_none_or(|s| s == "Repository")
@@ -364,6 +391,25 @@ mod tests {
         assert_eq!(pr["parameters"]["required_approving_review_count"], 2);
         assert_eq!(pr["parameters"]["dismiss_stale_reviews_on_push"], true);
         assert!(rules.iter().any(|r| r["type"] == "creation"));
+    }
+
+    #[test]
+    fn ruleset_list_403_is_unverified() {
+        let api = FakeApi::github_converged();
+        api.fail_get_with("repos/{owner}/{repo}/rulesets?per_page=100", 403);
+        let p = plan_for(&api);
+        assert_eq!((p.drift_count(), p.unverified_count()), (0, 1));
+    }
+
+    #[test]
+    fn a_full_ruleset_page_is_an_error_not_a_duplicate_create() {
+        let api = FakeApi::github_empty();
+        let many: Vec<_> =
+            (0..100).map(|i| json!({"id": i + 10, "name": format!("r{i}")})).collect();
+        api.edit("repos/{owner}/{repo}/rulesets?per_page=100", |l| *l = json!(many));
+        let mut p = Plan::default();
+        let e = plan(&spec(), &api, Path::new("/x"), &mut p).unwrap_err();
+        assert!(e.to_string().contains("100 or more rulesets"), "{e}");
     }
 
     #[test]

@@ -175,6 +175,24 @@ mod tests {
     }
 
     #[test]
+    fn child_that_ignores_stdin_does_not_hang() {
+        // `true` exits without reading; the writer hits EPIPE and is ignored.
+        let input = vec![b'x'; 1 << 20];
+        let out =
+            run_with_input(Command::new("true"), Some(input), Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+    }
+
+    #[test]
+    fn large_input_round_trips_without_deadlock() {
+        // More than a pipe buffer in both directions at once.
+        let input = vec![b'y'; 262_144];
+        let out = run_with_input(Command::new("cat"), Some(input.clone()), Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(out.stdout, input);
+    }
+
+    #[test]
     fn large_output_does_not_deadlock() {
         // ~256 KiB of stdout — far more than a pipe buffer holds, so a
         // read-after-exit implementation would deadlock here.

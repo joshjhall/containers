@@ -42,13 +42,15 @@ pub fn run_setup(args: SetupArgs) -> Result<SetupOutcome, Box<dyn std::error::Er
 }
 
 fn run_platform(args: PlatformArgs) -> Result<SetupOutcome, Box<dyn std::error::Error>> {
-    let (mode, ci) = match args.command {
-        Some(PlatformCommand::Check { ci }) => (Mode::Check, ci),
-        None if args.apply => (Mode::Apply, args.ci),
-        None => (Mode::DryRun, args.ci),
+    let (mode, ci, allow_unverified) = match args.command {
+        Some(PlatformCommand::Check { ci, allow_unverified }) => {
+            (Mode::Check, ci, allow_unverified)
+        }
+        None if args.apply => (Mode::Apply, args.ci, false),
+        None => (Mode::DryRun, args.ci, false),
     };
     let host = resolve_host(&ci)?;
-    let opts = platform::Options { root: std::env::current_dir()?, host, mode };
+    let opts = platform::Options { root: std::env::current_dir()?, host, mode, allow_unverified };
     let (api, backend): (_, Box<dyn labels::backend::LabelBackend>) = match host {
         labels::Platform::GitHub => {
             (platform::api::CliApi::github(), Box::new(labels::backend::GithubCli))

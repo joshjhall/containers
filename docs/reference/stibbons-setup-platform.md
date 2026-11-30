@@ -20,6 +20,7 @@ come from one containers-db commit.
 stibbons setup platform                    # print the per-setting diff; never writes (exit 0)
 stibbons setup platform --apply            # write the diff to the host
 stibbons setup platform check              # exit 1 on drift (CI-usable)
+stibbons setup platform check --allow-unverified  # ...but pass on sections the host hides
 stibbons setup platform --ci gitlab        # pick the host instead of reading `origin`
 ```
 
@@ -45,8 +46,14 @@ Platform: github (spec: containers-db baseline/platform)
   DRIFT     label status/blocked: color: B60205 -> E99695
 ```
 
+An `UNVERIFIED` row is a section the host would not show (HTTP 403 or 404):
+GitHub rulesets on a plan without them, GitLab approval or push rules on a tier
+without them, or a token that cannot read them. It is not drift, but it is not
+verified either. `check` fails on it unless you pass `--allow-unverified`, and
+no summary line claims the host matches the spec while a section is unread.
+
 `DRIFT` and `MISSING` rows are drift. `check` exits 1 when there is any, and
-`--apply` closes it. A second `--apply` prints `Host matches the spec; nothing
+`--apply` closes it. A second `--apply` prints `Host matches the spec. Nothing
 to apply.` and makes no writes.
 
 ## Per-repo settings
@@ -63,7 +70,9 @@ it creates the ruleset or approval rule.
 ## What `--apply` changes
 
 - **GitHub repository**: a `PATCH` with only the drifted keys.
-- **GitHub ruleset**: created if absent. Otherwise it is updated in place, and
+- **GitHub ruleset**: created if absent. stibbons reads one page of 100
+  rulesets; a repository with 100 or more is an error rather than a guess,
+  since a missed `default-branch` would be created twice. An existing one is updated in place, and
   rules the spec does not name stay as they are. Under the spec's `rules:`,
   `true` means the rule must be present, a mapping means it must be present
   with at least those parameters, and `false` means it must be absent.
@@ -76,8 +85,8 @@ it creates the ruleset or approval rule.
   protects it again. If the second step fails, the error says the branch is
   unprotected. A change to `allow_force_push` alone is a plain `PATCH`.
 - **GitLab approval rule / push rule**: these are paid-tier features. If
-  reading them returns 403 or 404, stibbons prints a warning and skips them
-  without counting drift.
+  reading them returns 403 or 404, the section is `UNVERIFIED` and nothing is
+  written to it.
 - **Labels**: created or updated, never deleted.
 
 A 403 on a write means the token cannot change repository settings. GitHub

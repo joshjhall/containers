@@ -199,6 +199,11 @@ pub enum PlatformCommand {
     Check {
         #[command(flatten)]
         ci: CiArg,
+
+        /// Pass even when a section cannot be read (HTTP 403/404, e.g. a
+        /// GitLab tier without approval rules). By default it fails.
+        #[arg(long)]
+        allow_unverified: bool,
     },
 }
 

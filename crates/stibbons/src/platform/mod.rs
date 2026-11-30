@@ -54,6 +54,10 @@ pub struct Options {
     pub host: Platform,
     /// What to do with the plan.
     pub mode: Mode,
+    /// `check` passes even when a section could not be read (e.g. a GitLab
+    /// tier without approval rules). Off by default: an unread section is
+    /// not a verified one.
+    pub allow_unverified: bool,
 }
 
 /// The state of one setting.
@@ -74,6 +78,13 @@ pub enum Status {
     PerRepo {
         /// The host's value.
         have: String,
+    },
+    /// The host refused to show this section (HTTP 403/404: a plan or tier
+    /// without the feature, or a token without access). Not drift, but not
+    /// verified either: `check` fails on it unless `--allow-unverified`.
+    Unverified {
+        /// Why it could not be read.
+        reason: String,
     },
 }
 
@@ -149,6 +160,23 @@ impl Plan {
     pub fn drift_count(&self) -> usize {
         self.rows.iter().filter(|r| r.is_drift()).count()
     }
+
+    /// Number of sections the host would not show.
+    #[must_use]
+    pub fn unverified_count(&self) -> usize {
+        self.rows.iter().filter(|r| matches!(r.status, Status::Unverified { .. })).count()
+    }
+
+    /// The closing line for a plan with no drift.
+    fn clean_summary(&self) -> String {
+        match self.unverified_count() {
+            0 => "Host matches the spec.".to_string(),
+            n => format!(
+                "No drift in the sections that could be read, but {n} section(s) are \
+                 UNVERIFIED (see above)."
+            ),
+        }
+    }
 }
 
 /// Load and version-check the spec files `host` needs, before any host call.
@@ -169,8 +197,10 @@ pub fn load_specs(host: Platform) -> Result<(SpecFile, SpecFile), String> {
 ///
 /// # Errors
 ///
-/// Returns an error when a host read fails (other than a tolerated 403/404) or
-/// the spec is malformed.
+/// Returns an error when a host read fails or the spec is malformed. The only
+/// tolerated read failures are a 403/404 on an optional section (GitHub
+/// rulesets, GitLab approval/push rules), which become [`Status::Unverified`]
+/// rows.
 pub fn build_plan(
     host: Platform,
     settings: &SpecFile,
@@ -188,7 +218,8 @@ pub fn build_plan(
     Ok(plan)
 }
 
-/// Run `setup platform`. Returns `true` when `check` found drift.
+/// Run `setup platform`. Returns `true` when `check` fails: drift, or an
+/// unverified section without `allow_unverified`.
 ///
 /// # Errors
 ///
@@ -215,7 +246,7 @@ pub fn run(
     match opts.mode {
         Mode::DryRun => {
             if drift == 0 {
-                writeln!(out, "\nHost matches the spec.")?;
+                writeln!(out, "\n{}", plan.clean_summary())?;
             } else {
                 writeln!(
                     out,
@@ -227,16 +258,24 @@ pub fn run(
             Ok(false)
         }
         Mode::Check => {
+            let unverified = plan.unverified_count();
             if drift == 0 {
-                writeln!(out, "\nHost matches the spec.")?;
+                writeln!(out, "\n{}", plan.clean_summary())?;
             } else {
                 writeln!(out, "\n{drift} drifted setting(s).")?;
             }
-            Ok(drift > 0)
+            if unverified > 0 && !opts.allow_unverified {
+                writeln!(
+                    out,
+                    "check fails on unverified sections; pass --allow-unverified if the \
+                     host cannot provide them (e.g. a GitLab tier without approval rules)."
+                )?;
+            }
+            Ok(drift > 0 || (unverified > 0 && !opts.allow_unverified))
         }
         Mode::Apply => {
             if plan.actions.is_empty() {
-                writeln!(out, "\nHost matches the spec; nothing to apply.")?;
+                writeln!(out, "\n{} Nothing to apply.", plan.clean_summary())?;
                 return Ok(false);
             }
             writeln!(out)?;
@@ -356,6 +395,7 @@ pub fn format_row(row: &Row) -> String {
         Status::PerRepo { have } => {
             format!("  PER-REPO  {target} = {have} (per-repo; not managed)")
         }
+        Status::Unverified { reason } => format!("  UNVERIFIED {target}: {reason}"),
     }
 }
 
@@ -562,7 +602,12 @@ mod tests {
     }
 
     fn opts(mode: Mode) -> Options {
-        Options { root: PathBuf::from("/nonexistent"), host: Platform::GitHub, mode }
+        Options {
+            root: PathBuf::from("/nonexistent"),
+            host: Platform::GitHub,
+            mode,
+            allow_unverified: false,
+        }
     }
 
     #[test]
@@ -597,7 +642,9 @@ mod tests {
         run(&opts(Mode::Apply), &api, &labels, &mut out, &mut Vec::new()).unwrap();
         assert_eq!(api.writes(), Vec::<(String, String)>::new());
         assert_eq!(labels.writes(), Vec::<String>::new());
-        assert!(String::from_utf8(out).unwrap().contains("nothing to apply"));
+        assert!(
+            String::from_utf8(out).unwrap().contains("Host matches the spec. Nothing to apply.")
+        );
         let drift =
             run(&opts(Mode::Check), &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
         assert!(!drift);
@@ -615,6 +662,31 @@ mod tests {
         assert!(!run(&check, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap());
         run(&o, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
         assert_eq!(api.writes(), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn check_fails_on_unverified_unless_allowed() {
+        let api = FakeApi::gitlab_converged();
+        api.fail_get_with("projects/:id/approval_rules", 403);
+        let labels = FakeLabels::with(&[]);
+        run(
+            &Options { host: Platform::GitLab, ..opts(Mode::Apply) },
+            &api,
+            &labels,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let check = Options { host: Platform::GitLab, ..opts(Mode::Check) };
+        let mut out = Vec::new();
+        assert!(run(&check, &api, &labels, &mut out, &mut Vec::new()).unwrap());
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("UNVERIFIED approval rule default") && !text.contains("Host matches"),
+            "{text}"
+        );
+        let allowed = Options { allow_unverified: true, ..check };
+        assert!(!run(&allowed, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap());
     }
 
     #[test]

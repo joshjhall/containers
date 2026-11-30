@@ -186,8 +186,14 @@ fn role_levels(entries: Option<&Value>) -> Vec<u64> {
     levels
 }
 
-fn tier_warning(what: &str) -> String {
-    format!("{what} unavailable on this GitLab tier (or to this token): not checked")
+/// The row for a section the host would not show.
+fn unverified(status: Option<u16>) -> Status {
+    let code = status.map_or_else(|| "404".to_string(), |s| s.to_string());
+    Status::Unverified {
+        reason: format!(
+            "HTTP {code}: not available on this GitLab tier, or not readable with this token"
+        ),
+    }
 }
 
 fn plan_approval_rule(
@@ -205,9 +211,9 @@ fn plan_approval_rule(
         .collect();
 
     match api.get(APPROVAL_RULES) {
-        Err(e) if e.status == Some(403) => plan.warnings.push(tier_warning("approval rules are")),
+        Err(e) if e.status == Some(403) => plan.row(&resource, "", unverified(e.status)),
         Err(e) => return Err(e.into()),
-        Ok(None) => plan.warnings.push(tier_warning("approval rules are")),
+        Ok(None) => plan.row(&resource, "", unverified(None)),
         Ok(Some(list)) => {
             let found = list
                 .as_array()
@@ -259,7 +265,7 @@ fn plan_approval_rule(
 fn plan_push_rule(api: &dyn HostApi, plan: &mut Plan) -> Result<(), Box<dyn std::error::Error>> {
     let resource = "push rule";
     match api.get(PUSH_RULE) {
-        Err(e) if e.status == Some(403) => plan.warnings.push(tier_warning("push rules are")),
+        Err(e) if e.status == Some(403) => plan.row(resource, "", unverified(e.status)),
         Err(e) => return Err(e.into()),
         Ok(None | Some(Value::Null)) => {
             plan.row(resource, "", Status::Missing);
@@ -371,12 +377,16 @@ mod tests {
     }
 
     #[test]
-    fn approval_rules_403_is_a_tier_warning_not_drift() {
+    fn approval_rules_403_is_unverified_not_drift() {
         let api = FakeApi::gitlab_converged();
         api.fail_get_with("projects/:id/approval_rules", 403);
         let p = plan_for(&api);
         assert_eq!(p.drift_count(), 0);
-        assert!(p.warnings.iter().any(|w| w.contains("GitLab tier")));
+        assert_eq!(p.unverified_count(), 1);
+        let row = p.rows.iter().find(|r| r.resource == "approval rule default").unwrap();
+        assert!(
+            matches!(&row.status, Status::Unverified { reason } if reason.contains("HTTP 403"))
+        );
     }
 
     #[test]
