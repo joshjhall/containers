@@ -1,16 +1,17 @@
 #!/bin/bash
 # cran-checks.sh — fail-closed checks for the CRAN R install in r.sh (#1666)
 #
-# Pure text functions: they take tool output on stdin or as arguments and
-# never run gpg/apt-cache/R themselves, so the unit tests in
+# Text functions: they take tool output on stdin or as arguments and never
+# run gpg/apt-cache/R themselves, so the unit tests in
 # tests/unit/features/r.sh call THIS code with canned output — no Docker,
-# no network (#1783).
+# no network (#1783). The one tool they use is `dpkg --compare-versions`, so
+# r_cran_version_for orders versions exactly as apt does (#1824).
 #
 # Usage:
 #   source /tmp/build-scripts/features/lib/r/cran-checks.sh
 #   fprs=$(gpg --show-keys --with-colons "$KEYRING" | r_primary_fingerprints)
 #   r_keyring_holds_only "$EXPECTED_FPR" "$fprs" || exit 1
-#   avail=$(apt-cache madison r-base-core | r_madison_versions)
+#   avail=$(apt-cache madison r-base-core | r_madison_versions "$SUITE" "$REPO_URL")
 #   r_version_published "$R_VERSION" "$avail" || exit 1
 #   deb_version=$(r_cran_version_for "$R_VERSION" "$avail")
 #   r_version_line_matches "$R_VERSION" "$(R --version | first line)" || exit 1
@@ -31,45 +32,61 @@ r_keyring_holds_only() {
     [ -n "$1" ] && [ "$2" = "$1" ]
 }
 
-# r_madison_versions — read `apt-cache madison <pkg>` on stdin and print the
-# version column of CRAN rows only, one per line, with spaces stripped. A row
-# is CRAN's when the suite token of its source column (the word after the
-# repository URL) is exactly `<codename>-cran<N>/`, so a `-cran40/` elsewhere,
-# e.g. in a mirror's URL path, does not count;
-# Debian main's own r-base-core (`trixie/main`) is dropped, so a version only
-# Debian publishes is never "published" and never offered as an alternative
-# (#1824). Lines without a source column (blank lines, "N: Unable to locate
-# package" notices) are dropped too.
+# r_madison_versions SUITE REPO_URL — read `apt-cache madison <pkg>` on stdin
+# and print the version column of rows from exactly the configured CRAN
+# source, one per line, with spaces stripped. madison's source column is
+# "<repo-url> <suite> [arch] Packages"; a row counts only when its URL is
+# REPO_URL and its suite is SUITE (e.g. `trixie-cran40/`). Debian main's own
+# r-base-core, another codename's -cranN suite, and a third-party repo reusing
+# CRAN's suite name are all dropped, so a version none but CRAN publishes for
+# this codename is never "published" or offered as an alternative (#1824).
+# Lines without a source column (blank lines, "N: Unable to locate package"
+# notices) are dropped too. An empty SUITE or REPO_URL matches no row, so it
+# prints nothing.
 r_madison_versions() {
-    command awk -F'|' 'NF >= 3 && split($3, src, " ") >= 2 && src[2] ~ /^[a-z]+-cran[0-9]+\/$/ {
-        gsub(/ /, "", $2)
-        print $2
-    }'
+    command awk -F'|' -v suite="$1" -v url="$2" '
+        NF >= 3 && split($3, src, " ") >= 2 && src[1] == url && src[2] == suite {
+            gsub(/ /, "", $2)
+            print $2
+        }'
 }
 
 # r_version_published VERSION AVAILABLE — succeed when the newline-separated
 # AVAILABLE list holds a Debian version for exactly upstream VERSION, i.e.
-# `VERSION-<debian revision>`. Dots are literal and the `-` anchors the end,
-# so 4.5.3 does not match 4.5.30-1 or 4.5.3.1-1. A here-string, not a pipe:
-# under the caller's pipefail, grep -q exiting early could SIGPIPE a printf
-# and turn a published version into a spurious "not published".
+# `[epoch:]VERSION-<debian revision>`. Dots are literal and the `-` anchors
+# the end, so 4.5.3 does not match 4.5.30-1, 4.5.3.1-1 or 1:14.5.3-1. A
+# here-string, not a pipe: under the caller's pipefail, grep -q exiting early
+# could SIGPIPE a printf and turn a published version into a spurious "not
+# published".
 r_version_published() {
-    local pattern="^${1//./\\.}-"
-    [ -n "$1" ] && command grep -q -- "$pattern" <<<"$2"
+    [ -n "$1" ] && command grep -qE -- "$(_r_upstream_pattern "$1")" <<<"$2"
+}
+
+# _r_upstream_pattern VERSION — the ERE both matchers share: an optional
+# Debian epoch, then upstream VERSION with literal dots, then the `-` that
+# starts the Debian revision.
+_r_upstream_pattern() {
+    printf '^([0-9]+:)?%s-' "${1//./\\.}"
 }
 
 # r_cran_version_for VERSION AVAILABLE — print the full Debian version in the
-# newline-separated AVAILABLE list (CRAN rows from r_madison_versions) for
-# upstream VERSION, the highest by `sort -V` if CRAN has several revisions.
-# r.sh installs this exact version: an `=VERSION-*` glob lets apt pick Debian
-# main's build whenever both origins carry the same upstream version, since
-# e.g. 4.5.0-3 sorts above 4.5.0-1~trixiecran.0 (#1824). Fails (prints
-# nothing) when VERSION is empty or not in AVAILABLE. grep reads all its
-# input and sort waits for EOF, so no stage can SIGPIPE an earlier one.
+# newline-separated AVAILABLE list (rows from r_madison_versions) for upstream
+# VERSION, the highest by `dpkg --compare-versions` — apt's own ordering, so
+# epochs and letter/digit runs rank as apt ranks them (GNU `sort -V` puts
+# 4.5.3-2 above 1:4.5.3-1). r.sh installs this exact version: an
+# `=VERSION-*` glob lets apt pick Debian main's build whenever both origins
+# carry the same upstream version, since e.g. 4.5.0-3 sorts above
+# 4.5.0-1~trixiecran.0 (#1824). Fails (prints nothing) when VERSION is empty,
+# not in AVAILABLE, or dpkg is unavailable to order the candidates.
 r_cran_version_for() {
     [ -n "$1" ] || return 1
-    local pattern="^${1//./\\.}-" best
-    best=$(command grep -- "$pattern" <<<"$2" | command sort -V | command tail -n 1) || true
+    command -v dpkg >/dev/null 2>&1 || return 1
+    local v best=""
+    while IFS= read -r v; do
+        if [ -z "$best" ] || command dpkg --compare-versions "$v" gt "$best"; then
+            best=$v
+        fi
+    done < <(command grep -E -- "$(_r_upstream_pattern "$1")" <<<"$2" || true)
     [ -n "$best" ] && printf '%s\n' "$best"
 }
 

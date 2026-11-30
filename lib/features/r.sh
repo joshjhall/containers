@@ -150,8 +150,12 @@ fi
 
 # Add R repository for Debian with signed-by option
 # VERSION_CODENAME is available from /etc/os-release (sourced by feature-header.sh)
+# The pin check below filters madison output to exactly this URL + suite, so
+# both are defined once and used in both places (#1824).
+R_CRAN_REPO_URL="https://cloud.r-project.org/bin/linux/debian"
+R_CRAN_SUITE="${VERSION_CODENAME}-cran${R_VERSION_SHORT}/"
 log_command "Adding R repository" \
-    bash -c "echo 'deb [signed-by=/usr/share/keyrings/r-project-archive-keyring.gpg] https://cloud.r-project.org/bin/linux/debian ${VERSION_CODENAME}-cran${R_VERSION_SHORT}/' > /etc/apt/sources.list.d/r-cran.list"
+    bash -c "echo 'deb [signed-by=/usr/share/keyrings/r-project-archive-keyring.gpg] ${R_CRAN_REPO_URL} ${R_CRAN_SUITE}' > /etc/apt/sources.list.d/r-cran.list"
 
 # Update and install specific R version
 # Update package lists with R repository
@@ -160,8 +164,9 @@ apt_update
 # Install R with version pinning.
 #
 # Fail closed: if CRAN's Debian repo does not publish R_VERSION for this
-# codename, abort with the versions it DOES publish. Only CRAN-suite madison
-# rows count — r_madison_versions drops Debian main's own r-base-core (#1824).
+# codename, abort with the versions it DOES publish. Only madison rows from
+# the source configured above count — r_madison_versions drops Debian main's
+# own r-base-core and any other origin (#1824).
 # Never fall back to an unpinned r-base (CRAN latest or Debian's own build) —
 # that silently ships a different R than the pin claims, which is how a 4.6.x
 # pin produced R 4.5.3 images (#1666). bin/check-versions.sh derives R
@@ -170,7 +175,7 @@ apt_update
 log_message "Installing R ${R_VERSION} from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT})..."
 
 _r_available=$(apt-cache madison r-base-core 2>/dev/null |
-    r_madison_versions || true)
+    r_madison_versions "${R_CRAN_SUITE}" "${R_CRAN_REPO_URL}" || true)
 if ! r_version_published "${R_VERSION}" "$_r_available"; then
     log_error "R_VERSION=${R_VERSION} is not published for ${VERSION_CODENAME} in ${VERSION_CODENAME}-cran${R_VERSION_SHORT}"
     log_error "Available r-base-core versions: $(printf '%s' "${_r_available:-<none>}" | command tr '\n' ' ')"
