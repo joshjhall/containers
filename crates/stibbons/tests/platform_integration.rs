@@ -512,3 +512,15 @@ fn unreadable_github_rulesets_fail_check_unless_allowed() {
     let out = h.run(&["setup", "platform", "check", "--ci", "github", "--allow-unverified"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
+
+#[test]
+fn gitlab_a_403_on_write_explains_the_maintainer_role() {
+    let h = gitlab_drifted();
+    h.flag("fail_writes");
+    let out = h.run(&["setup", "platform", "--ci", "gitlab", "--apply"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("update project settings"), "{stderr}");
+    assert!(stderr.contains("Maintainer role"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
