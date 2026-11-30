@@ -57,14 +57,15 @@ test_overridden_tool_is_pinned() {
 }
 
 test_unset_tool_keeps_default() {
+    # Register for cleanup only in the LAST test, and FIRST thing in it:
+    # teardown runs after every test and removes TEST_IMAGES, so registering at
+    # build time would delete the image before the assertions could run, and
+    # registering after an assertion would leak the image when it fails.
+    TEST_IMAGES+=("$IMAGE")
     assert_not_empty "$DPRINT_DEFAULT" "parsed the dprint script default"
     assert_command_in_container "$IMAGE" \
         "dprint --version | command grep -E '(^| |v)${DPRINT_DEFAULT//./\\.}\$'" "" \
         "dprint (no override) reports the script default $DPRINT_DEFAULT"
-    # Register for cleanup only in the LAST test: teardown runs after every
-    # test and removes TEST_IMAGES, so registering at build time would delete
-    # the image before the assertions above could run.
-    TEST_IMAGES+=("$IMAGE")
 }
 
 run_test test_pin_differs_from_default "Pin differs from the script default"
