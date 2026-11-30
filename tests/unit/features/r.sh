@@ -689,7 +689,8 @@ test_r_sh_checks_each_package_version() {
 # run r.sh's own per-package loop (`for _r_pkg ...` through `done`) with
 # _r_cran_version=4.5.3-1~trixiecran.0 against a stub `apt-cache madison`
 # that prints the given listing per package and exits [stub exit] (default
-# 0). Prints the logged errors then "rc=<n>".
+# 0). Prints the logged errors, "END" for each log_feature_end call, then
+# "rc=<n>".
 _run_pkg_check() {
     local sandbox
     sandbox=$(command mktemp -d)
@@ -711,7 +712,7 @@ STUB
         PATH="$3:$PATH"
         source "$1"
         log_error() { printf "ERR: %s\n" "$*"; }
-        log_feature_end() { :; }
+        log_feature_end() { printf "END\n"; }
         VERSION_CODENAME=trixie
         R_VERSION_SHORT=40
         R_CRAN_REPO_URL="https://cloud.r-project.org/bin/linux/debian"
@@ -736,6 +737,7 @@ test_r_sh_pkg_check_behaviour() {
     assert_equals "ERR: r-base-dev is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
 ERR: Available r-base-dev versions: 4.5.2-1~trixiecran.0
 ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+END
 rc=1" "$out" "a mismatched r-base-dev exits 1 and names it and its versions"
 
     # r-recommended is checked too, and an absent listing reads as <none>
@@ -743,6 +745,7 @@ rc=1" "$out" "a mismatched r-base-dev exits 1 and names it and its versions"
     assert_equals "ERR: r-recommended is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
 ERR: Available r-recommended versions: <none>
 ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+END
 rc=1" "$out" "a missing r-recommended exits 1 with <none> listed"
 
     # apt-cache itself failing must reach the clear error, not abort under
@@ -751,6 +754,7 @@ rc=1" "$out" "a missing r-recommended exits 1 with <none> listed"
     assert_equals "ERR: r-base-dev is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
 ERR: Available r-base-dev versions: <none>
 ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+END
 rc=1" "$out" "a failing apt-cache still exits 1 through the logged error"
 }
 
