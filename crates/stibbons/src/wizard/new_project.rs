@@ -232,36 +232,63 @@ impl Prompter for InquirePrompter {
     }
 
     fn ides(&mut self) -> Result<BTreeSet<Ide>, Box<dyn std::error::Error>> {
-        let options = vec!["vscode + zed", "vscode", "zed", "none"];
-        let picked = Select::new("IDEs:", options)
+        let picked = Select::new("IDEs:", IDE_OPTIONS.to_vec())
             .with_help_message("editor configs now; devcontainer customizations in `stibbons init`")
             .prompt()?;
-        Ok(match picked {
-            "vscode" => [Ide::VsCode].into(),
-            "zed" => [Ide::Zed].into(),
-            "none" => BTreeSet::new(),
-            _ => Ide::ALL.into(),
-        })
+        Ok(ide_answer(picked))
     }
 
     fn platform(&mut self, host: Platform) -> Result<PlatformChoice, Box<dyn std::error::Error>> {
-        let options = vec![
-            "dry run — show the diff only",
-            "apply — write the settings to the host",
-            "skip — do not contact the host",
-        ];
-        let picked = Select::new(&format!("Platform settings on {host}:"), options).prompt()?;
-        Ok(match picked.split_whitespace().next() {
-            Some("apply") => {
-                let sure = Confirm::new(&format!("Apply the platform settings to {host} now?"))
-                    .with_default(false)
-                    .prompt()?;
-                if sure { PlatformChoice::Apply } else { PlatformChoice::DryRun }
-            }
-            Some("skip") => PlatformChoice::Skip,
-            _ => PlatformChoice::DryRun,
+        let picked =
+            Select::new(&format!("Platform settings on {host}:"), PLATFORM_OPTIONS.to_vec())
+                .prompt()?;
+        platform_answer(picked, || {
+            Ok(Confirm::new(&format!("Apply the platform settings to {host} now?"))
+                .with_default(false)
+                .prompt()?)
         })
     }
+}
+
+/// The IDE question's options, in display order; [`ide_answer`] maps each.
+const IDE_OPTIONS: [&str; 4] = ["vscode + zed", "vscode", "zed", "none"];
+
+/// The platform question's options, in display order; [`platform_answer`]
+/// maps each by its first word.
+const PLATFORM_OPTIONS: [&str; 3] = [
+    "dry run — show the diff only",
+    "apply — write the settings to the host",
+    "skip — do not contact the host",
+];
+
+/// Maps a picked [`IDE_OPTIONS`] entry to the IDE set (`vscode + zed` is both).
+fn ide_answer(picked: &str) -> BTreeSet<Ide> {
+    match picked {
+        "vscode" => [Ide::VsCode].into(),
+        "zed" => [Ide::Zed].into(),
+        "none" => BTreeSet::new(),
+        _ => Ide::ALL.into(),
+    }
+}
+
+/// Maps a picked [`PLATFORM_OPTIONS`] entry to a [`PlatformChoice`]. `confirm`
+/// is asked only for `apply`, and a "no" falls back to a dry run, so
+/// [`PlatformChoice::Apply`] always means an explicit confirmation.
+fn platform_answer(
+    picked: &str,
+    confirm: impl FnOnce() -> Result<bool, Box<dyn std::error::Error>>,
+) -> Result<PlatformChoice, Box<dyn std::error::Error>> {
+    Ok(match picked.split_whitespace().next() {
+        Some("apply") => {
+            if confirm()? {
+                PlatformChoice::Apply
+            } else {
+                PlatformChoice::DryRun
+            }
+        }
+        Some("skip") => PlatformChoice::Skip,
+        _ => PlatformChoice::DryRun,
+    })
 }
 
 /// A [`Prompter`] that replays fixed answers and records which questions were
@@ -426,6 +453,43 @@ mod tests {
         let a = resolve(&f, &ctx(None), None).unwrap();
         assert!(a.ides.is_empty());
         assert!(a.langs.is_empty());
+    }
+
+    /// Every real IDE option maps to the set its label names.
+    #[test]
+    fn ide_options_map_to_their_ide_sets() {
+        let got: Vec<BTreeSet<Ide>> = IDE_OPTIONS.iter().map(|o| ide_answer(o)).collect();
+        assert_eq!(
+            got,
+            vec![Ide::ALL.into(), [Ide::VsCode].into(), [Ide::Zed].into(), BTreeSet::new()]
+        );
+    }
+
+    /// Each platform option maps to its choice; only `apply` asks to confirm,
+    /// and declining it is a dry run, never an apply.
+    #[test]
+    fn platform_options_map_and_only_apply_confirms() {
+        let ask = |picked: &str, yes: bool| {
+            let mut asked = false;
+            let c = platform_answer(picked, || {
+                asked = true;
+                Ok(yes)
+            })
+            .unwrap();
+            (c, asked)
+        };
+        let [dry, apply, skip] = PLATFORM_OPTIONS;
+        assert_eq!(ask(dry, true), (PlatformChoice::DryRun, false));
+        assert_eq!(ask(skip, true), (PlatformChoice::Skip, false));
+        assert_eq!(ask(apply, true), (PlatformChoice::Apply, true));
+        assert_eq!(ask(apply, false), (PlatformChoice::DryRun, true));
+    }
+
+    /// A failed confirmation prompt (e.g. Ctrl-C) is an error, not a choice.
+    #[test]
+    fn platform_confirm_error_propagates() {
+        let r = platform_answer(PLATFORM_OPTIONS[1], || Err("interrupted".into()));
+        assert_eq!(r.unwrap_err().to_string(), "interrupted");
     }
 
     #[test]
