@@ -16,6 +16,7 @@ use tar::{Builder, Header};
 use tempfile::tempdir;
 
 use crate::installer::methods::archive_limit::DEFAULT_MAX_EXTRACT_BYTES;
+use crate::installer::methods::test_reexec::reexec_self;
 use crate::installer::methods::{CommandOutcome, CommandRunner, RecordingRunner};
 
 /// A gzip'd tar of `entries`, built in-test rather than checked in.
@@ -903,21 +904,12 @@ fn launcher_wraps_a_compiler_inherited_by_the_production_run() {
     const CXX: &str = "clang++-luggage-1706";
 
     if std::env::var_os(MARKER).is_none() {
-        let module = module_path!();
-        let module = module.split_once("::").map_or(module, |(_, rest)| rest);
-        let name = format!("{module}::launcher_wraps_a_compiler_inherited_by_the_production_run");
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--test-threads=1", "--nocapture"])
-            .env(MARKER, "1")
-            .env("CC", CC)
-            .env("CXX", CXX)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        let (stdout, stderr) =
-            (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "child run failed ({}):\n{stdout}\n{stderr}", out.status);
-        assert!(stdout.contains(SENTINEL), "child never ran the checks:\n{stdout}\n{stderr}");
+        reexec_self(
+            module_path!(),
+            "launcher_wraps_a_compiler_inherited_by_the_production_run",
+            &[(MARKER, "1"), ("CC", CC), ("CXX", CXX)],
+            SENTINEL,
+        );
         return;
     }
     assert_eq!(std::env::var("CC").as_deref(), Ok(CC), "the child must inherit CC");
