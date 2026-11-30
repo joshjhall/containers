@@ -935,28 +935,41 @@ mod tests {
         assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
     }
 
-    /// A host that answers sends from a script and never has the resource.
-    struct Scripted(std::cell::RefCell<Vec<Result<Value, ApiError>>>);
+    /// A host that answers sends from a script, and every read with `read`.
+    struct Scripted {
+        sends: std::cell::RefCell<Vec<Result<Value, ApiError>>>,
+        read: Result<Option<Value>, ApiError>,
+    }
+
+    impl Scripted {
+        fn new(sends: Vec<Result<Value, ApiError>>, read: Result<Option<Value>, ApiError>) -> Self {
+            Self { sends: std::cell::RefCell::new(sends), read }
+        }
+
+        fn all_sent(&self) -> bool {
+            self.sends.borrow().is_empty()
+        }
+    }
 
     impl HostApi for Scripted {
         fn program(&self) -> &'static str {
             "glab"
         }
         fn get(&self, _: &str) -> Result<Option<Value>, ApiError> {
-            Ok(None)
+            self.read.clone()
         }
         fn send(&self, _: &str, _: &str, _: Option<&Value>) -> Result<Value, ApiError> {
-            self.0.borrow_mut().remove(0)
+            self.sends.borrow_mut().remove(0)
         }
     }
 
-    #[test]
-    fn a_retry_conflict_with_nothing_on_the_host_still_restores() {
-        let status = |s| Err(ApiError { status: Some(s), message: format!("HTTP {s}") });
-        // Re-protect 502, retry 409 (but the branch is absent), restore OK.
-        let api =
-            Scripted(std::cell::RefCell::new(vec![status(502), status(409), Ok(Value::Null)]));
-        let w = HostWrite {
+    fn http(s: u16) -> ApiError {
+        ApiError { status: Some(s), message: format!("HTTP {s}") }
+    }
+
+    /// The re-protect write of a `main` access-level reset.
+    fn reprotect_main() -> HostWrite {
+        HostWrite {
             method: "POST",
             path: GL_PROTECT.into(),
             body: Some(json!({"name": "main"})),
@@ -969,12 +982,46 @@ mod tests {
                 check: GL_MAIN.into(),
                 subject: "branch `main`".into(),
             }),
-        };
-        let e = apply_write(&w, &api, &mut Vec::new()).unwrap_err().to_string();
-        assert!(api.0.borrow().is_empty(), "all three sends were made");
+        }
+    }
+
+    #[test]
+    fn a_retry_conflict_with_nothing_on_the_host_still_restores() {
+        // Re-protect 502, retry 409 (but the branch is absent), restore OK.
+        let api = Scripted::new(vec![Err(http(502)), Err(http(409)), Ok(Value::Null)], Ok(None));
+        let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(api.all_sent(), "all three sends were made");
         assert!(e.contains("failed twice: HTTP 409"), "{e}");
         assert!(e.contains("restored the previous protection of `main`"), "{e}");
         assert!(e.contains("is now UNPROTECTED"), "{e}");
+    }
+
+    #[test]
+    fn a_retry_conflict_on_an_unreadable_host_is_not_taken_as_landed() {
+        // Re-protect 502, retry 409, but the branch cannot be read: the state
+        // is unknown, so the restore must still be sent.
+        let api =
+            Scripted::new(vec![Err(http(502)), Err(http(409)), Ok(Value::Null)], Err(http(502)));
+        let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(api.all_sent(), "the restore was sent");
+        assert!(e.contains("failed twice: HTTP 409"), "{e}");
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_restore_on_a_protected_branch_is_not_reported_unprotected() {
+        // Every protect call errors, yet one of them landed: the host shows
+        // the branch protected, so the UNPROTECTED note must not appear.
+        let api = Scripted::new(
+            vec![Err(http(502)), Err(http(502)), Err(http(500))],
+            Ok(Some(json!({"name": "main"}))),
+        );
+        let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(api.all_sent());
+        assert!(e.contains("the restore also failed: HTTP 500"), "{e}");
+        assert!(e.contains("branch `main` is protected on the host now"), "{e}");
+        assert!(!e.contains("UNPROTECTED"), "{e}");
     }
 
     #[test]
