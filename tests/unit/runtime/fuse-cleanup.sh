@@ -34,6 +34,13 @@ setup() {
     unique_id="$$-$(date +%s%N)"
     export TEST_TEMP_DIR="$TEST_SCRATCH_BASE/test-fuse-cleanup-$unique_id"
     command mkdir -p "$TEST_TEMP_DIR"
+    # Every behavioral case gets a per-test lock by default (#1806). Without it
+    # an invocation that forgets to pass FUSE_CLEANUP_LOCK falls through to the
+    # host-wide /etc/container/lock/fuse-cleanup.lock, and any concurrent suite
+    # run or live boot sweep holding that lock turns the sweep into a silent
+    # exit-0 no-op — the "Fallback root is swept" flake under pre-push load.
+    # Cases that exercise the lock itself still override this inline.
+    export FUSE_CLEANUP_LOCK="$TEST_TEMP_DIR/sweep.lock"
 }
 
 teardown() {
@@ -588,6 +595,60 @@ test_lock_is_non_blocking() {
     fi
 }
 
+# Suite isolation from the host-wide lock (issue #1806)
+#
+# The default lock is shared by every process on the host. A behavioral case
+# that resolves to it contends with concurrent suite runs (parallel golem
+# pre-push hooks) and with a real boot-time sweep, and loses silently: the
+# skip branch exits 0 with nothing swept.
+
+test_setup_uses_per_test_lock() {
+    # Discriminates the setup() export: unset it and this sees an empty value,
+    # leaving every case that omits FUSE_CLEANUP_LOCK on the shared default.
+    assert_equals "$TEST_TEMP_DIR/sweep.lock" "${FUSE_CLEANUP_LOCK:-}" \
+        "setup() exports a per-test FUSE_CLEANUP_LOCK under TEST_TEMP_DIR"
+}
+
+test_fallback_sweeps_while_default_lock_held() {
+    # The observed failure, reproduced hermetically: run the fallback-root case
+    # unchanged against a scratch copy of the script whose DEFAULT lock path is
+    # rewritten to a lock this test holds. Any invocation that falls through to
+    # the default hits the held lock, skips its walk, and fails exactly as the
+    # pre-push flake did. The real host-wide lock is never touched, so parallel
+    # suite runs and a live boot sweep cannot interfere with each other.
+    if ! command -v flock >/dev/null 2>&1; then
+        skip_test "flock not available on this host"
+        return
+    fi
+
+    local held_default="$TEST_TEMP_DIR/held-default.lock"
+    local script_copy="$TEST_TEMP_DIR/fuse-cleanup-copy.sh"
+    command sed "s#/etc/container/lock/fuse-cleanup.lock#$held_default#" \
+        "$SOURCE_FILE" >"$script_copy"
+    if ! command grep -qF -- "$held_default" "$script_copy"; then
+        fail_test "default lock path not found in $SOURCE_FILE — rewrite is a no-op"
+        return
+    fi
+
+    local holder
+    hold_lock "$held_default"
+    holder="$LOCK_HOLDER_PID"
+
+    # Prove the contention is real before trusting a pass: if the hold did not
+    # take, this case would pass for the wrong reason.
+    if flock -n "$held_default" -c true 2>/dev/null; then
+        release_lock "$holder" "$held_default"
+        fail_test "could not hold $held_default — contention not reproduced"
+        return
+    fi
+
+    # Dynamic scoping: the callee's "$SOURCE_FILE" resolves to the copy.
+    local SOURCE_FILE="$script_copy"
+    test_fallback_root_is_used
+
+    release_lock "$holder" "$held_default"
+}
+
 test_default_lock_path_is_documented_one() {
     # The default path is load-bearing: both callers rely on it being the SAME
     # file, and lib/features/bindfs.sh creates exactly this path at build time.
@@ -761,6 +822,8 @@ run_test_with_setup test_sweeps_after_lock_released "Sweeps once the lock is rel
 run_test_with_setup test_symlinked_lock_path_still_sweeps "Symlinked lock path degrades to unlocked"
 run_test_with_setup test_unopenable_lock_path_still_sweeps "Unopenable lock path degrades to unlocked"
 run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queueing"
+run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
+run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
 
 # Held-open skip and findmnt discovery (#976)
 run_test_with_setup test_skips_file_held_open "Skips a file a live process holds open (#976)"
