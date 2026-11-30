@@ -51,7 +51,7 @@ pub fn scrub_git_env(cmd: &mut Command) -> &mut Command {
 ///
 /// This is the **only** place a stibbons spawn is built. Every integration-test
 /// binary under `tests/` routes through it (directly, or via [`stibbons_cmd`]);
-/// `spawn_hermeticity.rs` fails any file that names the binary itself (#1793).
+/// `routing_guard.rs` fails any file that names the binary itself (#1793).
 ///
 /// stibbons shells out to git (`worktree add`, `status`, `rebase`, ...), so the
 /// enclosing environment must not steer those children: any of
