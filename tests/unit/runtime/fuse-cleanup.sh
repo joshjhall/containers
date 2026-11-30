@@ -44,11 +44,40 @@ setup() {
 }
 
 teardown() {
+    # Reap any background holder a case left behind (#1815). A case that
+    # returns before its release_lock/release_open (e.g. a fail_test + return
+    # added between hold and release) would otherwise orphan `sleep 30` for its
+    # full lifetime. run_test calls teardown after any return, so this is the
+    # one place that always runs. The release helpers clear these globals, so a
+    # non-empty value here means the case never released.
+    reap_holder "${LOCK_HOLDER_PID:-}"
+    reap_holder "${HOLDER_PID:-}"
+    LOCK_HOLDER_PID=""
+    HOLDER_PID=""
     if [ -n "${TEST_TEMP_DIR:-}" ]; then
         command rm -rf "$TEST_TEMP_DIR"
     fi
     unset TEST_TEMP_DIR FUSE_CLEANUP_DISABLE FUSE_CLEANUP_ROOTS \
         FUSE_CLEANUP_FALLBACK_ROOT FUSE_CLEANUP_LOCK 2>/dev/null || true
+}
+
+# Kill a background holder and its children. The `sleep` inside each holder is
+# a CHILD that inherits the held fd, so it goes first (see release_lock). The
+# parent is SIGSTOPped before its children are collected: flock takes the lock
+# before forking its child, so a running parent could fork between `pkill -P`
+# and `kill` and leave that late child holding the fd. A stopped process cannot
+# fork; TERM is then delivered on CONT. A no-op for an empty or dead PID.
+# The suite cannot pin this ordering deterministically (its cases wait for the
+# child first); a 200-iteration reap-right-after-fork probe leaked once with
+# pkill-then-kill and never with STOP-first (#1815). Keep the order.
+reap_holder() {
+    local pid="${1:-}"
+    [ -n "$pid" ] || return 0
+    command kill -STOP "$pid" 2>/dev/null || true
+    command pkill -P "$pid" 2>/dev/null || true
+    command kill -TERM "$pid" 2>/dev/null || true
+    command kill -CONT "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
 }
 
 run_test_with_setup() {
@@ -431,9 +460,9 @@ hold_lock() {
 release_lock() {
     local pid="$1" lock="$2"
 
-    command pkill -P "$pid" 2>/dev/null || true
-    command kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    reap_holder "$pid"
+    # Released: teardown must not re-kill this PID, which may since be reused.
+    LOCK_HOLDER_PID=""
 
     local waited=0
     until flock -n "$lock" -c true 2>/dev/null; do
@@ -441,6 +470,15 @@ release_lock() {
         waited=$((waited + 1))
         [ "$waited" -gt 100 ] && break
     done
+    # Explicit status: pkill does not wait for the child to die, so under load
+    # the first probe can lose that race and the loop iterates — and a loop
+    # ending in `[ ... ] && break` returned that false status, so a case ending
+    # in release_lock flaked as "returned 1 without recording a verdict"
+    # (#1815). Non-zero only when the wait ran out AND one last probe still
+    # finds the lock held (it may have freed during the final sleep). The
+    # success path deliberately does not re-probe: back-to-back probes under
+    # parallel load intermittently report a held lock nobody has open.
+    [ "$waited" -le 100 ] || flock -n "$lock" -c true 2>/dev/null
 }
 
 test_skips_when_lock_is_held() {
@@ -623,8 +661,15 @@ test_fallback_sweeps_while_default_lock_held() {
 
     local held_default="$TEST_TEMP_DIR/held-default.lock"
     local script_copy="$TEST_TEMP_DIR/fuse-cleanup-copy.sh"
-    command sed "s#/etc/container/lock/fuse-cleanup.lock#$held_default#" \
-        "$SOURCE_FILE" >"$script_copy"
+    # Pattern substitution, not sed: a sed replacement interpolating the path
+    # is corrupted by `#`, `&` or `\` in TEST_SCRATCH_BASE (#1815). Both
+    # operands are quoted, so they are literal — the quoted replacement also
+    # opts out of bash 5.2's patsub_replacement, where a bare `&` means "the
+    # match". $(<) drops trailing newlines; printf restores the final one.
+    local default_lock="/etc/container/lock/fuse-cleanup.lock" source_text
+    source_text=$(<"$SOURCE_FILE")
+    command printf '%s\n' "${source_text//"$default_lock"/"$held_default"}" \
+        >"$script_copy"
     if ! command grep -qF -- "$held_default" "$script_copy"; then
         fail_test "default lock path not found in $SOURCE_FILE — rewrite is a no-op"
         return
@@ -647,6 +692,161 @@ test_fallback_sweeps_while_default_lock_held() {
     test_fallback_root_is_used
 
     release_lock "$holder" "$held_default"
+}
+
+# Identity of a running (non-zombie) process as "PID:STARTTIME", or nothing if
+# PID is gone or a zombie (`kill -0` succeeds on a zombie). The start time
+# (field 22 of /proc/PID/stat; fields count from after "(comm) ", so state is
+# field 3) makes a recycled PID compare unequal. An entry that exists but cannot
+# be read (hidepid, permissions) reports as live, so it can never fake a pass.
+# Without /proc, falls back to kill -0 with an empty start time.
+process_identity() {
+    local pid="$1" stat
+    if [ ! -d /proc/self ]; then
+        command kill -0 "$pid" 2>/dev/null && command printf '%s:\n' "$pid"
+        return 0
+    fi
+    # `read`, not $(<): under set -e a $(<) of a vanished /proc entry kills the
+    # whole shell even inside `|| return`; a failed `read` redirection does not.
+    if ! { read -r stat <"/proc/$pid/stat"; } 2>/dev/null; then
+        [ -e "/proc/$pid" ] && command printf '%s:?\n' "$pid"
+        return 0
+    fi
+    local -a fields
+    read -r -a fields <<<"${stat##*) }"
+    [ "${fields[0]}" = "Z" ] || command printf '%s:%s\n' "$pid" "${fields[19]}"
+    return 0
+}
+
+# #1815: run teardown on a holder the case never released, and require the
+# holder, every child captured from it (the fd-inheriting `sleep`) and any extra
+# PIDs passed (fd holders found by the caller's handshake) to be gone.
+# Args: holder PID, label, [extra PID...]. Records the verdict.
+assert_teardown_reaps() {
+    # An array, never a word-split string: the `PID:?` sentinel is a glob.
+    local holder="$1" label="$2" pid id
+    shift 2
+    local -a ids=()
+    for pid in "$holder" $(command pgrep -P "$holder" || true) "$@"; do
+        id=$(process_identity "$pid")
+        [ -n "$id" ] || continue
+        # The holder can also be a reported fd holder; track each process once.
+        [[ " ${ids[*]} " == *" $id "* ]] || ids+=("$id")
+    done
+    if [ "${#ids[@]}" -eq 0 ]; then
+        LOCK_HOLDER_PID="" HOLDER_PID="" # already gone; nothing to re-kill
+        fail_test "Setup: $label holder $holder not running — leak not reproduced"
+        return 0
+    fi
+
+    teardown
+    setup # restore per-case state; run_test's own teardown runs after this
+
+    # Poll: a killed child is reparented and briefly lingers until reaped.
+    local alive waited=0
+    while :; do
+        alive=""
+        for id in "${ids[@]}"; do
+            [ "$(process_identity "${id%%:*}")" = "$id" ] && alive="$alive ${id%%:*}"
+        done
+        [ -z "$alive" ] && break
+        waited=$((waited + 1))
+        [ "$waited" -gt 50 ] && break
+        command sleep 0.1
+    done
+
+    # No reap on failure: these PIDs may since be recycled, and the holder's
+    # own `sleep 30` bounds the leak anyway.
+    if [ -n "$alive" ]; then
+        fail_test "teardown left unreleased $label holder(s) alive:$alive"
+    else
+        pass_test "teardown reaps a $label holder the case never released"
+    fi
+}
+
+test_fallback_sweeps_with_special_chars_in_path() {
+    # #1815: the default-lock rewrite must treat the scratch path literally.
+    # `&` (sed's / patsub's "the match"), `#` (the old sed delimiter) and `\`
+    # all corrupted the old sed-interpolated copy. Re-run the held-default case
+    # with TEST_TEMP_DIR — which it builds every path from — pointed at such a
+    # directory; dynamic scoping carries it into the callee. teardown removes
+    # the outer dir, so the nested one goes with it.
+    local TEST_TEMP_DIR="$TEST_TEMP_DIR/a&b#c\\d"
+    command mkdir -p "$TEST_TEMP_DIR"
+    test_fallback_sweeps_while_default_lock_held
+}
+
+test_teardown_reaps_unreleased_lock_holder() {
+    # A case returning between hold_lock and release_lock must not orphan the
+    # flock holder. Without the reap in teardown it outlives the case by ~30s.
+    if ! command -v flock >/dev/null 2>&1; then
+        skip_test "flock not available on this host"
+        return 0
+    fi
+    hold_lock "$TEST_TEMP_DIR/leaked.lock"
+    # flock takes the lock BEFORE forking its `sleep` child, so hold_lock can
+    # return first. Wait for the child: a snapshot without it would let a
+    # teardown that kills only the parent — leaving the fd holder — pass.
+    local waited=0
+    until command pgrep -P "$LOCK_HOLDER_PID" >/dev/null 2>&1; do
+        waited=$((waited + 1))
+        if [ "$waited" -gt 50 ]; then
+            reap_holder "$LOCK_HOLDER_PID"
+            LOCK_HOLDER_PID=""
+            fail_test "Setup: flock holder never forked its child"
+            return 0
+        fi
+        command sleep 0.1
+    done
+    assert_teardown_reaps "$LOCK_HOLDER_PID" "hold_lock"
+}
+
+test_teardown_reaps_unreleased_open_holder() {
+    # Same for hold_open/release_open, which teardown reaps via HOLDER_PID.
+    if ! command -v fuser >/dev/null 2>&1; then
+        skip_test "fuser not installed; hold_open cannot confirm its holder"
+        return 0
+    fi
+    local file="$TEST_TEMP_DIR/leaked-open"
+    : >"$file"
+    if ! hold_open "$file"; then
+        release_open "$HOLDER_PID"
+        fail_test "Setup: fuser never saw the background holder of $file"
+        return 0
+    fi
+
+    # Handshake: hold_open returns once fuser sees fd 3, which the holder bash
+    # opens BEFORE it reaches `sleep`. Whether bash then execs the sleep (holder
+    # PID becomes it) or forks it (a child inherits fd 3) varies, so wait until
+    # a process named `sleep` itself holds the file, and snapshot those PIDs —
+    # otherwise a teardown that kills only the parent could pass.
+    local -a sleepers=()
+    local waited=0
+    while :; do
+        sleep_fd_holders "$file" sleepers
+        [ "${#sleepers[@]}" -gt 0 ] && break
+        waited=$((waited + 1))
+        if [ "$waited" -gt 50 ]; then
+            release_open "$HOLDER_PID"
+            fail_test "Setup: no \`sleep\` ever held $file — leak not reproduced"
+            return 0
+        fi
+        command sleep 0.1
+    done
+    assert_teardown_reaps "$HOLDER_PID" "hold_open" "${sleepers[@]}"
+}
+
+# Fill array $2 with the PIDs fuser reports holding FILE whose command is
+# `sleep`. fuser prints PIDs on stdout (access codes go to stderr).
+sleep_fd_holders() {
+    local file="$1" pid comm
+    local -n _out="$2"
+    _out=()
+    for pid in $(command fuser "$file" 2>/dev/null || true); do
+        { read -r comm <"/proc/$pid/comm"; } 2>/dev/null || continue
+        [ "$comm" = "sleep" ] && _out+=("$pid")
+    done
+    return 0
 }
 
 test_default_lock_path_is_documented_one() {
@@ -709,10 +909,8 @@ hold_open() {
 # The holder's `sleep` is a child that inherits fd 3, so kill it first (see
 # release_lock for the same trap).
 release_open() {
-    local pid="$1"
-    command pkill -P "$pid" 2>/dev/null || true
-    command kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    reap_holder "$1"
+    HOLDER_PID=""
 }
 
 test_skips_file_held_open() {
@@ -824,6 +1022,9 @@ run_test_with_setup test_unopenable_lock_path_still_sweeps "Unopenable lock path
 run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queueing"
 run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
 run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
+run_test_with_setup test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
+run_test_with_setup test_teardown_reaps_unreleased_lock_holder "Teardown reaps an unreleased lock holder (#1815)"
+run_test_with_setup test_teardown_reaps_unreleased_open_holder "Teardown reaps an unreleased open-file holder (#1815)"
 
 # Held-open skip and findmnt discovery (#976)
 run_test_with_setup test_skips_file_held_open "Skips a file a live process holds open (#976)"
