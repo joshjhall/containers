@@ -44,6 +44,18 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some(Commands::New { lang, ci, ide, platform, non_interactive, force, templates }) => {
+            let args = commands::new::NewArgs {
+                flags: wizard::new_project::NewFlags { langs: lang, ci, ide, platform },
+                non_interactive,
+                force,
+                templates_dir: templates.templates_dir,
+            };
+            if let Err(e) = commands::new::run(args) {
+                eprintln!("Error: {}", standards::error_chain(&*e));
+                std::process::exit(1);
+            }
+        }
         Some(Commands::Add { features, dev, dry_run, force }) => {
             if let Err(e) = commands::add_remove::run_add(
                 &features,

@@ -27,6 +27,7 @@ pub fn run_review(reg: &Registry, result: &WizardResult) -> Result<(), Box<dyn s
     println!("  User:    {}", result.username);
     println!("  Base:    {}", result.base_image);
     println!("  Path:    {}", result.containers_dir);
+    println!("  IDEs:    {}", super::ide_label(&result.ides));
     println!();
 
     // Explicit features

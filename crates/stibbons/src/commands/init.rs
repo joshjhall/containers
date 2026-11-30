@@ -8,11 +8,14 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use containers_common::config::{AgentConfig, IgorConfig, ProjectConfig, ServiceConfig};
+use containers_common::config::{
+    AgentConfig, IgorConfig, KNOWN_IDES, ProjectConfig, ServiceConfig,
+};
 use containers_common::feature::{self, Registry, Selection};
 use containers_common::template::RenderContext;
 
 use super::shared::detect_containers_dir;
+use crate::standards::state::{STATE_FILE, StandardsState};
 use crate::{render, wizard};
 
 /// Inputs to template rendering, produced by either the wizard or a loaded config.
@@ -54,6 +57,7 @@ fn load_from_wizard(reg: &Registry) -> Result<InitInputs, Box<dyn std::error::Er
     let defaults = wizard::WizardDefaults {
         project_name: dir_name,
         containers_dir: detect_containers_dir(),
+        ides: stored_ides(&current_dir),
         ..wizard::WizardDefaults::default()
     };
 
@@ -64,6 +68,7 @@ fn load_from_wizard(reg: &Registry) -> Result<InitInputs, Box<dyn std::error::Er
         name: result.project_name,
         username: result.username,
         base_image: result.base_image,
+        ides: Some(result.ides),
         ..ProjectConfig::default()
     };
 
@@ -79,7 +84,10 @@ fn load_from_wizard(reg: &Registry) -> Result<InitInputs, Box<dyn std::error::Er
 
 /// Non-interactive path: load selections from an existing `.igor.yml`.
 fn load_from_config(reg: &Registry, path: &Path) -> Result<InitInputs, Box<dyn std::error::Error>> {
-    let cfg = IgorConfig::load(path)?;
+    let mut cfg = IgorConfig::load(path)?;
+    if cfg.project.ides.is_none() {
+        cfg.project.ides = stored_ides(&std::env::current_dir()?);
+    }
     let explicit: HashSet<String> = cfg.features.iter().cloned().collect();
     let selection = feature::resolve(&explicit, reg);
 
@@ -91,6 +99,32 @@ fn load_from_config(reg: &Registry, path: &Path) -> Result<InitInputs, Box<dyn s
         agents: cfg.agents,
         services: cfg.services,
     })
+}
+
+/// The IDE answer `stibbons new` recorded in `.stibbons-standards.yml` under
+/// `root`, so `init` does not ask it again (#1766). `None` when there is no
+/// state file, it predates IDE support, or it cannot be read (a warning: the
+/// devcontainer must not be blocked by a broken baseline state file).
+///
+/// Every entry must be a known IDE: the state file is repo content, and its
+/// values are rendered into `.igor.yml`. One unknown entry discards the whole
+/// answer (with a warning) rather than silently dropping editors.
+fn stored_ides(root: &Path) -> Option<Vec<String>> {
+    let ides = match StandardsState::load(&root.join(STATE_FILE)) {
+        Ok(state) => state.and_then(|s| s.ide)?,
+        Err(e) => {
+            eprintln!("warning: ignoring the IDE answer in {STATE_FILE}: {e}");
+            return None;
+        }
+    };
+    if let Some(bad) = ides.iter().find(|i| !KNOWN_IDES.contains(&i.as_str())) {
+        eprintln!(
+            "warning: ignoring the IDE answer in {STATE_FILE}: unknown IDE {bad:?} (known: {})",
+            KNOWN_IDES.join(" ")
+        );
+        return None;
+    }
+    Some(ides)
 }
 
 /// Fill in default versions from the registry for any feature that doesn't already have one.
@@ -458,5 +492,75 @@ services:
         fill_default_versions(&mut versions, &selection_of(&[], &reg), &reg);
 
         assert!(versions.is_empty(), "nothing selected should fill nothing, got {versions:?}");
+    }
+
+    /// The IDE answer `stibbons new` recorded drives the devcontainer
+    /// customizations, so `init` never asks it again (#1766): with
+    /// `ide: [zed]` stored, `devcontainer.json` gets no `vscode` block and the
+    /// answer is persisted to `.igor.yml`.
+    #[test]
+    fn init_reuses_the_ide_answer_stibbons_new_recorded() {
+        let reg = Registry::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = write_cfg(tmp.path(), "project:\n  name: app\nfeatures:\n  - terraform\n");
+        fs::write(tmp.path().join(STATE_FILE), "version: 1\nide:\n  - zed\n").unwrap();
+
+        with_cwd(tmp.path(), || {
+            let inputs = load_from_config(&reg, &cfg_path).unwrap();
+            assert_eq!(inputs.project.ides, Some(vec!["zed".to_string()]));
+            write_outputs(&inputs, &reg)
+        })
+        .unwrap();
+
+        let dc = fs::read_to_string(tmp.path().join(".devcontainer/devcontainer.json")).unwrap();
+        assert!(!dc.contains("\"vscode\""), "ide=[zed] must drop the vscode block:\n{dc}");
+        assert!(dc.contains("\"zed\": {"), "terraform's zed block must stay:\n{dc}");
+        let saved = IgorConfig::load(tmp.path().join(".igor.yml")).unwrap();
+        assert_eq!(saved.project.ides, Some(vec!["zed".to_string()]));
+    }
+
+    /// An `ides` already in `.igor.yml` wins over the stored answer, and with
+    /// neither, both customizations render as before.
+    #[test]
+    fn igor_yml_ides_wins_and_absent_everywhere_keeps_both() {
+        let reg = Registry::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let pinned = write_cfg(
+            tmp.path(),
+            "project:\n  name: app\n  ides:\n    - vscode\nfeatures:\n  - terraform\n",
+        );
+        fs::write(tmp.path().join(STATE_FILE), "version: 1\nide:\n  - zed\n").unwrap();
+        let inputs = with_cwd(tmp.path(), || load_from_config(&reg, &pinned)).unwrap();
+        assert_eq!(inputs.project.ides, Some(vec!["vscode".to_string()]));
+
+        let bare = tempfile::tempdir().unwrap();
+        let cfg = write_cfg(bare.path(), "project:\n  name: app\nfeatures:\n  - terraform\n");
+        let inputs = with_cwd(bare.path(), || load_from_config(&reg, &cfg)).unwrap();
+        assert_eq!(inputs.project.ides, None, "no stored answer: unchanged (both)");
+    }
+
+    /// A broken standards state file must not block devcontainer init.
+    #[test]
+    fn unreadable_standards_state_is_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(STATE_FILE), "version: [not a number\n").unwrap();
+        assert_eq!(stored_ides(tmp.path()), None);
+    }
+
+    /// A stored answer naming an unknown IDE, or smuggling YAML into an entry,
+    /// is discarded whole, so nothing unvalidated reaches `.igor.yml`; a valid
+    /// one (including `none` as an empty list) comes through.
+    #[test]
+    fn stored_ides_rejects_unknown_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join(STATE_FILE);
+        for bad in ["ide:\n  - emacs\n", "ide:\n  - zed\n  - \"zed\\ncontainers_dir: /etc\"\n"] {
+            fs::write(&state, format!("version: 1\n{bad}")).unwrap();
+            assert_eq!(stored_ides(tmp.path()), None, "{bad}");
+        }
+        fs::write(&state, "version: 1\nide:\n  - vscode\n  - zed\n").unwrap();
+        assert_eq!(stored_ides(tmp.path()), Some(vec!["vscode".into(), "zed".into()]));
+        fs::write(&state, "version: 1\nide: []\n").unwrap();
+        assert_eq!(stored_ides(tmp.path()), Some(Vec::new()));
     }
 }

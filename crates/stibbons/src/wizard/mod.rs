@@ -1,9 +1,14 @@
 //! Interactive TUI wizard for project setup.
 //!
 //! Ports the Go charmbracelet/huh wizard to Rust using the `inquire` crate.
-//! Walks the user through 5 steps: project config, language selection,
-//! dev tools, cloud/infrastructure, and tools/services.
+//! Walks the user through the steps: project config, IDEs (only when
+//! `stibbons new` has not already recorded them), language selection, dev
+//! tools, cloud/infrastructure, and tools/services.
+//!
+//! [`new_project`] holds the answers for `stibbons new`, the repo-foundation
+//! wizard; its IDE prompt is the one this wizard reuses.
 
+pub mod new_project;
 mod review;
 mod steps;
 
@@ -18,6 +23,8 @@ pub struct WizardResult {
     pub username: String,
     pub base_image: String,
     pub containers_dir: String,
+    /// IDEs whose devcontainer customizations are rendered (`vscode`, `zed`).
+    pub ides: Vec<String>,
     /// All explicitly selected feature IDs (merged from all steps).
     pub features: HashSet<String>,
 }
@@ -29,6 +36,9 @@ pub struct WizardDefaults {
     pub username: String,
     pub base_image: String,
     pub containers_dir: String,
+    /// The IDE answer `stibbons new` recorded; when set the IDE question is
+    /// not asked again.
+    pub ides: Option<Vec<String>>,
 }
 
 impl Default for WizardDefaults {
@@ -38,6 +48,7 @@ impl Default for WizardDefaults {
             username: "developer".into(),
             base_image: "debian:trixie-slim".into(),
             containers_dir: "containers".into(),
+            ides: None,
         }
     }
 }
@@ -53,6 +64,15 @@ pub fn run_wizard(
 ) -> Result<WizardResult, Box<dyn std::error::Error>> {
     // Step 1: Project configuration
     let (project_name, username, base_image, containers_dir) = steps::project_config(defaults)?;
+
+    // IDEs: asked once per repo. `stibbons new` records the answer; reuse it.
+    let ides = if let Some(stored) = &defaults.ides {
+        println!("IDEs: {} (from `stibbons new`)", ide_label(stored));
+        stored.clone()
+    } else {
+        use new_project::Prompter as _;
+        new_project::InquirePrompter.ides()?.into_iter().map(|i| i.as_str().to_string()).collect()
+    };
 
     // Step 2: Language selection
     let selected_langs = steps::language_selection(reg)?;
@@ -82,12 +102,18 @@ pub fn run_wizard(
         features.insert(id);
     }
 
-    let result = WizardResult { project_name, username, base_image, containers_dir, features };
+    let result =
+        WizardResult { project_name, username, base_image, containers_dir, ides, features };
 
     // Review step
     review::run_review(reg, &result)?;
 
     Ok(result)
+}
+
+/// `vscode, zed`, or `none` for an empty list.
+pub fn ide_label(ides: &[String]) -> String {
+    if ides.is_empty() { "none".into() } else { ides.join(", ") }
 }
 
 #[cfg(test)]
@@ -109,6 +135,7 @@ mod tests {
             username: "dev".into(),
             base_image: "debian:trixie-slim".into(),
             containers_dir: "containers".into(),
+            ides: vec!["zed".into()],
             features: ["python", "python_dev", "docker"].iter().map(|s| (*s).to_string()).collect(),
         };
         assert_eq!(result.features.len(), 3);

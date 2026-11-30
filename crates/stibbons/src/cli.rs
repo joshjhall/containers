@@ -42,6 +42,43 @@ pub enum Commands {
         config: Option<PathBuf>,
     },
 
+    /// Bootstrap a new repo's foundation: choose language slices, CI host,
+    /// IDEs and the platform settings, then render the repo baseline and show
+    /// (or apply) the host settings. Every prompt has a flag; without a
+    /// terminal, missing `--lang` / `--ide` (or `--ci` when the `origin`
+    /// remote cannot tell) is an error. The devcontainer stays with `init`,
+    /// which reuses the IDE answer.
+    New {
+        /// Language slices (comma-separated, e.g. `shell,python`; `none` for
+        /// core only).
+        #[arg(long, value_name = "LANGS", value_delimiter = ',')]
+        lang: Option<Vec<String>>,
+
+        /// The CI host: `github` or `gitlab`. Default: the `origin` remote's host.
+        #[arg(long, value_name = "PLATFORM")]
+        ci: Option<String>,
+
+        /// IDEs (comma-separated: `vscode`, `zed`, or `none`).
+        #[arg(long, value_name = "IDES", value_delimiter = ',')]
+        ide: Option<Vec<String>>,
+
+        /// Platform settings: `dry-run` (show the diff; the default), `apply`
+        /// (write them to the host), or `skip` (do not contact the host).
+        #[arg(long, value_name = "MODE", value_parser = crate::wizard::new_project::PlatformChoice::parse)]
+        platform: Option<crate::wizard::new_project::PlatformChoice>,
+
+        /// Never prompt, even on a terminal.
+        #[arg(long)]
+        non_interactive: bool,
+
+        /// Overwrite locally modified baseline files.
+        #[arg(long)]
+        force: bool,
+
+        #[command(flatten)]
+        templates: TemplatesArg,
+    },
+
     /// Add one or more features to an existing project and re-render.
     Add {
         /// Feature IDs to add (e.g. `python`, `docker`).
