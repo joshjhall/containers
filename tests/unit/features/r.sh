@@ -1071,7 +1071,8 @@ test_cleanup_purges_r_base_dev() {
     assert_equals "" "$(_run_cleanup false)" \
         "dev builds (CLEANUP_BUILD_DEPS=false) purge nothing"
     # The comment must match the image: no claim that r-base-dev is kept
-    assert_file_not_contains "$SOURCE_FILE" "keep r-base-dev" \
+    assert_file_not_contains "$SOURCE_FILE" \
+        '[Kk]eep.*r-base-dev\|r-base-dev.*\(kept\|retained\)' \
         "r.sh no longer claims r-base-dev is kept"
 }
 
