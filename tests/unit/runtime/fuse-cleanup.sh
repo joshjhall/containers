@@ -62,10 +62,11 @@ teardown() {
 }
 
 # Kill a background holder and its children. The `sleep` inside each holder is
-# a CHILD that inherits the held fd, so it goes first (see release_lock). The
-# parent is SIGSTOPped before its children are collected: flock takes the lock
-# before forking its child, so a running parent could fork between `pkill -P`
-# and `kill` and leave that late child holding the fd. A stopped process cannot
+# a CHILD, so it goes first. hold_open's child inherits the held fd. hold_lock's
+# does not (it passes -o), but it would still outlive the case. The parent is
+# SIGSTOPped before its children are collected: flock takes the lock before
+# forking its child, so a running parent could fork between `pkill -P` and
+# `kill` and leave that late child orphaned. A stopped process cannot
 # fork; TERM is then delivered on CONT. A no-op for an empty or dead PID.
 # The suite cannot pin this ordering deterministically (its cases wait for the
 # child first); a 200-iteration reap-right-after-fork probe leaked once with
@@ -422,8 +423,31 @@ test_descends_hidden_named_directory() {
 # Behavioral, like everything else in this file: the property under test is
 # "a second concurrent sweep does not walk", which no static assertion reaches.
 
+# Is LOCK free right now? Non-blocking probe; exits 0 only if it took the lock.
+#
+# Every lock helper below execs flock's command directly and passes -o. Never
+# use `flock -c` here (#1831). `-c` runs `$SHELL -c`. Under this project's
+# BASH_ENV=/etc/bash_env, that bash sources /etc/bashrc.d/*.sh and forks about
+# 46 helpers (command substitutions, dirname, stat, grep). All of them inherit
+# the locked fd, and at least one comsub subshell is reaped only after the
+# probe's flock parent has exited. So for about 1ms after a "successful" probe
+# returns, an orphaned grandchild still holds the probe's own lock. The next
+# lock attempt gets EAGAIN, and fuser finds nobody because the orphan is gone
+# before it looks. That was the post-release sweep flake: 126/640 in a
+# standalone repro, 0/640 with BASH_ENV unset, and 0/1280 with these helpers.
+# It also explains why an extra probe at the end of release_lock made things
+# worse (#1828): every probe created a fresh transient holder. `-o` closes the
+# fd before the exec, so `true` never holds it either.
+lock_is_free() {
+    flock -n -o "$1" true 2>/dev/null
+}
+
 # Hold a lock out-of-process for longer than any sweep here can take, setting
 # LOCK_HOLDER_PID. Pass that to release_lock.
+#
+# `flock -o <file> sleep 30` (no shell; see lock_is_free) means the `sleep`
+# child does NOT inherit the locked fd. The lock lives exactly as long as the
+# flock process, and reap_holder's `wait` observes that.
 #
 # The PID is returned in a GLOBAL, not echoed, on purpose. Under
 # `holder=$(hold_lock ...)` the backgrounded holder inherits the command
@@ -435,14 +459,14 @@ test_descends_hidden_named_directory() {
 hold_lock() {
     local lock="$1"
     : >"$lock"
-    flock "$lock" -c 'sleep 30' >/dev/null 2>&1 &
+    flock -o "$lock" sleep 30 >/dev/null 2>&1 &
     local pid=$!
     # Wait for the lock to be genuinely held rather than sleeping a guessed
     # interval: a loaded runner can take longer than any fixed sleep, and the
     # race is silent (the sweep would "skip" a lock nobody holds and the test
     # would pass for the wrong reason).
     local waited=0
-    while flock -n "$lock" -c true 2>/dev/null; do
+    while lock_is_free "$lock"; do
         sleep 0.1
         waited=$((waited + 1))
         [ "$waited" -gt 100 ] && break
@@ -452,11 +476,11 @@ hold_lock() {
 
 # Release a lock taken by hold_lock.
 #
-# Killing the `flock` process alone is NOT enough, and getting this wrong is how
-# test_sweeps_after_lock_released first failed: `flock <file> -c 'sleep 30'`
-# runs the sleep as a CHILD that inherits the open fd, so killing the parent
-# leaves the child holding the lock. Kill the children first, then the parent,
-# then confirm the lock is actually free before returning.
+# reap_holder kills the `sleep` child and then the flock parent, and waits for
+# the parent. The child no longer holds the fd (hold_lock passes -o), but it
+# still has to go so it does not outlive the case. The lock is released when
+# the parent exits, so by the time `wait` returns it is free. The poll below
+# confirms that rather than assuming it.
 release_lock() {
     local pid="$1" lock="$2"
 
@@ -465,20 +489,17 @@ release_lock() {
     LOCK_HOLDER_PID=""
 
     local waited=0
-    until flock -n "$lock" -c true 2>/dev/null; do
+    until lock_is_free "$lock"; do
         sleep 0.1
         waited=$((waited + 1))
         [ "$waited" -gt 100 ] && break
     done
-    # Explicit status: pkill does not wait for the child to die, so under load
-    # the first probe can lose that race and the loop iterates — and a loop
-    # ending in `[ ... ] && break` returned that false status, so a case ending
-    # in release_lock flaked as "returned 1 without recording a verdict"
-    # (#1815). Non-zero only when the wait ran out AND one last probe still
-    # finds the lock held (it may have freed during the final sleep). The
-    # success path deliberately does not re-probe: back-to-back probes under
-    # parallel load intermittently report a held lock nobody has open.
-    [ "$waited" -le 100 ] || flock -n "$lock" -c true 2>/dev/null
+    # Explicit status: a loop ending in `[ ... ] && break` returns that test's
+    # false status, so a case ending in release_lock flaked as "returned 1
+    # without recording a verdict" (#1815). Non-zero only when the wait ran out
+    # AND one last probe still finds the lock held (it may have freed during
+    # the final sleep).
+    [ "$waited" -le 100 ] || lock_is_free "$lock"
 }
 
 test_skips_when_lock_is_held() {
@@ -681,7 +702,7 @@ test_fallback_sweeps_while_default_lock_held() {
 
     # Prove the contention is real before trusting a pass: if the hold did not
     # take, this case would pass for the wrong reason.
-    if flock -n "$held_default" -c true 2>/dev/null; then
+    if lock_is_free "$held_default"; then
         release_lock "$holder" "$held_default"
         fail_test "could not hold $held_default — contention not reproduced"
         return
@@ -786,7 +807,7 @@ test_teardown_reaps_unreleased_lock_holder() {
     hold_lock "$TEST_TEMP_DIR/leaked.lock"
     # flock takes the lock BEFORE forking its `sleep` child, so hold_lock can
     # return first. Wait for the child: a snapshot without it would let a
-    # teardown that kills only the parent — leaving the fd holder — pass.
+    # teardown that kills only the parent — orphaning the sleep — pass.
     local waited=0
     until command pgrep -P "$LOCK_HOLDER_PID" >/dev/null 2>&1; do
         waited=$((waited + 1))
@@ -907,7 +928,7 @@ hold_open() {
 }
 
 # The holder's `sleep` is a child that inherits fd 3, so kill it first (see
-# release_lock for the same trap).
+# reap_holder).
 release_open() {
     reap_holder "$1"
     HOLDER_PID=""
