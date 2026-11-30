@@ -543,6 +543,21 @@ services:
         assert_eq!(inputs.project.ides, None, "no stored answer: unchanged (both)");
     }
 
+    /// The stored answer comes from the cwd (where `init` writes), never from
+    /// the `--config` file's directory.
+    #[test]
+    fn stored_ide_answer_is_read_from_the_cwd_not_the_config_dir() {
+        let reg = Registry::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let cfg = write_cfg(elsewhere.path(), "project:\n  name: app\nfeatures: []\n");
+        fs::write(elsewhere.path().join(STATE_FILE), "version: 1\nide:\n  - vscode\n").unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        fs::write(cwd.path().join(STATE_FILE), "version: 1\nide:\n  - zed\n").unwrap();
+
+        let inputs = with_cwd(cwd.path(), || load_from_config(&reg, &cfg)).unwrap();
+        assert_eq!(inputs.project.ides, Some(vec!["zed".to_string()]));
+    }
+
     /// A broken standards state file must not block devcontainer init.
     #[test]
     fn unreadable_standards_state_is_ignored() {

@@ -485,6 +485,15 @@ mod tests {
         assert_eq!(ask(apply, false), (PlatformChoice::DryRun, true));
     }
 
+    /// Input outside the option lists takes the conservative fallback: every
+    /// IDE (the `vscode + zed` default) and a dry run, never an apply.
+    #[test]
+    fn unknown_picks_fall_back_to_all_ides_and_dry_run() {
+        assert_eq!(ide_answer("emacs"), BTreeSet::from(Ide::ALL));
+        let c = platform_answer("yolo", || panic!("must not confirm")).unwrap();
+        assert_eq!(c, PlatformChoice::DryRun);
+    }
+
     /// A failed confirmation prompt (e.g. Ctrl-C) is an error, not a choice.
     #[test]
     fn platform_confirm_error_propagates() {
