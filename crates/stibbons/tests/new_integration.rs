@@ -260,3 +260,16 @@ fn no_flag_without_a_terminal_leaves_claude_alone() {
     assert!(!Path::new(&path).join("calls.log").exists());
     assert!(!Path::new(&path).join("prompt.txt").exists());
 }
+
+#[test]
+fn a_bad_claude_value_is_rejected_by_the_parser() {
+    let tmp = shell_python_repo();
+    let out = new(tmp.path(), &["--lang", "shell", "--ide", "zed", "--claude", "maybe"]);
+    assert!(!out.status.success(), "--claude maybe was accepted");
+    assert!(
+        stderr_of(&out).contains("invalid value 'maybe' for '--claude <YES|NO>'"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(!tmp.path().join(".stibbons-standards.yml").exists(), "wrote before rejecting");
+}

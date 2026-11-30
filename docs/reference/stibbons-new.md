@@ -75,6 +75,12 @@ the platform pass failed, `new` exits with that error and skips this step.
    happened to the platform settings, and the containers-db snapshot the
    baseline was rendered from.
 
+If `claude` cannot report its plugins, `new` prints the install commands and
+exits 0 without launching. `new` recognizes an existing librarian marketplace
+by its name, `librarian`, so a marketplace you registered from a local checkout
+or a pinned ref is used as-is. The starting prompt's wording is provisional
+until librarian's repo-setup skill documents its own (joshjhall/librarian#1267).
+
 ## Afterwards
 
 ```bash

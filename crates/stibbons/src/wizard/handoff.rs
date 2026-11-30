@@ -31,10 +31,12 @@ pub const LIBRARIAN_PLUGIN: &str = "dev-core@librarian";
 
 /// The starting prompt the launched session opens with.
 ///
-/// The wording belongs to librarian#1267, which documents the prompt the skill
-/// expects. This copy must match it character for character; the
-/// `prompt_renders_exactly` test pins the rendered bytes, so a change here is
-/// a visible test change. Placeholders: `{slices}`, `{ci}`, `{ides}`,
+/// PROVISIONAL. The wording belongs to librarian#1267, which will document the
+/// prompt its repo-setup skill expects. It has not yet, so this is a stand-in.
+/// When #1267 lands, this text must be changed to match it character for
+/// character. The `prompt_renders_exactly` test here and the launch test in
+/// `tests/new_integration.rs` pin the rendered bytes, so any change is a
+/// visible test change. Placeholders: `{slices}`, `{ci}`, `{ides}`,
 /// `{platform}`, `{snapshot}`.
 pub const HANDOFF_PROMPT: &str = "/dev-core:repo-setup Tailor the repo baseline that \
 `stibbons new` just rendered here to this project.
@@ -58,8 +60,8 @@ pub struct Selections {
     pub ides: Vec<String>,
     /// What was done with the platform settings.
     pub platform: PlatformChoice,
-    /// The containers-db commit the baseline was rendered from; empty for a
-    /// `--templates-dir` render.
+    /// The containers-db commit the baseline was rendered from. It is empty when
+    /// none was recorded, as after a `--templates-dir` render.
     pub snapshot: String,
 }
 
@@ -73,7 +75,7 @@ pub fn render_prompt(s: &Selections) -> String {
         PlatformChoice::DryRun => "not applied (dry run)",
         PlatformChoice::Skip => "not applied (skipped)",
     };
-    let snapshot = if s.snapshot.is_empty() { "none (--templates-dir)" } else { &s.snapshot };
+    let snapshot = if s.snapshot.is_empty() { "none recorded" } else { &s.snapshot };
     HANDOFF_PROMPT
         .replace("{slices}", &list(&s.slices))
         .replace("{ci}", &s.ci)
@@ -168,6 +170,8 @@ pub enum Outcome {
     ClaudeMissing,
     /// librarian is missing and the install was not confirmed.
     InstallDeclined,
+    /// `claude` could not report what it has of librarian.
+    ProbeFailed,
     /// The session ran.
     Launched,
 }
@@ -207,7 +211,21 @@ pub fn run(
         return Ok(Outcome::ClaudeMissing);
     }
 
-    let steps = missing(cli.librarian()?);
+    // The baseline is already written, so a `claude` that cannot answer the
+    // probe ends the handoff with the manual steps, not a failed wizard.
+    let have = match cli.librarian() {
+        Ok(have) => have,
+        Err(e) => {
+            writeln!(out, "Could not check librarian in Claude Code: {e}")?;
+            writeln!(out, "Not launching. Make sure these have been run:")?;
+            for s in missing(Librarian { marketplace: false, plugin: false, enabled: false }) {
+                writeln!(out, "  {}", s.command())?;
+            }
+            writeln!(out, "then run `claude` in this repo and invoke /dev-core:repo-setup.")?;
+            return Ok(Outcome::ProbeFailed);
+        }
+    };
+    let steps = missing(have);
     if !steps.is_empty() {
         let yes = if let Some(a) = asker {
             a.install(&steps)?
@@ -263,10 +281,14 @@ impl SystemClaude {
 }
 
 /// The first executable file named `name` in `path` (a `PATH` value).
+///
+/// Empty and relative entries are skipped. Such an entry would resolve against
+/// the current directory, which is the repo just bootstrapped, so a `claude`
+/// committed to that repo could otherwise be run.
 #[must_use]
 pub fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path).map(|d| d.join(name)).find(|p| {
+    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| {
         std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     })
 }
@@ -342,7 +364,17 @@ mod tests {
     struct FakeClaude {
         installed: bool,
         have: Option<Librarian>,
+        /// A call (`probe`, an install command, or `launch`) that fails.
+        fail: Option<&'static str>,
         calls: Vec<String>,
+    }
+
+    impl FakeClaude {
+        fn call(&mut self, what: String) -> Result<(), Box<dyn std::error::Error>> {
+            let failed = self.fail.is_some_and(|f| what.starts_with(f));
+            self.calls.push(what);
+            if failed { Err("boom".into()) } else { Ok(()) }
+        }
     }
 
     impl ClaudeCli for FakeClaude {
@@ -350,16 +382,14 @@ mod tests {
             self.installed
         }
         fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>> {
-            self.calls.push("probe".into());
+            self.call("probe".into())?;
             Ok(self.have.expect("probe not scripted"))
         }
         fn install(&mut self, step: Install) -> Result<(), Box<dyn std::error::Error>> {
-            self.calls.push(step.command());
-            Ok(())
+            self.call(step.command())
         }
         fn launch(&mut self, root: &Path, prompt: &str) -> Result<(), Box<dyn std::error::Error>> {
-            self.calls.push(format!("launch {} {prompt}", root.display()));
-            Ok(())
+            self.call(format!("launch {} {prompt}", root.display()))
         }
     }
 
@@ -434,7 +464,7 @@ Wizard selections:
         assert!(p.contains("\n- CI host: gitlab\n"), "{p}");
         assert!(p.contains("\n- IDEs: none\n"), "{p}");
         assert!(p.contains("\n- Platform settings: applied\n"), "{p}");
-        assert!(p.contains("\n- Baseline snapshot: none (--templates-dir)\n"), "{p}");
+        assert!(p.contains("\n- Baseline snapshot: none recorded\n"), "{p}");
         assert!(!p.contains('{'), "unfilled placeholder: {p}");
 
         let s = Selections { platform: PlatformChoice::Skip, ..sel() };
@@ -521,6 +551,65 @@ Wizard selections:
         assert!(out.contains("no terminal to confirm on"), "{out}");
     }
 
+    fn run_err(cli: &mut FakeClaude, install: bool) -> String {
+        let mut a = Answers { go: true, install, asked: vec![] };
+        run(cli, Some(&mut a), None, Path::new("/repo"), &sel(), &mut Vec::new())
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn a_disabled_plugin_is_enabled_after_a_yes() {
+        let mut cli = FakeClaude {
+            installed: true,
+            have: Some(Librarian { enabled: false, ..ALL }),
+            ..Default::default()
+        };
+        let mut a = Answers { go: true, install: true, asked: vec![] };
+        let (o, _) = go(&mut cli, Some(&mut a), None);
+        assert_eq!(o, Outcome::Launched);
+        assert_eq!(cli.calls[..2], ["probe", "claude plugin enable dev-core@librarian"]);
+        assert!(cli.calls[2].starts_with("launch "), "{:?}", cli.calls);
+    }
+
+    #[test]
+    fn a_failed_install_stops_before_the_launch() {
+        let mut cli = FakeClaude {
+            installed: true,
+            have: Some(NONE),
+            fail: Some("claude plugin marketplace add"),
+            ..Default::default()
+        };
+        assert_eq!(run_err(&mut cli, true), "boom");
+        assert_eq!(cli.calls, ["probe", "claude plugin marketplace add joshjhall/librarian"]);
+    }
+
+    #[test]
+    fn a_failed_launch_is_an_error() {
+        let mut cli = FakeClaude {
+            installed: true,
+            have: Some(ALL),
+            fail: Some("launch"),
+            ..Default::default()
+        };
+        assert_eq!(run_err(&mut cli, false), "boom");
+    }
+
+    #[test]
+    fn a_failed_probe_prints_the_manual_steps_and_does_not_launch() {
+        let mut cli = FakeClaude {
+            installed: true,
+            have: Some(ALL),
+            fail: Some("probe"),
+            ..Default::default()
+        };
+        let (o, out) = go(&mut cli, None, Some(true));
+        assert_eq!(o, Outcome::ProbeFailed);
+        assert_eq!(cli.calls, ["probe"]);
+        assert!(out.contains("Could not check librarian in Claude Code: boom\n"), "{out}");
+        assert!(out.contains("  claude plugin install dev-core@librarian\n"), "{out}");
+    }
+
     #[test]
     fn missing_steps_cover_each_gap() {
         assert_eq!(missing(ALL), []);
@@ -556,8 +645,24 @@ Wizard selections:
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        assert_eq!(find_on_path("claude", &path), Some(bin));
+        assert_eq!(find_on_path("claude", &path), Some(bin.clone()));
         assert_eq!(find_on_path("x", &path), None, "a directory is not a binary");
         assert_eq!(find_on_path("claude", std::ffi::OsStr::new("")), None);
+
+        // A relative entry resolves against the CWD, so it is never searched,
+        // even when it names a real executable `claude`.
+        let c = tempfile::tempdir().unwrap();
+        let hijack = c.path().join("claude");
+        std::fs::write(&hijack, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&hijack, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let mut rel = PathBuf::new();
+        for _ in cwd.components().skip(1) {
+            rel.push("..");
+        }
+        rel.push(c.path().strip_prefix("/").unwrap());
+        assert!(rel.join("claude").is_file(), "relative path must reach the decoy");
+        let path = std::env::join_paths([rel.as_path(), b.path()]).unwrap();
+        assert_eq!(find_on_path("claude", &path), Some(bin));
     }
 }
