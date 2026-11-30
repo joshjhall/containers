@@ -624,9 +624,13 @@ ii |r-cran-boot|1.3-32-1~trixiecran.0
 ii |r-cran-mass|7.3-65-1~trixiecran.0'
 
 test_r_sh_pins_cran_origin() {
+    # The host is passed as bash -c's $1, never interpolated into the script
     assert_file_contains "$SOURCE_FILE" \
-        "printf 'Package: r-base\* r-cran-\* r-recommended\\\\nPin: origin %s\\\\nPin-Priority: 600\\\\n' '\${R_CRAN_HOST}' > /etc/apt/preferences.d/r-cran" \
+        "^    bash -c 'printf \"Package: r-base\\* r-cran-\\* r-recommended\\\\nPin: origin %s\\\\nPin-Priority: 600\\\\n\" \"\\\$1\" >/etc/apt/preferences.d/r-cran' \\\\\$" \
         "r.sh pins r-base*, r-cran-* and r-recommended to the CRAN host at 600"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    _ "\${R_CRAN_HOST}"$' \
+        "the pinned host is R_CRAN_HOST, passed as an argument"
     # The pinned host must be derived from the repo URL r.sh actually
     # configures: evaluate r.sh's own R_CRAN_REPO_URL and R_CRAN_HOST lines, so
     # a changed host or a dropped https:// scheme cannot pass against a copy
@@ -640,7 +644,7 @@ test_r_sh_pins_cran_origin() {
     # The pin must exist before the apt_update that resolves the R install
     local order
     order=$(command awk '
-        /preferences\.d\/r-cran"$/ && !pin {pin = NR}
+        /preferences\.d\/r-cran/ && !pin {pin = NR}
         /^apt_update$/ && pin && !upd {upd = NR}
         /^    r-recommended="/ && !inst {inst = NR}
         END {print ((pin && upd && inst && pin < upd && upd < inst) ? "ok" : "bad:" pin "/" upd "/" inst)}
@@ -733,6 +737,12 @@ rc=1" "$out" "the guard exits 1 naming the Debian main package"
     assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): <no installed R packages found>
 ERR: dpkg-query: dpkg-query: no packages found matching r-cran-*${sp}
 rc=1" "$out" "with no rows the guard exits 1 and logs dpkg-query's stderr"
+
+    # Rows that matched but none installed: name them, not dpkg-query's stderr
+    out=$(_run_guard 'un |r-base-core|' 0)
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): <no installed R packages found>
+ERR: dpkg-query matched only packages that are not installed: un |r-base-core|
+rc=1" "$out" "with only not-installed rows the guard exits 1 and logs those rows"
 }
 
 test_all_cran_passes() {
@@ -787,8 +797,12 @@ test_all_cran_empty_fails() {
         "no installed R packages fails closed"
     assert_equals "fail" "$(_all_cran trixie 'un |r-base-core|')" \
         "only not-installed rows fails closed"
-    assert_equals "fail" "$(_all_cran_verdict '' "$DPKG_ALL_CRAN")" \
-        "empty codename fails closed"
+    # The full output, not just the verdict: an early return prints nothing,
+    # while a dropped guard would run awk with suffix "~cran." and list rows
+    assert_equals "fail" "$(_all_cran '' "$DPKG_ALL_CRAN")" \
+        "empty codename fails closed before checking any row"
+    assert_equals "fail" "$(_all_cran '' 'ii |r-cran-x|1.0-1~cran.0')" \
+        "empty codename never passes a row that contains ~cran."
 }
 
 test_all_cran_suffix_not_substring_of_upstream() {

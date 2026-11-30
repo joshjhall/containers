@@ -171,7 +171,8 @@ log_command "Adding R repository" \
 R_CRAN_HOST="${R_CRAN_REPO_URL#https://}"
 R_CRAN_HOST="${R_CRAN_HOST%%/*}"
 log_command "Pinning R packages to the CRAN origin" \
-    bash -c "printf 'Package: r-base* r-cran-* r-recommended\nPin: origin %s\nPin-Priority: 600\n' '${R_CRAN_HOST}' > /etc/apt/preferences.d/r-cran"
+    bash -c 'printf "Package: r-base* r-cran-* r-recommended\nPin: origin %s\nPin-Priority: 600\n" "$1" >/etc/apt/preferences.d/r-cran' \
+    _ "${R_CRAN_HOST}"
 
 # Update and install specific R version
 # Update package lists with R repository
@@ -221,14 +222,17 @@ apt_install \
 # origin pin above stopped matching and r-recommended's r-cran-* deps fell back
 # to Debian main's higher-sorting revisions (#1834).
 # dpkg-query exits non-zero when any pattern matches nothing, so its status
-# alone is not a verdict: the helper fails closed on empty output, and on that
-# path dpkg-query is re-run for its stderr so the log says why.
+# alone is not a verdict: the helper fails closed on empty output. When that
+# happens the log says why — dpkg-query's own stderr when it printed nothing,
+# or the raw rows when every match was not-installed (un/rc).
 _r_pkg_status=$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Version}\n' \
     'r-base*' 'r-cran-*' r-recommended 2>/dev/null) || true
 if ! _r_non_cran=$(r_packages_all_cran "${VERSION_CODENAME}" <<<"$_r_pkg_status"); then
     log_error "R packages not installed from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT}): $(printf '%s' "${_r_non_cran:-<no installed R packages found>}" | command tr '\n' ' ')"
-    if [ -z "$_r_non_cran" ]; then
+    if [ -z "$_r_pkg_status" ]; then
         log_error "dpkg-query: $(dpkg-query -W 'r-base*' 'r-cran-*' r-recommended 2>&1 >/dev/null | command tr '\n' ' ' || true)"
+    elif [ -z "$_r_non_cran" ]; then
+        log_error "dpkg-query matched only packages that are not installed: $(printf '%s' "$_r_pkg_status" | command tr '\n' ' ')"
     fi
     log_feature_end
     exit 1
