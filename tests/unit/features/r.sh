@@ -674,22 +674,25 @@ test_r_sh_guards_cran_origin() {
         "r.sh exits 1 after the R install when a package is not a CRAN build"
 }
 
-# _run_guard <dpkg-query stdout> — run r.sh's own origin-guard block (the
-# dpkg-query call through its closing `fi`) against a stub dpkg-query that
-# prints the given rows and, when they are empty, the "no packages found"
-# stderr and exit 1 dpkg-query gives. Prints the logged errors then "rc=<n>".
+# _run_guard <dpkg-query stdout> [stub exit] — run r.sh's own origin-guard
+# block (the dpkg-query call through its closing `fi`) against a stub
+# dpkg-query that prints the given rows and, when they are empty, the "no
+# packages found" stderr dpkg-query gives. The stub exits with [stub exit]
+# (default: 0 with rows, 1 without). Prints the logged errors then "rc=<n>".
 _run_guard() {
     local sandbox
     sandbox=$(command mktemp -d)
     printf '%s' "$1" >"$sandbox/rows"
+    printf '%s' "${2:-$([ -n "$1" ] && echo 0 || echo 1)}" >"$sandbox/rc"
     command cat >"$sandbox/dpkg-query" <<'STUB'
 #!/bin/bash
 rows=$(< "$(dirname "$0")/rows")
 if [ -z "$rows" ]; then
     echo "dpkg-query: no packages found matching r-cran-*" >&2
-    exit 1
+else
+    printf '%s\n' "$rows"
 fi
-printf '%s\n' "$rows"
+exit "$(< "$(dirname "$0")/rc")"
 STUB
     command chmod +x "$sandbox/dpkg-query"
     command sed -n '/^_r_pkg_status=\$(dpkg-query/,/^fi$/p' "$SOURCE_FILE" >"$sandbox/guard.sh"
@@ -712,6 +715,11 @@ test_r_sh_guard_block_behaviour() {
     local out
     out=$(_run_guard "$DPKG_ALL_CRAN")
     assert_equals "rc=0" "$out" "the guard passes an all-CRAN install"
+
+    # Real dpkg-query prints the rows it found AND exits 1 when any one
+    # pattern matched nothing; the rows must still be checked, not discarded
+    out=$(_run_guard "$DPKG_ALL_CRAN" 1)
+    assert_equals "rc=0" "$out" "the guard passes all-CRAN rows despite a non-zero dpkg-query exit"
 
     out=$(_run_guard "$DPKG_ALL_CRAN
 ii |r-cran-class|7.3-23-1")
