@@ -365,6 +365,17 @@ fn apply_write(
         let _ = writeln!(err, "warning: {} failed ({last}); retrying once", w.describe);
         match send() {
             Ok(_) => return Ok(()),
+            // A conflict on the retry means the first attempt landed after
+            // all: if the host shows the resource, there is nothing to undo.
+            Err(e) if e.status == Some(409) && matches!(api.get(&restore.check), Ok(Some(_))) => {
+                let _ = writeln!(
+                    err,
+                    "warning: the retry was refused ({e}): the first attempt had landed and \
+                     {} is protected; run `stibbons setup platform --check` to confirm",
+                    restore.subject
+                );
+                return Ok(());
+            }
             Err(e) => (last, failed) = (e, "failed twice"),
         }
     }
@@ -907,20 +918,63 @@ mod tests {
     }
 
     #[test]
-    fn a_reprotect_that_landed_is_not_reported_unprotected() {
+    fn a_reprotect_that_landed_is_a_success_not_a_failure() {
         // The first POST protects the branch but its response is lost; the
-        // retry and the restore then conflict with the protection it created.
+        // retry then conflicts with the protection it created.
         let api = gitlab_push_drift();
         api.fail_send_after_landing("POST", GL_PROTECT, 504, 1);
-        let (r, _) = gitlab_apply(&api);
-        let e = r.unwrap_err();
-        assert_eq!(protect_posts(&api), 3);
-        assert!(e.contains("failed twice: HTTP 409"), "{e}");
-        assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
-        assert!(e.contains("branch `main` is protected on the host now"), "{e}");
-        assert!(!e.contains("UNPROTECTED"), "{e}");
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(
+            err.contains("the retry was refused (HTTP 409): the first attempt had landed"),
+            "{err}"
+        );
+        // No restore: the retry was the last protect call.
+        assert_eq!(protect_posts(&api), 2);
         // At the spec's levels: the first POST is the one that landed.
         assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
+    }
+
+    /// A host that answers sends from a script and never has the resource.
+    struct Scripted(std::cell::RefCell<Vec<Result<Value, ApiError>>>);
+
+    impl HostApi for Scripted {
+        fn program(&self) -> &'static str {
+            "glab"
+        }
+        fn get(&self, _: &str) -> Result<Option<Value>, ApiError> {
+            Ok(None)
+        }
+        fn send(&self, _: &str, _: &str, _: Option<&Value>) -> Result<Value, ApiError> {
+            self.0.borrow_mut().remove(0)
+        }
+    }
+
+    #[test]
+    fn a_retry_conflict_with_nothing_on_the_host_still_restores() {
+        let status = |s| Err(ApiError { status: Some(s), message: format!("HTTP {s}") });
+        // Re-protect 502, retry 409 (but the branch is absent), restore OK.
+        let api =
+            Scripted(std::cell::RefCell::new(vec![status(502), status(409), Ok(Value::Null)]));
+        let w = HostWrite {
+            method: "POST",
+            path: GL_PROTECT.into(),
+            body: Some(json!({"name": "main"})),
+            describe: "protect branch main".into(),
+            on_fail: Some("branch `main` is now UNPROTECTED".into()),
+            restore: Some(Restore {
+                body: json!({"name": "main"}),
+                restores: "the previous protection of `main` (push maintainer)".into(),
+                lost: Vec::new(),
+                check: GL_MAIN.into(),
+                subject: "branch `main`".into(),
+            }),
+        };
+        let e = apply_write(&w, &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(api.0.borrow().is_empty(), "all three sends were made");
+        assert!(e.contains("failed twice: HTTP 409"), "{e}");
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        assert!(e.contains("is now UNPROTECTED"), "{e}");
     }
 
     #[test]

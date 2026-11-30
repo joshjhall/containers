@@ -83,7 +83,8 @@ it creates the ruleset or approval rule.
   branch): created if absent. GitLab Free cannot edit access levels in place,
   so a push or merge access-level change unprotects the branch and then
   protects it again. If the second step fails with a 429 or 5xx, it is
-  retried once. If it still fails, stibbons restores the protection it read
+  retried once; a 409 on that retry while the branch shows as protected means
+  the first attempt landed, and apply carries on. If it still fails, stibbons restores the protection it read
   before the reset (role levels, `allow_force_push`, code-owner approval, the
   unprotect role) and the error lists what it restored and what it could not
   (user, group or deploy-key grants, and any list with no role level, where
