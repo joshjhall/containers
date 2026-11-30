@@ -148,6 +148,8 @@ pub fn missing(have: Librarian) -> Vec<Install> {
 pub trait ClaudeCli {
     /// Whether `claude` can be run at all.
     fn installed(&mut self) -> bool;
+    /// Whether an interactive session has a terminal (stdin and stdout).
+    fn terminal(&mut self) -> bool;
     /// What `claude` has of librarian.
     fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>>;
     /// Make one change. Only called after the user said yes.
@@ -172,6 +174,8 @@ pub enum Outcome {
     Declined,
     /// `claude` is not on PATH.
     ClaudeMissing,
+    /// No terminal for the interactive session.
+    NoTerminal,
     /// librarian is missing and the install was not confirmed.
     InstallDeclined,
     /// `claude` could not report what it has of librarian.
@@ -214,6 +218,14 @@ pub fn run(
         write!(out, "{prompt}")?;
         return Ok(Outcome::ClaudeMissing);
     }
+    // An interactive session on piped stdio would hang or exit at once, and
+    // installing for a session that cannot start is pointless.
+    if !cli.terminal() {
+        writeln!(out, "No terminal to run Claude Code in; skipping the handoff.")?;
+        writeln!(out, "Run `claude` in this repo from a terminal with this prompt:\n")?;
+        write!(out, "{prompt}")?;
+        return Ok(Outcome::NoTerminal);
+    }
 
     // The baseline is already written, so a `claude` that cannot answer the
     // probe ends the handoff with the manual steps, not a failed wizard.
@@ -234,7 +246,10 @@ pub fn run(
         let yes = if let Some(a) = asker {
             a.install(&steps)?
         } else {
-            writeln!(out, "librarian is not set up, and there is no terminal to confirm on.")?;
+            writeln!(
+                out,
+                "librarian is not set up, and --non-interactive means no one can confirm an install."
+            )?;
             false
         };
         if !yes {
@@ -301,6 +316,11 @@ impl ClaudeCli for SystemClaude {
     fn installed(&mut self) -> bool {
         self.bin = std::env::var_os("PATH").and_then(|p| find_on_path("claude", &p));
         self.bin.is_some()
+    }
+
+    fn terminal(&mut self) -> bool {
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
     }
 
     fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>> {
@@ -387,6 +407,8 @@ mod tests {
         have: Option<Librarian>,
         /// A call (`probe`, an install command, or `launch`) that fails.
         fail: Option<&'static str>,
+        /// Stdio is not a terminal.
+        no_tty: bool,
         calls: Vec<String>,
     }
 
@@ -401,6 +423,9 @@ mod tests {
     impl ClaudeCli for FakeClaude {
         fn installed(&mut self) -> bool {
             self.installed
+        }
+        fn terminal(&mut self) -> bool {
+            !self.no_tty
         }
         fn librarian(&mut self) -> Result<Librarian, Box<dyn std::error::Error>> {
             self.call("probe".into())?;
@@ -575,7 +600,7 @@ Wizard selections:
         let (o, out) = go(&mut cli, None, Some(true));
         assert_eq!(o, Outcome::InstallDeclined);
         assert_eq!(cli.calls, ["probe"]);
-        assert!(out.contains("no terminal to confirm on"), "{out}");
+        assert!(out.contains("no one can confirm an install"), "{out}");
     }
 
     fn run_err(cli: &mut FakeClaude, install: bool) -> String {
@@ -635,6 +660,38 @@ Wizard selections:
         assert_eq!(cli.calls, ["probe"]);
         assert!(out.contains("Could not check librarian in Claude Code: boom\n"), "{out}");
         assert!(out.contains("  claude plugin install dev-core@librarian\n"), "{out}");
+    }
+
+    #[test]
+    fn no_terminal_prints_the_prompt_and_touches_nothing() {
+        let mut cli =
+            FakeClaude { installed: true, have: Some(NONE), no_tty: true, ..Default::default() };
+        let (o, out) = go(&mut cli, None, Some(true));
+        assert_eq!(o, Outcome::NoTerminal);
+        assert!(cli.calls.is_empty(), "probed, installed or launched: {:?}", cli.calls);
+        assert!(out.contains("No terminal to run Claude Code in; skipping the handoff."), "{out}");
+        assert!(out.ends_with(&render_prompt(&sel())), "{out}");
+    }
+
+    /// The real probe turns a failing or garbled `claude` into an error, which
+    /// `run` reports as the manual steps.
+    #[test]
+    fn system_claude_probe_rejects_bad_output() {
+        use std::os::unix::fs::PermissionsExt;
+        for (body, want) in [
+            ("echo nope; exit 0", "printed unexpected output"),
+            ("echo denied >&2; exit 1", "failed: denied"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let stub = dir.path().join("claude");
+            std::fs::write(&stub, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let err = SystemClaude { bin: Some(stub) }.librarian().unwrap_err().to_string();
+            assert!(
+                err.starts_with("`claude plugin marketplace list --json` ") && err.contains(want),
+                "{body}: {err}"
+            );
+        }
     }
 
     #[test]

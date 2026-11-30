@@ -202,12 +202,15 @@ fn claude_absent_skips_the_handoff_and_exits_zero() {
     assert!(stdout.contains("/dev-core:repo-setup "), "manual prompt missing: {stdout}");
 }
 
-/// The launched session gets the exact rendered prompt, snapshot included.
+/// `--claude yes` without a terminal cannot host an interactive session, so
+/// `new` prints the exact prompt, snapshot included, instead of launching. It
+/// never probes, installs or launches, and it exits 0. The stub's probes print
+/// garbage, so a probe would show up as "Could not check librarian".
 #[test]
-fn librarian_present_launches_claude_with_the_exact_prompt() {
+fn no_terminal_prints_the_exact_prompt_instead_of_launching() {
     let tmp = shell_python_repo();
     let tools = tempfile::tempdir().unwrap();
-    let path = claude_path(tools.path(), Some((LIBRARIAN_MARKETPLACE, LIBRARIAN_PLUGIN)));
+    let path = claude_path(tools.path(), Some(("not json", "not json")));
     let out = new_with_claude(tmp.path(), &path, &["--claude", "yes"]);
     assert_ok(&out, "new --claude yes");
 
@@ -218,7 +221,10 @@ fn librarian_present_launches_claude_with_the_exact_prompt() {
         .expect("embedded render records a snapshot")
         .trim_matches(|c| c == '"' || c == '\'');
     let want = format!(
-        "/dev-core:repo-setup Tailor the repo baseline that `stibbons new` just rendered here \
+        "No terminal to run Claude Code in; skipping the handoff.\n\
+         Run `claude` in this repo from a terminal with this prompt:\n\
+         \n\
+         /dev-core:repo-setup Tailor the repo baseline that `stibbons new` just rendered here \
          to this project.\n\
          \n\
          Wizard selections:\n\
@@ -228,25 +234,11 @@ fn librarian_present_launches_claude_with_the_exact_prompt() {
          - Platform settings: not applied (skipped)\n\
          - Baseline snapshot: {snapshot}\n"
     );
-    let bin = Path::new(&path);
-    assert_eq!(fs::read_to_string(bin.join("prompt.txt")).unwrap(), want);
-    let calls = fs::read_to_string(bin.join("calls.log")).unwrap();
-    assert_eq!(calls, "launch\n", "only the launch, no installs");
-}
-
-/// Without a terminal there is no one to say yes, so nothing is installed and
-/// nothing is launched, even with `--claude yes`; the wizard still exits 0.
-#[test]
-fn librarian_missing_without_a_terminal_installs_nothing() {
-    let tmp = shell_python_repo();
-    let tools = tempfile::tempdir().unwrap();
-    let path = claude_path(tools.path(), Some(("[]", "[]")));
-    let out = new_with_claude(tmp.path(), &path, &["--claude", "yes"]);
-    assert_ok(&out, "new --claude yes, librarian missing");
     let stdout = stdout_of(&out);
-    assert!(stdout.contains("  claude plugin marketplace add joshjhall/librarian\n"), "{stdout}");
-    assert!(stdout.contains("  claude plugin install dev-core@librarian\n"), "{stdout}");
-    assert!(!Path::new(&path).join("calls.log").exists(), "claude was run beyond the probe");
+    assert!(stdout.ends_with(&format!("\n\n{want}")), "{stdout}");
+    let bin = Path::new(&path);
+    assert!(!bin.join("calls.log").exists(), "installed or launched without a terminal");
+    assert!(!bin.join("prompt.txt").exists(), "launched without a terminal");
 }
 
 /// No `--claude` and no terminal: the handoff never runs, so `claude` is
@@ -288,28 +280,4 @@ fn claude_no_leaves_claude_alone() {
     assert!(!stdout.contains("librarian"), "{stdout}");
     assert!(!Path::new(&path).join("calls.log").exists());
     assert!(!Path::new(&path).join("prompt.txt").exists());
-}
-
-/// A `claude` whose plugin probe prints garbage or fails ends the handoff
-/// with the manual steps. Nothing is installed or launched, and `new` still
-/// exits 0, because the baseline is already written.
-#[test]
-fn a_broken_probe_prints_the_manual_steps_and_exits_zero() {
-    for (marketplaces, label) in [("not json", "garbage"), ("[", "truncated")] {
-        let tmp = shell_python_repo();
-        let tools = tempfile::tempdir().unwrap();
-        let path = claude_path(tools.path(), Some((marketplaces, LIBRARIAN_PLUGIN)));
-        let out = new_with_claude(tmp.path(), &path, &["--claude", "yes"]);
-        assert_ok(&out, &format!("new --claude yes, {label} probe"));
-        let stdout = stdout_of(&out);
-        assert!(
-            stdout.contains("Could not check librarian in Claude Code: `claude plugin marketplace list --json` printed unexpected output"),
-            "{label}: {stdout}"
-        );
-        assert!(
-            stdout.contains("  claude plugin install dev-core@librarian\n"),
-            "{label}: {stdout}"
-        );
-        assert!(!Path::new(&path).join("calls.log").exists(), "{label}: ran more than the probe");
-    }
 }
