@@ -85,14 +85,20 @@ _run_after_setup() {
         /bin/bash -c "${prelude}${body}" </dev/null
 }
 
-# Commit in $PROJECT_ROOT; report rc and whether HEAD carries a gpgsig header.
+# Commit in the cwd; report rc and whether HEAD carries a gpgsig header. On
+# failure git's stderr is reported on one line as commit_err=|...| so a
+# mutation case can prove the failure came from the stub SIGNER (git relays its
+# "stub signer refused"), not from an unrelated breakage. After a successful
+# commit, also make an annotated tag so the tag.gpgsign half of the override
+# is exercised too.
 COMMIT_BODY='
     /usr/bin/echo seed >file.txt
     /usr/bin/git add file.txt
-    if /usr/bin/git commit -qm seed >/dev/null 2>&1; then
+    if err=$(/usr/bin/git commit -qm seed 2>&1 >/dev/null); then
         /usr/bin/echo "commit_rc=0"
     else
         /usr/bin/echo "commit_rc=fail"
+        /usr/bin/echo "commit_err=|$(/usr/bin/printf "%s" "$err" | /usr/bin/tr "\n" " ")|"
         exit 0
     fi
     obj=$(/usr/bin/git cat-file commit HEAD) || exit 9
@@ -100,6 +106,18 @@ COMMIT_BODY='
         /usr/bin/echo "gpgsig=present"
     else
         /usr/bin/echo "gpgsig=absent"
+    fi
+    if /usr/bin/git tag -a t1 -m t1 >/dev/null 2>&1; then
+        /usr/bin/echo "tag_rc=0"
+    else
+        /usr/bin/echo "tag_rc=fail"
+        exit 0
+    fi
+    tag=$(/usr/bin/git cat-file tag t1) || exit 9
+    if /usr/bin/grep -q "BEGIN SSH SIGNATURE" <<<"$tag"; then
+        /usr/bin/echo "tagsig=present"
+    else
+        /usr/bin/echo "tagsig=absent"
     fi
 '
 
@@ -146,6 +164,8 @@ test_commit_after_setup_is_unsigned() {
     assert_not_contains "$out" "hook_not_applied" "the hostile BASH_ENV hook must have applied"
     assert_contains "$out" "commit_rc=0" "scratch commit after setup() must succeed"
     assert_contains "$out" "gpgsig=absent" "scratch commit after setup() must be unsigned"
+    assert_contains "$out" "tag_rc=0" "annotated tag must succeed"
+    assert_contains "$out" "tagsig=absent" "annotated tag must be unsigned"
 }
 
 test_child_bash_commit_after_setup_is_unsigned() {
@@ -157,6 +177,8 @@ test_child_bash_commit_after_setup_is_unsigned() {
         "control: BASH_ENV must re-export GIT_CONFIG_COUNT in the child bash"
     assert_contains "$out" "commit_rc=0" "child-bash commit after setup() must succeed"
     assert_contains "$out" "gpgsig=absent" "child-bash commit after setup() must be unsigned"
+    assert_contains "$out" "tag_rc=0" "annotated tag must succeed"
+    assert_contains "$out" "tagsig=absent" "annotated tag must be unsigned"
 }
 
 test_teardown_reapplies_the_override() {
@@ -176,6 +198,8 @@ test_teardown_reapplies_the_override() {
         "teardown() must leave the signing-off override in place"
     assert_contains "$out" "commit_rc=0" "commit after teardown() must succeed"
     assert_contains "$out" "gpgsig=absent" "commit after teardown() must be unsigned"
+    assert_contains "$out" "tag_rc=0" "annotated tag must succeed"
+    assert_contains "$out" "tagsig=absent" "annotated tag must be unsigned"
 }
 
 # In-suite mutation checks: with the re-apply removed from a scratch copy of
@@ -189,6 +213,8 @@ test_mutation_in_process_commit_fails() {
     assert_contains "$out" "post_setup_params=||" "mutant setup() must leave no override"
     assert_contains "$out" "commit_rc=fail" \
         "without the re-apply the failing signer must break the in-process commit"
+    assert_contains "$out" "stub signer refused" \
+        "the commit must fail because the stub SIGNER refused, not for an unrelated reason"
 }
 
 test_mutation_child_bash_commit_fails() {
@@ -199,6 +225,8 @@ test_mutation_child_bash_commit_fails() {
     assert_contains "$out" "child_count=4" "control: BASH_ENV must re-export in the child"
     assert_contains "$out" "commit_rc=fail" \
         "without the re-apply the failing signer must break the child-bash commit"
+    assert_contains "$out" "stub signer refused" \
+        "the commit must fail because the stub SIGNER refused, not for an unrelated reason"
 }
 
 run_test test_setup_reapplies_only_the_override "setup() clears inherited git env but re-applies the signing override"
