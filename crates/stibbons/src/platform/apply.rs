@@ -162,9 +162,41 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::labels::Platform;
+    use crate::labels::{LabelDef, Platform};
     use crate::platform::test_fakes::{FakeApi, FakeLabels};
     use crate::platform::{Mode, Options, Restore, build_plan, load_specs, run};
+
+    #[test]
+    fn describe_names_each_action() {
+        let label = |name: &str| LabelDef {
+            name: name.into(),
+            color: "0E8A16".into(),
+            description: String::new(),
+        };
+        let api = Action::Api(HostWrite {
+            method: "PATCH",
+            path: "repos/{owner}/{repo}".into(),
+            body: None,
+            describe: "update repository settings".into(),
+            on_fail: None,
+            restore: None,
+        });
+        let update = Action::Label(LabelChange::Update {
+            desired: label("type/bug"),
+            color_changed: true,
+            desc_changed: false,
+        });
+        assert_eq!(describe(&api), "update repository settings");
+        assert_eq!(
+            describe(&Action::Label(LabelChange::Create(label("type/feature")))),
+            "create label type/feature"
+        );
+        assert_eq!(describe(&update), "update label type/bug");
+        assert_eq!(
+            describe(&Action::Label(LabelChange::Ok(label("effort/small")))),
+            "label effort/small unchanged"
+        );
+    }
 
     fn opts(host: Platform) -> Options {
         Options {
