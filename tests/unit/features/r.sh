@@ -1057,10 +1057,17 @@ test_cleanup_purges_r_base_dev() {
     assert_equals "yes" \
         "$(command grep -qx 'libcurl4-openssl-dev' <<<"$words" && echo yes || echo no)" \
         "production cleanup purges the -dev libs r-base-dev depends on"
-    # Runtime R must survive: nothing purged that R itself needs
-    assert_equals "no" \
-        "$(command grep -qxE 'r-base-core|r-recommended' <<<"$words" && echo yes || echo no)" \
-        "production cleanup keeps r-base-core and r-recommended"
+    # Runtime libs survive the cascade only because they are marked manual
+    # BEFORE the purge, and the orphan sweep runs AFTER it
+    local order
+    order=$(command awk '
+        /^apt-mark manual / && / libcurl4 / && / libssl3$/ {m = NR}
+        /^apt-get remove --purge -y / {p = NR}
+        /^apt-get autoremove -y$/ {a = NR}
+        END {print ((m && p && a && m < p && p < a) ? "ok" : "bad:" m "/" p "/" a)}
+    ' <<<"$out")
+    assert_equals "ok" "$order" \
+        "runtime libs marked manual, then purge, then autoremove"
     assert_equals "" "$(_run_cleanup false)" \
         "dev builds (CLEANUP_BUILD_DEPS=false) purge nothing"
     # The comment must match the image: no claim that r-base-dev is kept
