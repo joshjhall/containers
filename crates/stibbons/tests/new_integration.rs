@@ -289,3 +289,27 @@ fn claude_no_leaves_claude_alone() {
     assert!(!Path::new(&path).join("calls.log").exists());
     assert!(!Path::new(&path).join("prompt.txt").exists());
 }
+
+/// A `claude` whose plugin probe prints garbage or fails ends the handoff
+/// with the manual steps. Nothing is installed or launched, and `new` still
+/// exits 0, because the baseline is already written.
+#[test]
+fn a_broken_probe_prints_the_manual_steps_and_exits_zero() {
+    for (marketplaces, label) in [("not json", "garbage"), ("[", "truncated")] {
+        let tmp = shell_python_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let path = claude_path(tools.path(), Some((marketplaces, LIBRARIAN_PLUGIN)));
+        let out = new_with_claude(tmp.path(), &path, &["--claude", "yes"]);
+        assert_ok(&out, &format!("new --claude yes, {label} probe"));
+        let stdout = stdout_of(&out);
+        assert!(
+            stdout.contains("Could not check librarian in Claude Code: `claude plugin marketplace list --json` printed unexpected output"),
+            "{label}: {stdout}"
+        );
+        assert!(
+            stdout.contains("  claude plugin install dev-core@librarian\n"),
+            "{label}: {stdout}"
+        );
+        assert!(!Path::new(&path).join("calls.log").exists(), "{label}: ran more than the probe");
+    }
+}

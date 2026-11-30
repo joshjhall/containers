@@ -67,7 +67,8 @@ the platform pass failed, `new` exits with that error and skips this step.
    use by hand, and exits 0. A missing `claude` is not an error.
 1. If the librarian marketplace or the `dev-core@librarian` plugin is missing,
    `new` asks before it runs `claude plugin marketplace add joshjhall/librarian`
-   or `claude plugin install dev-core@librarian`. If you answer no, or there is
+   or `claude plugin install dev-core@librarian`. If the plugin is installed
+   but disabled, it asks before it runs `claude plugin enable dev-core@librarian`. If you answer no, or there is
    no terminal to ask on (even with `--claude yes`), `new` installs nothing,
    prints those commands, and exits 0 without launching.
 1. Otherwise `new` runs `claude` in the repo root. The session opens with
@@ -80,6 +81,7 @@ exits 0 without launching. `new` recognizes an existing librarian marketplace
 by its name, `librarian`, so a marketplace you registered from a local checkout
 or a pinned ref is used as-is. The starting prompt's wording is provisional
 until librarian's repo-setup skill documents its own (joshjhall/librarian#1267).
+That sync is tracked in #1848.
 
 ## Afterwards
 
