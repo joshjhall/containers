@@ -146,6 +146,8 @@ fn plan_protected_branch(
             "resetting the access levels of `{name}` unprotects it and then protects it \
              again; the branch is unprotected between those two calls"
         ));
+        let (reprotect, dropped_unprotect) = reprotect_body(create_body, &have);
+        extra_grants += dropped_unprotect;
         let dropped = if extra_grants > 0 {
             format!("; removes {extra_grants} user/group/deploy-key grant(s)")
         } else {
@@ -160,7 +162,7 @@ fn plan_protected_branch(
         plan.actions.push(Action::Api(HostWrite {
             method: "POST",
             path: PROTECTED.to_string(),
-            body: Some(create_body),
+            body: Some(reprotect),
             describe: format!("protect branch {name}"),
             on_fail: Some(format!(
                 "branch `{name}` is now UNPROTECTED (the previous step removed its protection); \
@@ -176,6 +178,23 @@ fn plan_protected_branch(
         );
     }
     Ok(())
+}
+
+/// The re-protect body after an access-level reset: the spec's settings plus
+/// the ones it does not manage (code-owner approval, the role allowed to
+/// unprotect), so the reset changes only what drifted. Per-principal unprotect
+/// grants cannot be re-sent on Free; their count is returned as removed.
+fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
+    if let Some(v) = have.get("code_owner_approval_required").filter(|v| v.is_boolean()) {
+        body["code_owner_approval_required"] = v.clone();
+    }
+    let unprotect = access_grants(have.get("unprotect_access_levels"));
+    if let Some(level) =
+        unprotect.iter().find_map(|g| LEVELS.iter().find(|(n, _)| n == g).map(|(_, l)| *l))
+    {
+        body["unprotect_access_level"] = json!(level);
+    }
+    (body, unprotect.iter().filter(|g| g.contains(' ')).count())
 }
 
 /// Every grant in an access-level list, sorted: a role level by name
@@ -453,6 +472,29 @@ mod tests {
             del.describe
         );
         assert!(p.warnings.iter().any(|w| w.contains("unprotected between")));
+    }
+
+    #[test]
+    fn reset_keeps_code_owner_approval_and_unprotect_role() {
+        let api = FakeApi::gitlab_converged();
+        api.edit("projects/:id/protected_branches/main", |b| {
+            b["push_access_levels"] = json!([{"access_level": 40}]);
+            b["code_owner_approval_required"] = json!(true);
+            b["unprotect_access_levels"] =
+                json!([{"access_level": 60}, {"access_level": 40, "group_id": 9}]);
+        });
+        let p = plan_for(&api);
+        let Action::Api(post) = &p.actions[1] else { panic!() };
+        let body = post.body.as_ref().unwrap();
+        assert_eq!(body["code_owner_approval_required"], true);
+        assert_eq!(body["unprotect_access_level"], 60);
+        assert_eq!(body["push_access_level"], 0);
+        let Action::Api(del) = &p.actions[0] else { panic!() };
+        assert!(
+            del.describe.contains("removes 1 user/group/deploy-key grant(s)"),
+            "{}",
+            del.describe
+        );
     }
 
     #[test]
