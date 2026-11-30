@@ -178,8 +178,16 @@ fn sync_replay_uses_injected_identity() {
 const COMMON_SRC: &str = include_str!("common/mod.rs");
 
 /// The cargo-provided env var holding the stibbons binary path. Split so this
-/// file, which the guard also scans, holds no literal equal to it. (The same
-/// split would slip past the guard; it catches drift, not deliberate evasion.)
+/// file, which the guard also scans, holds no literal equal to it.
+///
+/// The guard catches drift, not deliberate evasion. Known shapes it does
+/// **not** recognise (#1819):
+/// - this same `concat!` split (or any literal built at compile time);
+/// - `assert_cmd`'s `Command::cargo_bin("stibbons")` (not a dependency here);
+/// - a path assembled from `target/` (e.g. `CARGO_TARGET_DIR` + `debug/stibbons`).
+///
+/// Plain, raw, byte, C-string and their raw-form literals equal to it are all
+/// caught.
 const BIN_ENV: &str = concat!("CARGO_BIN_EXE_", "stibbons");
 /// The one function allowed to reference `stibbons_bin`.
 const BUILDER: &str = "hermetic_stibbons";
@@ -198,11 +206,13 @@ struct Scope {
     names_bin_path: bool,
 }
 
-/// Is `lit` the string literal `"CARGO_BIN_EXE_stibbons"` (plain or raw)?
-/// A longer literal that merely contains it (a test fixture) is not.
+/// Is `lit` the string literal `"CARGO_BIN_EXE_stibbons"` (plain, raw, byte,
+/// C, or their raw forms)? A longer literal that merely contains it (a test
+/// fixture) is not.
 fn is_bin_path_literal(lit: &Literal) -> bool {
     let repr = lit.to_string();
-    let repr = repr.strip_prefix('r').unwrap_or(&repr);
+    let repr = repr.strip_prefix(['b', 'c']).unwrap_or(&repr);
+    let repr = repr.strip_prefix('r').unwrap_or(repr);
     repr.trim_matches('#').trim_matches('"') == BIN_ENV
 }
 
@@ -460,6 +470,46 @@ fn routing_guard_rejects_bypasses() {
     ];
     for (label, src, is_common, want) in cases {
         match check_routing(&src, is_common) {
+            Ok(()) => panic!("guard accepted a bypass: {label}"),
+            Err(e) => assert!(e.contains(want), "{label}: wrong rejection: {e}"),
+        }
+    }
+}
+
+/// #1819: byte- and C-string spellings of the binary path are caught like
+/// plain and raw ones, and a source the tokenizer can't parse is an error,
+/// never a pass.
+#[test]
+fn routing_guard_rejects_prefixed_strings_and_unscannable_source() {
+    let cases = [
+        (
+            "byte string",
+            "fn bytes() -> &'static [u8] {\n    b\"CARGO_BIN_EXE_stibbons\"\n}\n",
+            "`bytes` names the stibbons binary",
+        ),
+        (
+            "raw byte string",
+            "const RAW: &[u8] = br#\"CARGO_BIN_EXE_stibbons\"#;\n",
+            "`<file scope>` names the stibbons binary",
+        ),
+        (
+            "C string",
+            "fn cstr() -> &'static CStr {\n    c\"CARGO_BIN_EXE_stibbons\"\n}\n",
+            "`cstr` names the stibbons binary",
+        ),
+        (
+            "raw C string",
+            "const RAW_C: &CStr = cr#\"CARGO_BIN_EXE_stibbons\"#;\n",
+            "`<file scope>` names the stibbons binary",
+        ),
+        (
+            "unbalanced delimiter",
+            "fn broken() {\n    Command::new(stibbons_bin(\n}\n",
+            "tokenize failed",
+        ),
+    ];
+    for (label, src, want) in cases {
+        match check_routing(src, false) {
             Ok(()) => panic!("guard accepted a bypass: {label}"),
             Err(e) => assert!(e.contains(want), "{label}: wrong rejection: {e}"),
         }
