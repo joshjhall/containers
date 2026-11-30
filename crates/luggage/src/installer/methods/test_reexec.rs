@@ -109,8 +109,15 @@ impl Drain {
         let shared = Arc::clone(&buf);
         thread::spawn(move || {
             let mut chunk = [0u8; 8192];
-            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
-                shared.lock().unwrap().extend_from_slice(&chunk[..n]);
+            // Retry an interrupted read as `read_to_end` does; stopping early
+            // would leave the child to block on a full pipe.
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => shared.lock().unwrap().extend_from_slice(&chunk[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
             }
             let _ = tx.send(());
         });
