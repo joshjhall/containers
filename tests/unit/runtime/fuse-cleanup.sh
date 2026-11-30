@@ -44,11 +44,32 @@ setup() {
 }
 
 teardown() {
+    # Reap any background holder a case left behind (#1815). A case that
+    # returns before its release_lock/release_open (e.g. a fail_test + return
+    # added between hold and release) would otherwise orphan `sleep 30` for its
+    # full lifetime. run_test calls teardown after any return, so this is the
+    # one place that always runs. The release helpers clear these globals, so a
+    # non-empty value here means the case never released.
+    reap_holder "${LOCK_HOLDER_PID:-}"
+    reap_holder "${HOLDER_PID:-}"
+    LOCK_HOLDER_PID=""
+    HOLDER_PID=""
     if [ -n "${TEST_TEMP_DIR:-}" ]; then
         command rm -rf "$TEST_TEMP_DIR"
     fi
     unset TEST_TEMP_DIR FUSE_CLEANUP_DISABLE FUSE_CLEANUP_ROOTS \
         FUSE_CLEANUP_FALLBACK_ROOT FUSE_CLEANUP_LOCK 2>/dev/null || true
+}
+
+# Kill a background holder and its children. The `sleep` inside each holder is
+# a CHILD that inherits the held fd, so it goes first (see release_lock). A no-op
+# for an empty or already-dead PID.
+reap_holder() {
+    local pid="${1:-}"
+    [ -n "$pid" ] || return 0
+    command pkill -P "$pid" 2>/dev/null || true
+    command kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
 }
 
 run_test_with_setup() {
@@ -431,9 +452,9 @@ hold_lock() {
 release_lock() {
     local pid="$1" lock="$2"
 
-    command pkill -P "$pid" 2>/dev/null || true
-    command kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    reap_holder "$pid"
+    # Released: teardown must not re-kill this PID, which may since be reused.
+    LOCK_HOLDER_PID=""
 
     local waited=0
     until flock -n "$lock" -c true 2>/dev/null; do
@@ -623,8 +644,15 @@ test_fallback_sweeps_while_default_lock_held() {
 
     local held_default="$TEST_TEMP_DIR/held-default.lock"
     local script_copy="$TEST_TEMP_DIR/fuse-cleanup-copy.sh"
-    command sed "s#/etc/container/lock/fuse-cleanup.lock#$held_default#" \
-        "$SOURCE_FILE" >"$script_copy"
+    # Pattern substitution, not sed: a sed replacement interpolating the path
+    # is corrupted by `#`, `&` or `\` in TEST_SCRATCH_BASE (#1815). Both
+    # operands are quoted, so they are literal — the quoted replacement also
+    # opts out of bash 5.2's patsub_replacement, where a bare `&` means "the
+    # match". $(<) drops trailing newlines; printf restores the final one.
+    local default_lock="/etc/container/lock/fuse-cleanup.lock" source_text
+    source_text=$(<"$SOURCE_FILE")
+    command printf '%s\n' "${source_text//"$default_lock"/"$held_default"}" \
+        >"$script_copy"
     if ! command grep -qF -- "$held_default" "$script_copy"; then
         fail_test "default lock path not found in $SOURCE_FILE — rewrite is a no-op"
         return
@@ -709,10 +737,8 @@ hold_open() {
 # The holder's `sleep` is a child that inherits fd 3, so kill it first (see
 # release_lock for the same trap).
 release_open() {
-    local pid="$1"
-    command pkill -P "$pid" 2>/dev/null || true
-    command kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    reap_holder "$1"
+    HOLDER_PID=""
 }
 
 test_skips_file_held_open() {
