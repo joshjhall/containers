@@ -198,7 +198,9 @@ fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
         .partition(|e| is_role_entry(e));
     // The raw level, not a name: any level the host reported is sent back
     // unchanged; with several role entries the most restrictive (highest) wins.
-    if let Some(level) = roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).max() {
+    // Same rule as the restore, so the two bodies agree.
+    let levels: Vec<u64> = roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
+    if let Some(level) = unprotect_level(&levels) {
         body["unprotect_access_level"] = json!(level);
     }
     (body, principals.len())
@@ -230,13 +232,12 @@ fn restore_body(name: &str, path: &str, have: &Value, planned: [u64; 2]) -> Rest
             roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
         levels.sort_unstable();
         levels.dedup();
-        // `no_access` is not a valid unprotect level: never send it there.
-        let candidates: Vec<u64> = if key == "unprotect_access_level" {
-            levels.iter().copied().filter(|l| *l != 0).collect()
+        let chosen = if key == "unprotect_access_level" {
+            unprotect_level(&levels)
         } else {
-            levels.clone()
+            most_restrictive(&levels)
         };
-        match most_restrictive(&candidates) {
+        match chosen {
             Some(l) => {
                 body[key] = json!(l);
                 restores.push(format!("{label} {}", level_name(l)));
@@ -288,6 +289,12 @@ fn restore_body(name: &str, path: &str, have: &Value, planned: [u64; 2]) -> Rest
             ("merge_access_levels".into(), planned[1]),
         ],
     }
+}
+
+/// The unprotect level to send for these role levels: the highest, skipping
+/// `no_access`, which GitLab rejects as an unprotect level.
+fn unprotect_level(levels: &[u64]) -> Option<u64> {
+    levels.iter().copied().filter(|l| *l != 0).max()
 }
 
 /// The most restrictive of these role levels: `no_access` if present, else
@@ -756,6 +763,14 @@ mod tests {
                 json!({"unprotect_access_levels": [{"access_level": 40}, {"access_level": 60}]}),
                 None,
                 Some(60),
+                0,
+            ),
+            // `no_access` is never sent as an unprotect level, alone or not.
+            (json!({"unprotect_access_levels": [{"access_level": 0}]}), None, None, 0),
+            (
+                json!({"unprotect_access_levels": [{"access_level": 0}, {"access_level": 40}]}),
+                None,
+                Some(40),
                 0,
             ),
             (

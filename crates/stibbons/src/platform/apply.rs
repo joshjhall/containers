@@ -75,7 +75,7 @@ fn apply_write(
                 let _ = writeln!(
                     err,
                     "warning: the retry was refused ({e}): the first attempt had landed and \
-                     {} is protected as planned; run `stibbons setup platform --check` to confirm",
+                     {} is protected at the planned access levels; run `stibbons setup platform --check` to confirm",
                     restore.subject
                 );
                 return Ok(());
@@ -95,7 +95,7 @@ fn apply_write(
         let _ = writeln!(
             err,
             "warning: {msg}\nwarning: the restore was refused ({e}): an earlier attempt had \
-             landed and {} is protected as planned; run `stibbons setup platform --check` to \
+             landed and {} is protected at the planned access levels; run `stibbons setup platform --check` to \
              confirm",
             restore.subject
         );
@@ -520,9 +520,11 @@ mod tests {
             "{err}"
         );
         assert_eq!(protect_posts(&api), 2);
+        assert!(err.contains("branch `main` is protected at the planned access levels"), "{err}");
         // The spec's protection stands; the restore did not replace it.
         let main = api.get(GL_MAIN).unwrap().unwrap();
         assert_eq!(main["push_access_levels"], json!([{"access_level": 0}]));
+        assert_eq!(main["merge_access_levels"], json!([{"access_level": 40}]));
     }
 
     #[test]
@@ -555,6 +557,8 @@ mod tests {
             "{e}"
         );
         assert!(!e.contains("restored the previous"), "{e}");
+        // Nothing landed, so there is no partial restore to qualify.
+        assert!(!e.contains("not restored:"), "{e}");
         assert!(e.contains("branch `main` is now UNPROTECTED"), "{e}");
         assert_eq!(api.get(GL_MAIN).unwrap(), None);
     }
@@ -715,6 +719,10 @@ mod tests {
         assert!(!e.contains("restored the previous"), "{e}");
         assert!(e.contains("could not re-read branch `main`: HTTP 502"), "{e}");
         assert!(e.contains("--check` to confirm its protection"), "{e}");
+        assert!(
+            e.contains("are not kept); not restored: 1 push user/group/deploy-key grant(s)"),
+            "{e}"
+        );
         assert!(!e.contains("UNPROTECTED"), "{e}");
     }
 
