@@ -2248,6 +2248,7 @@ dependencies = [
  "clap",
  "containers-common",
  "inquire",
+ "proc-macro2",
  "repo-baseline",
  "rustix",
  "serde",

@@ -9,11 +9,10 @@
 mod standards_common;
 
 use std::fs;
-use std::process::Command;
 
 use standards_common::{
-    accepted_keys, assert_ok, baseline_templates, copy_dir, shell_python_repo, standards,
-    stdout_of, stibbons_bin,
+    accepted_keys, assert_ok, baseline_templates, common, copy_dir, shell_python_repo, standards,
+    stdout_of,
 };
 
 #[test]
@@ -643,7 +642,8 @@ fn gitlab_check_detects_missing_gitlab_ci() {
 fn bare_setup_still_parses_label_sync_flags() {
     // Backward compat: `stibbons setup --help` lists both the subcommand and
     // the original label-sync flags.
-    let out = Command::new(stibbons_bin()).args(["setup", "--help"]).output().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = common::stibbons_cmd("setup", tmp.path()).arg("--help").output().unwrap();
     let help = stdout_of(&out);
     assert!(help.contains("standards"), "{help}");
     assert!(help.contains("--dry-run") && help.contains("--platform"), "{help}");
