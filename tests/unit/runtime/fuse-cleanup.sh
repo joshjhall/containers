@@ -460,11 +460,14 @@ release_lock() {
     until flock -n "$lock" -c true 2>/dev/null; do
         sleep 0.1
         waited=$((waited + 1))
-        [ "$waited" -gt 100 ] && break
+        if [ "$waited" -gt 100 ]; then
+            fail_test "Lock $lock still held 10s after release_lock"
+            return 1
+        fi
     done
-    # Explicit: a loop that iterated even once otherwise returns the false
-    # `[ ... ] && break` status, and pkill does not wait for the child to die,
-    # so under load the first probe can lose that race. A case ending in
+    # Explicit: pkill does not wait for the child to die, so under load the
+    # first probe can lose that race and the loop iterates — and a loop ending
+    # in `[ ... ] && break` returned that false status. A case ending in
     # release_lock then "returned 1 without recording a verdict" (#1815).
     return 0
 }
@@ -682,19 +685,68 @@ test_fallback_sweeps_while_default_lock_held() {
     release_lock "$holder" "$held_default"
 }
 
-# True if PID names a running (non-zombie) process. Reads the state field of
-# /proc/PID/stat (the token after "(comm) "); falls back to kill -0 without /proc.
-process_is_live() {
+# Identity of a running (non-zombie) process as "PID:STARTTIME", or nothing if
+# PID is gone or a zombie (`kill -0` succeeds on a zombie). The start time
+# (field 22 of /proc/PID/stat; fields count from after "(comm) ", so state is
+# field 3) makes a recycled PID compare unequal. An entry that exists but cannot
+# be read (hidepid, permissions) reports as live, so it can never fake a pass.
+# Without /proc, falls back to kill -0 with an empty start time.
+process_identity() {
     local pid="$1" stat
     if [ ! -d /proc/self ]; then
-        command kill -0 "$pid" 2>/dev/null
-        return
+        command kill -0 "$pid" 2>/dev/null && command printf '%s:\n' "$pid"
+        return 0
     fi
     # `read`, not $(<): under set -e a $(<) of a vanished /proc entry kills the
-    # whole suite even inside `|| return`; a failed `read` redirection does not.
-    { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || return 1
-    stat="${stat##*) }"
-    [ "${stat%% *}" != "Z" ]
+    # whole shell even inside `|| return`; a failed `read` redirection does not.
+    if ! { read -r stat <"/proc/$pid/stat"; } 2>/dev/null; then
+        [ -e "/proc/$pid" ] && command printf '%s:?\n' "$pid"
+        return 0
+    fi
+    local -a fields
+    read -r -a fields <<<"${stat##*) }"
+    [ "${fields[0]}" = "Z" ] || command printf '%s:%s\n' "$pid" "${fields[19]}"
+    return 0
+}
+
+# #1815: run teardown on a holder the case never released, and require the
+# holder and every child captured from it (the fd-inheriting `sleep`) to be
+# gone. Args: holder PID, label. Records the verdict.
+assert_teardown_reaps() {
+    local holder="$1" label="$2" pid id ids=""
+    for pid in "$holder" $(command pgrep -P "$holder" || true); do
+        id=$(process_identity "$pid")
+        [ -n "$id" ] && ids="$ids $id"
+    done
+    if [ -z "$ids" ]; then
+        LOCK_HOLDER_PID="" HOLDER_PID="" # already gone; nothing to re-kill
+        fail_test "Setup: $label holder $holder not running — leak not reproduced"
+        return 0
+    fi
+
+    teardown
+    setup # restore per-case state; run_test's own teardown runs after this
+
+    # Poll: a killed child is reparented and briefly lingers until reaped.
+    local alive waited=0
+    while :; do
+        alive=""
+        for id in $ids; do
+            [ "$(process_identity "${id%%:*}")" = "$id" ] && alive="$alive ${id%%:*}"
+        done
+        [ -z "$alive" ] && break
+        waited=$((waited + 1))
+        [ "$waited" -gt 50 ] && break
+        command sleep 0.1
+    done
+
+    # No reap on failure: these PIDs may since be recycled, and the holder's
+    # own `sleep 30` bounds the leak anyway.
+    if [ -n "$alive" ]; then
+        fail_test "teardown left unreleased $label holder(s) alive:$alive"
+    else
+        pass_test "teardown reaps a $label holder the case never released"
+    fi
 }
 
 test_fallback_sweeps_with_special_chars_in_path() {
@@ -709,51 +761,31 @@ test_fallback_sweeps_with_special_chars_in_path() {
     test_fallback_sweeps_while_default_lock_held
 }
 
-test_teardown_reaps_unreleased_holder() {
-    # #1815: a case that returns between hold_lock and release_lock must not
-    # orphan its holder. Reproduce that leak directly — hold, never release,
-    # run teardown — and require both the flock parent and its fd-inheriting
-    # child to be gone. Without the reap in teardown both outlive it by ~30s.
+test_teardown_reaps_unreleased_lock_holder() {
+    # A case returning between hold_lock and release_lock must not orphan the
+    # flock holder. Without the reap in teardown it outlives the case by ~30s.
     if ! command -v flock >/dev/null 2>&1; then
         skip_test "flock not available on this host"
-        return
+        return 0
     fi
-
-    local holder children
     hold_lock "$TEST_TEMP_DIR/leaked.lock"
-    holder="$LOCK_HOLDER_PID"
-    children=$(command pgrep -P "$holder" || true)
-    if [ -z "$children" ]; then
-        reap_holder "$holder"
-        LOCK_HOLDER_PID="" # reaped here; teardown must not re-kill a reused PID
-        fail_test "Setup: holder $holder has no child — leak not reproduced"
-        return
+    assert_teardown_reaps "$LOCK_HOLDER_PID" "hold_lock"
+}
+
+test_teardown_reaps_unreleased_open_holder() {
+    # Same for hold_open/release_open, which teardown reaps via HOLDER_PID.
+    if ! command -v fuser >/dev/null 2>&1; then
+        skip_test "fuser not installed; hold_open cannot confirm its holder"
+        return 0
     fi
-
-    teardown
-    setup # restore per-case state; run_test's own teardown runs after this
-
-    # A killed child is reparented and lingers as a zombie until PID 1 reaps
-    # it, and `kill -0` succeeds on a zombie — so count only live processes,
-    # and poll rather than check once.
-    local pid alive waited=0
-    while :; do
-        alive=""
-        for pid in "$holder" $children; do
-            process_is_live "$pid" && alive="$alive $pid"
-        done
-        [ -z "$alive" ] && break
-        waited=$((waited + 1))
-        [ "$waited" -gt 50 ] && break
-        command sleep 0.1
-    done
-
-    if [ -n "$alive" ]; then
-        for pid in $alive; do reap_holder "$pid"; done
-        fail_test "teardown left unreleased lock holder(s) alive:$alive"
-    else
-        pass_test "teardown reaps a lock holder the case never released"
+    local file="$TEST_TEMP_DIR/leaked-open"
+    : >"$file"
+    if ! hold_open "$file"; then
+        release_open "$HOLDER_PID"
+        fail_test "Setup: fuser never saw the background holder of $file"
+        return 0
     fi
+    assert_teardown_reaps "$HOLDER_PID" "hold_open"
 }
 
 test_default_lock_path_is_documented_one() {
@@ -930,7 +962,8 @@ run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queuein
 run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
 run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
 run_test_with_setup test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
-run_test_with_setup test_teardown_reaps_unreleased_holder "Teardown reaps an unreleased lock holder (#1815)"
+run_test_with_setup test_teardown_reaps_unreleased_lock_holder "Teardown reaps an unreleased lock holder (#1815)"
+run_test_with_setup test_teardown_reaps_unreleased_open_holder "Teardown reaps an unreleased open-file holder (#1815)"
 
 # Held-open skip and findmnt discovery (#976)
 run_test_with_setup test_skips_file_held_open "Skips a file a live process holds open (#976)"
