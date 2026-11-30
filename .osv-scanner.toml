@@ -66,3 +66,29 @@ reason = "rsa Marvin timing attack needs a secret-key operation; luggage only ve
 id = "RUSTSEC-2026-0387"
 ignoreUntil = 2027-04-30
 reason = "crypto-bigint 0.5 non-constant-time ops leak secret operands; luggage only verifies signatures with pinned public keys (pgp 0.21, tier 1, #1508)."
+
+# ---------------------------------------------------------------------------
+# curve25519-dalek 4.1.3 — via pgp 0.21 -> ed25519-dalek / x25519-dalek (#1799)
+# ---------------------------------------------------------------------------
+# RUSTSEC-2026-0620: an arithmetic bug in the AVX-512 (IFMA) backend makes
+# scalar multiplication on an attacker-chosen Edwards/Ristretto point return
+# a wrong result. Affects 1.1.0 through 5.0.0; fixed in 5.1.0.
+#
+# The bug can't be reached here. In 4.1.3 the AVX-512 backend is compiled
+# only under cfg(all(curve25519_dalek_backend = "simd", nightly))
+# (src/backend/mod.rs), and build.rs sets cfg(nightly) only when rustc is a
+# nightly build. Every CI workflow installs stable through
+# dtolnay/rust-toolchain, and local builds are stable too, so that code is not
+# in our binaries. Even if it were, luggage uses pgp only to verify signatures
+# against pinned public keys. For ed25519 the worst case is a valid signature
+# rejected as invalid, which fails closed.
+#
+# 5.1.0 is semver-incompatible with the 4.x line pgp 0.21 requires, so no
+# lockfile bump clears it. Mirrored in deny.toml and .cargo/audit.toml.
+# Drop all three entries when pgp moves to curve25519-dalek >= 5.1
+# (`cargo tree -i curve25519-dalek`).
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+ignoreUntil = 2027-02-28
+reason = "curve25519-dalek 4.x AVX-512 backend is nightly-only (cfg(nightly)); we build with stable rustc, and pgp 0.21 ed25519 verify fails closed. Drop when pgp moves to curve25519-dalek >= 5.1 (#1799)."

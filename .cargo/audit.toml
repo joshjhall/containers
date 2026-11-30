@@ -10,4 +10,5 @@
 ignore = [
   "RUSTSEC-2023-0071", # rsa Marvin timing attack needs a secret-key operation; luggage only verifies with public keys (pgp 0.21, tier 1, #1508)
   "RUSTSEC-2026-0387", # crypto-bigint 0.5 non-constant-time ops leak secret operands; luggage only verifies with public keys (pgp 0.21, tier 1, #1508)
+  "RUSTSEC-2026-0620", # curve25519-dalek 4.x AVX-512 backend is nightly-only; we build with stable rustc, and the ed25519 verify path fails closed (pgp 0.21, #1799)
 ]
