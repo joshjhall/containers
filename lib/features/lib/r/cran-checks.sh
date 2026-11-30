@@ -33,13 +33,18 @@ r_keyring_holds_only() {
 
 # r_madison_versions — read `apt-cache madison <pkg>` on stdin and print the
 # version column of CRAN rows only, one per line, with spaces stripped. A row
-# is CRAN's when its source column names a `<codename>-cran<N>/` suite;
+# is CRAN's when the suite token of its source column (the word after the
+# repository URL) is exactly `<codename>-cran<N>/`, so a `-cran40/` elsewhere,
+# e.g. in a mirror's URL path, does not count;
 # Debian main's own r-base-core (`trixie/main`) is dropped, so a version only
 # Debian publishes is never "published" and never offered as an alternative
 # (#1824). Lines without a source column (blank lines, "N: Unable to locate
 # package" notices) are dropped too.
 r_madison_versions() {
-    command awk -F'|' 'NF >= 3 && $3 ~ /-cran[0-9]+\// {gsub(/ /, "", $2); print $2}'
+    command awk -F'|' 'NF >= 3 && split($3, src, " ") >= 2 && src[2] ~ /^[a-z]+-cran[0-9]+\/$/ {
+        gsub(/ /, "", $2)
+        print $2
+    }'
 }
 
 # r_version_published VERSION AVAILABLE — succeed when the newline-separated

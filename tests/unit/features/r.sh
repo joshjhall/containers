@@ -366,12 +366,14 @@ test_madison_versions_parse() {
 }
 
 test_madison_versions_drops_non_cran_suites() {
-    # Only a `-cran<N>/` suite in the SOURCE column counts: not Debian main or
-    # backports, not "cran" in a host name, not "-cran" in the version column
+    # Only a `<codename>-cran<N>/` SUITE token counts: not Debian main or
+    # backports, not "cran" in a host name, not "-cran<N>/" in a mirror's URL
+    # path, not "-cran" in the version column
     local listing got
     listing=" r-base-core | 4.4.1-1 | http://deb.debian.org/debian trixie-backports/main amd64 Packages
  r-base-core | 4.4.2-1 | https://cran.example.org/debian trixie/main amd64 Packages
  r-base-core | 4.4.3-1~x-cran40/ | http://deb.debian.org/debian trixie/main amd64 Packages
+ r-base-core | 4.4.4-1 | http://mirror.example.org/debian-cran40/ trixie/main amd64 Packages
  r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
     got=$(bash -c 'source "$1"; printf "%s\n" "$2" | r_madison_versions' \
         _ "$CHECKS_FILE" "$listing")
@@ -442,11 +444,29 @@ test_cran_version_prefers_cran_over_debian_main() {
 }
 
 test_cran_version_highest_revision() {
-    local revs=" r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
- r-base-core | 4.5.3-2~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
- r-base-core | 4.5.30-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
-    assert_equals "4.5.3-2~trixiecran.0" "$(_cran_version 4.5.3 "$revs")" \
-        "the highest CRAN revision of 4.5.3 is chosen, and 4.5.30 never matches"
+    # Neither order may decide the answer: madison lists highest first, so a
+    # dropped `sort -V` would pick the first line in one order and the last in
+    # the other. -10 vs -9 also defeats a plain lexical sort.
+    local r9=" r-base-core | 4.5.3-9~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local r10=" r-base-core | 4.5.3-10~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    local r30=" r-base-core | 4.5.30-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "4.5.3-10~trixiecran.0" "$(_cran_version 4.5.3 "$r30"$'\n'"$r10"$'\n'"$r9")" \
+        "highest revision 4.5.3-10 chosen from a highest-first listing; 4.5.30 never matches"
+    assert_equals "4.5.3-10~trixiecran.0" "$(_cran_version 4.5.3 "$r9"$'\n'"$r10"$'\n'"$r30")" \
+        "highest revision 4.5.3-10 chosen from a lowest-first listing"
+}
+
+test_cran_version_near_miss() {
+    # Same anchor and literal-dot rules as r_version_published: 14.5.3-1 sorts
+    # above 4.5.3-1, so a lost `^` anchor would install the wrong R
+    local near=" r-base-core | 14.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4x5x3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages
+ r-base-core | 4.5.3.1-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+    assert_equals "fail" "$(_cran_version 4.5.3 "$near")" \
+        "4.5.3 resolves to none of 14.5.3-1, 4x5x3-1, 4.5.3.1-1"
+    assert_equals "4.5.3-1~trixiecran.0" "$(_cran_version 4.5.3 "$near
+ r-base-core | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages")" \
+        "with near misses present, 4.5.3 resolves to exactly 4.5.3-1~trixiecran.0"
 }
 
 test_cran_version_absent_fails() {
@@ -529,6 +549,7 @@ run_test test_pin_empty_madison_fails "Pin: empty madison fails"
 run_test test_pin_debian_main_only_fails "Pin: Debian-main-only 4.5.0 fails"
 run_test test_cran_version_prefers_cran_over_debian_main "CRAN version: CRAN wins over Debian main"
 run_test test_cran_version_highest_revision "CRAN version: highest revision chosen"
+run_test test_cran_version_near_miss "CRAN version: near-miss versions do not match 4.5.3"
 run_test test_cran_version_absent_fails "CRAN version: absent version fails"
 run_test test_installed_version_line "Installed R --version line matches pin"
 
