@@ -1,6 +1,7 @@
 ---
 name: cross-repo-harness-review
 description: How to run the ship-issue review harness on another repo's PR (e.g. containers-db) from a containers worktree, and how to prove the inline diff reached reviewers intact
+type: project
 metadata:
   type: project
 ---
