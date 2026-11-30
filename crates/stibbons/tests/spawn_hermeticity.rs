@@ -186,7 +186,8 @@ const COMMON_SRC: &str = include_str!("common/mod.rs");
 /// - `assert_cmd`'s `Command::cargo_bin("stibbons")` (not a dependency here);
 /// - a path assembled from `target/` (e.g. `CARGO_TARGET_DIR` + `debug/stibbons`).
 ///
-/// Plain, raw, byte and raw-byte literals equal to it are all caught.
+/// Plain, raw, byte, C-string and their raw-form literals equal to it are all
+/// caught.
 const BIN_ENV: &str = concat!("CARGO_BIN_EXE_", "stibbons");
 /// The one function allowed to reference `stibbons_bin`.
 const BUILDER: &str = "hermetic_stibbons";
@@ -205,12 +206,12 @@ struct Scope {
     names_bin_path: bool,
 }
 
-/// Is `lit` the string literal `"CARGO_BIN_EXE_stibbons"` (plain, raw, byte
-/// or raw byte)? A longer literal that merely contains it (a test fixture) is
-/// not.
+/// Is `lit` the string literal `"CARGO_BIN_EXE_stibbons"` (plain, raw, byte,
+/// C, or their raw forms)? A longer literal that merely contains it (a test
+/// fixture) is not.
 fn is_bin_path_literal(lit: &Literal) -> bool {
     let repr = lit.to_string();
-    let repr = repr.strip_prefix('b').unwrap_or(&repr);
+    let repr = repr.strip_prefix(['b', 'c']).unwrap_or(&repr);
     let repr = repr.strip_prefix('r').unwrap_or(repr);
     repr.trim_matches('#').trim_matches('"') == BIN_ENV
 }
@@ -475,10 +476,11 @@ fn routing_guard_rejects_bypasses() {
     }
 }
 
-/// #1819: byte-string spellings of the binary path are caught like plain and
-/// raw ones, and a source the tokenizer can't parse is an error, never a pass.
+/// #1819: byte- and C-string spellings of the binary path are caught like
+/// plain and raw ones, and a source the tokenizer can't parse is an error,
+/// never a pass.
 #[test]
-fn routing_guard_rejects_byte_strings_and_unscannable_source() {
+fn routing_guard_rejects_prefixed_strings_and_unscannable_source() {
     let cases = [
         (
             "byte string",
@@ -488,6 +490,16 @@ fn routing_guard_rejects_byte_strings_and_unscannable_source() {
         (
             "raw byte string",
             "const RAW: &[u8] = br#\"CARGO_BIN_EXE_stibbons\"#;\n",
+            "`<file scope>` names the stibbons binary",
+        ),
+        (
+            "C string",
+            "fn cstr() -> &'static CStr {\n    c\"CARGO_BIN_EXE_stibbons\"\n}\n",
+            "`cstr` names the stibbons binary",
+        ),
+        (
+            "raw C string",
+            "const RAW_C: &CStr = cr#\"CARGO_BIN_EXE_stibbons\"#;\n",
             "`<file scope>` names the stibbons binary",
         ),
         (
