@@ -25,6 +25,7 @@ pub struct FakeApi {
     writes: RefCell<Vec<(String, String)>>,
     fail_writes: RefCell<Option<u16>>,
     fail_gets: RefCell<BTreeMap<String, u16>>,
+    fail_sends: RefCell<BTreeMap<(String, String), (u16, usize)>>,
 }
 
 impl FakeApi {
@@ -119,6 +120,13 @@ impl FakeApi {
         *self.fail_writes.borrow_mut() = Some(status);
     }
 
+    /// Make the next `times` sends of `method path` fail with HTTP `status`.
+    pub fn fail_send_times(&self, method: &str, path: &str, status: u16, times: usize) {
+        self.fail_sends
+            .borrow_mut()
+            .insert((method.to_string(), path.to_string()), (status, times));
+    }
+
     /// Make `GET path` fail with HTTP `status`.
     pub fn fail_get_with(&self, path: &str, status: u16) {
         self.fail_gets.borrow_mut().insert(path.to_string(), status);
@@ -149,6 +157,13 @@ impl HostApi for FakeApi {
         self.writes.borrow_mut().push((method.to_string(), path.to_string()));
         if let Some(status) = *self.fail_writes.borrow() {
             return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
+        }
+        let key = (method.to_string(), path.to_string());
+        if let Some((status, left)) = self.fail_sends.borrow_mut().get_mut(&key)
+            && *left > 0
+        {
+            *left -= 1;
+            return Err(ApiError { status: Some(*status), message: format!("HTTP {status}") });
         }
         let body = body.cloned().unwrap_or(Value::Null);
         let mut state = self.state.borrow_mut();

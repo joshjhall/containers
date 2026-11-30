@@ -124,6 +124,20 @@ pub struct HostWrite {
     pub describe: String,
     /// Extra context appended when this write fails.
     pub on_fail: Option<String>,
+    /// How to put back what an earlier write in the plan removed, should this
+    /// write fail. A write that carries one is retried once before restoring.
+    pub restore: Option<Restore>,
+}
+
+/// A fallback write that restores the host state read during planning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restore {
+    /// Body for the same method and path as the failed write.
+    pub body: Value,
+    /// What the body restores, for the error message.
+    pub restores: String,
+    /// What it cannot restore (empty when the restore is complete).
+    pub lost: Vec<String>,
 }
 
 /// One write in apply order.
@@ -152,7 +166,14 @@ impl Plan {
     }
 
     fn write(&mut self, method: &'static str, path: String, body: Option<Value>, describe: String) {
-        self.actions.push(Action::Api(HostWrite { method, path, body, describe, on_fail: None }));
+        self.actions.push(Action::Api(HostWrite {
+            method,
+            path,
+            body,
+            describe,
+            on_fail: None,
+            restore: None,
+        }));
     }
 
     /// Number of drifted rows.
@@ -280,7 +301,7 @@ pub fn run(
             }
             writeln!(out)?;
             for action in &plan.actions {
-                apply(action, api, labels)?;
+                apply(action, api, labels, err)?;
                 writeln!(out, "  applied: {}", describe(action))?;
             }
             writeln!(out, "\nApplied {} write(s).", plan.actions.len())?;
@@ -304,12 +325,10 @@ fn apply(
     action: &Action,
     api: &dyn HostApi,
     labels: &dyn LabelBackend,
+    err: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match action {
-        Action::Api(w) => {
-            api.send(w.method, &w.path, w.body.as_ref())
-                .map_err(|e| write_error(api.program(), w, &e))?;
-        }
+        Action::Api(w) => apply_write(w, api, err)?,
         Action::Label(LabelChange::Create(l)) => labels.create(l)?,
         Action::Label(LabelChange::Update { desired, .. }) => labels.update(desired)?,
         Action::Label(LabelChange::Ok(_)) => {}
@@ -317,9 +336,56 @@ fn apply(
     Ok(())
 }
 
+/// Send one write. A write that carries a [`Restore`] is retried once; if the
+/// retry fails too, the restore is sent and the error says whether it worked.
+fn apply_write(
+    w: &HostWrite,
+    api: &dyn HostApi,
+    err: &mut dyn Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let send = || api.send(w.method, &w.path, w.body.as_ref());
+    let Err(first) = send() else {
+        return Ok(());
+    };
+    let Some(restore) = &w.restore else {
+        return Err(write_error(api.program(), w, &first).into());
+    };
+    writeln!(err, "warning: {} failed ({first}); retrying once", w.describe)?;
+    let Err(second) = send() else {
+        return Ok(());
+    };
+    let mut msg = format!("{} failed twice: {second}", w.describe);
+    push_403_hint(&mut msg, api.program(), &second);
+    match api.send(w.method, &w.path, Some(&restore.body)) {
+        Ok(_) => {
+            let _ = write!(msg, "\n  restored {}", restore.restores);
+            if !restore.lost.is_empty() {
+                let _ = write!(msg, "; not restored: {}", restore.lost.join(", "));
+            }
+            msg.push_str("\n  the drifted settings were not changed; fix the cause and re-run");
+        }
+        Err(e) => {
+            let _ = write!(msg, "\n  the restore also failed: {e}");
+            if let Some(note) = &w.on_fail {
+                let _ = write!(msg, "\n  {note}");
+            }
+        }
+    }
+    Err(msg.into())
+}
+
 /// A failed write as a message that says what to do about it.
 fn write_error(program: &str, w: &HostWrite, e: &ApiError) -> String {
     let mut msg = format!("{} failed: {e}", w.describe);
+    push_403_hint(&mut msg, program, e);
+    if let Some(note) = &w.on_fail {
+        let _ = write!(msg, "\n  {note}");
+    }
+    msg
+}
+
+/// Append what a 403 means for this host's token.
+fn push_403_hint(msg: &mut String, program: &str, e: &ApiError) {
     if e.status == Some(403) {
         msg.push_str(match program {
             "gh" => {
@@ -333,10 +399,6 @@ fn write_error(program: &str, w: &HostWrite, e: &ApiError) -> String {
             }
         });
     }
-    if let Some(note) = &w.on_fail {
-        let _ = write!(msg, "\n  {note}");
-    }
-    msg
 }
 
 /// Diff the platform label vocabulary against the host's labels.
@@ -595,6 +657,7 @@ mod tests {
             body: None,
             describe: "update repository settings".into(),
             on_fail: Some("note".into()),
+            restore: None,
         };
         let e = ApiError { status: Some(403), message: "HTTP 403".into() };
         let msg = write_error("gh", &w, &e);
@@ -687,6 +750,91 @@ mod tests {
         );
         let allowed = Options { allow_unverified: true, ..check };
         assert!(!run(&allowed, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap());
+    }
+
+    /// A GitLab project whose `main` protection lets maintainers push, beside a
+    /// user grant, so `--apply` must unprotect and re-protect it.
+    fn gitlab_push_drift() -> FakeApi {
+        let api = FakeApi::gitlab_converged();
+        api.edit(GL_MAIN, |b| {
+            b["push_access_levels"] =
+                json!([{"access_level": 40}, {"access_level": 30, "user_id": 7}]);
+        });
+        api
+    }
+
+    const GL_MAIN: &str = "projects/:id/protected_branches/main";
+    const GL_PROTECT: &str = "projects/:id/protected_branches";
+
+    fn gitlab_apply(api: &FakeApi) -> (Result<bool, String>, String) {
+        let o = Options { host: Platform::GitLab, ..opts(Mode::Apply) };
+        let mut err = Vec::new();
+        let r = run(&o, api, &FakeLabels::with(&[]), &mut Vec::new(), &mut err)
+            .map_err(|e| e.to_string());
+        (r, String::from_utf8(err).unwrap())
+    }
+
+    fn protect_posts(api: &FakeApi) -> usize {
+        api.writes().iter().filter(|(m, p)| m == "POST" && p == GL_PROTECT).count()
+    }
+
+    #[test]
+    fn a_failed_reprotect_is_retried_once() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 502, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(err.contains("protect branch main failed (HTTP 502); retrying once"), "{err}");
+        assert_eq!(protect_posts(&api), 2);
+        // The retry applied the spec: no access, so the branch converged.
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
+    }
+
+    #[test]
+    fn a_reprotect_failing_twice_restores_the_previous_protection() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 403, 2);
+        let (r, _) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert_eq!(protect_posts(&api), 3);
+        assert!(e.contains("protect branch main failed twice: HTTP 403"), "{e}");
+        assert!(e.contains("Maintainer role"), "{e}");
+        assert!(
+            e.contains(
+                "restored the previous protection of `main` (push maintainer, merge maintainer"
+            ),
+            "{e}"
+        );
+        assert!(e.contains("not restored: 1 push user/group/deploy-key grant(s)"), "{e}");
+        assert!(!e.contains("UNPROTECTED"), "{e}");
+        // The branch is protected again, at the levels read before the reset.
+        let main = api.get(GL_MAIN).unwrap().expect("main is protected");
+        assert_eq!(main["push_access_levels"][0]["access_level"], 40);
+        assert_eq!(main["merge_access_levels"][0]["access_level"], 40);
+    }
+
+    #[test]
+    fn a_failed_restore_keeps_the_unprotected_note() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 500, 3);
+        let (r, _) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert_eq!(protect_posts(&api), 3);
+        assert!(e.contains("the restore also failed: HTTP 500"), "{e}");
+        assert!(e.contains("branch `main` is now UNPROTECTED"), "{e}");
+        assert!(!e.contains("restored the previous"), "{e}");
+        assert_eq!(api.get(GL_MAIN).unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_write_without_a_restore_is_not_retried() {
+        let api = FakeApi::github_empty();
+        api.fail_send_times("PATCH", "repos/{owner}/{repo}", 502, 1);
+        let e =
+            run(&opts(Mode::Apply), &api, &FakeLabels::with(&[]), &mut Vec::new(), &mut Vec::new())
+                .unwrap_err();
+        assert!(e.to_string().contains("failed: HTTP 502"), "{e}");
+        assert_eq!(api.writes().iter().filter(|(m, _)| m == "PATCH").count(), 1);
     }
 
     #[test]
