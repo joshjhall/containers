@@ -30,7 +30,9 @@ FRAMEWORK_SH="$SCRIPT_DIR/../../framework.sh"
 # copy of the helper without touching the tracked file.
 FS_HEALTH_HELPER="${SIGNING_TEST_FS_HEALTH_HELPER:-$SCRIPT_DIR/../../framework/helpers/workspace-fs-health.sh}"
 
-NOSIGN="'commit.gpgsign'='false' 'tag.gpgsign'='false'"
+# The framework's own override constant (readonly, in scope after sourcing
+# framework.sh) — not a hand copy, so the exact-match checks cannot drift.
+NOSIGN="$TF_GIT_NOSIGN_PARAMS"
 
 _prepare_hostile() {
     command mkdir -p "$TEST_TEMP_DIR/bin" "$TEST_TEMP_DIR/home"
@@ -164,10 +166,16 @@ test_teardown_reapplies_the_override() {
         teardown
         /usr/bin/echo "post_teardown_count=${GIT_CONFIG_COUNT:-unset}"
         /usr/bin/echo "post_teardown_params=|${GIT_CONFIG_PARAMETERS:-}|"
-    ')
+        # teardown() removed the fixture repo; commit in a fresh one so the
+        # override is proven effective, not merely present as a string.
+        /usr/bin/git init -q "$HOME/after-teardown" && cd "$HOME/after-teardown" || exit 9
+        /usr/bin/git config user.email t@example.com && /usr/bin/git config user.name T
+    '"$COMMIT_BODY")
     assert_contains "$out" "post_teardown_count=unset" "teardown() must still clear GIT_CONFIG_COUNT"
     assert_contains "$out" "post_teardown_params=|$NOSIGN|" \
         "teardown() must leave the signing-off override in place"
+    assert_contains "$out" "commit_rc=0" "commit after teardown() must succeed"
+    assert_contains "$out" "gpgsig=absent" "commit after teardown() must be unsigned"
 }
 
 # In-suite mutation checks: with the re-apply removed from a scratch copy of
