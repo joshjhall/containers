@@ -4,6 +4,8 @@
 //! Approval rules and push rules are paid-tier features: a 403/404 reading them
 //! is a warning ("unavailable on this GitLab tier"), not drift.
 
+use std::fmt::Write as _;
+
 use serde_json::{Map, Value, json};
 
 use super::api::HostApi;
@@ -147,13 +149,8 @@ fn plan_protected_branch(
              again; the branch is unprotected between those two calls"
         ));
         let restore = restore_body(&name, &path, &have, [push, merge]);
-        let (reprotect, dropped_unprotect) = reprotect_body(create_body, &have);
-        extra_grants += dropped_unprotect;
-        let dropped = if extra_grants > 0 {
-            format!("; removes {extra_grants} user/group/deploy-key grant(s)")
-        } else {
-            String::new()
-        };
+        let (reprotect, dropped_unprotect, dropped_roles) = reprotect_body(create_body, &have);
+        let dropped = removal_note(extra_grants + dropped_unprotect, dropped_roles);
         plan.write(
             "DELETE",
             path,
@@ -182,11 +179,24 @@ fn plan_protected_branch(
     Ok(())
 }
 
+/// What the access-level reset removes, for the unprotect step's description.
+fn removal_note(grants: usize, roles: usize) -> String {
+    let mut note = String::new();
+    if grants > 0 {
+        let _ = write!(note, "; removes {grants} user/group/deploy-key grant(s)");
+    }
+    if roles > 0 {
+        let _ = write!(note, "; drops {roles} unprotect role level(s) it cannot send back");
+    }
+    note
+}
+
 /// The re-protect body after an access-level reset: the spec's settings plus
 /// the ones it does not manage (code-owner approval, the role allowed to
-/// unprotect), so the reset changes only what drifted. Per-principal unprotect
-/// grants cannot be re-sent on Free; their count is returned as removed.
-fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
+/// unprotect), so the reset changes only what drifted. Only one unprotect role
+/// level can be sent, and no per-principal grant on Free: also returns how many
+/// grants, and how many other unprotect role levels, the reset removes.
+fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize, usize) {
     if let Some(v) = have.get("code_owner_approval_required").filter(|v| v.is_boolean()) {
         body["code_owner_approval_required"] = v.clone();
     }
@@ -199,11 +209,15 @@ fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
     // The raw level, not a name: any level the host reported is sent back
     // unchanged; with several role entries the most restrictive (highest) wins.
     // Same rule as the restore, so the two bodies agree.
-    let levels: Vec<u64> = roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
-    if let Some(level) = unprotect_level(&levels) {
+    let mut levels: Vec<u64> =
+        roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    let chosen = unprotect_level(&levels);
+    if let Some(level) = chosen {
         body["unprotect_access_level"] = json!(level);
     }
-    (body, principals.len())
+    (body, principals.len(), levels.len() - usize::from(chosen.is_some()))
 }
 
 /// The protect body that puts back the protection `have` described, for when
@@ -606,6 +620,30 @@ mod tests {
             "{}",
             del.describe
         );
+        assert!(!del.describe.contains("drops"), "{}", del.describe);
+    }
+
+    #[test]
+    fn the_unprotect_step_names_the_unprotect_role_levels_it_drops() {
+        let api = FakeApi::gitlab_converged();
+        api.edit("projects/:id/protected_branches/main", |b| {
+            b["push_access_levels"] = json!([{"access_level": 40}]);
+            b["unprotect_access_levels"] = json!([{"access_level": 40}, {"access_level": 60}]);
+        });
+        let p = plan_for(&api);
+        let Action::Api(post) = &p.actions[1] else { panic!() };
+        assert_eq!(post.body.as_ref().unwrap()["unprotect_access_level"], 60);
+        let Action::Api(del) = &p.actions[0] else { panic!() };
+        assert_eq!(
+            del.describe,
+            "unprotect branch main (to reset access levels; \
+             drops 1 unprotect role level(s) it cannot send back)"
+        );
+        assert_eq!(
+            removal_note(2, 1),
+            "; removes 2 user/group/deploy-key grant(s); drops 1 unprotect role level(s) it cannot send back"
+        );
+        assert_eq!(removal_note(0, 0), "");
     }
 
     const MAIN: &str = "projects/:id/protected_branches/main";
@@ -782,7 +820,7 @@ mod tests {
             ),
         ];
         for (have, owner, level, dropped) in cases {
-            let (body, n) = reprotect_body(base.clone(), &have);
+            let (body, n, roles) = reprotect_body(base.clone(), &have);
             assert_eq!(
                 body.get("code_owner_approval_required").and_then(Value::as_bool),
                 owner,
@@ -790,6 +828,12 @@ mod tests {
             );
             assert_eq!(body.get("unprotect_access_level").and_then(Value::as_u64), level, "{have}");
             assert_eq!(n, dropped, "{have}");
+            // Every role level but the one sent is dropped.
+            let sent = usize::from(level.is_some());
+            let listed = have["unprotect_access_levels"]
+                .as_array()
+                .map_or(0, |a| a.iter().filter(|e| is_role_entry(e)).count());
+            assert_eq!(roles, listed - sent, "{have}");
             assert_eq!(body["push_access_level"], 0, "spec fields survive: {have}");
         }
     }

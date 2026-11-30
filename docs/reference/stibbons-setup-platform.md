@@ -104,7 +104,8 @@ it creates the ruleset or approval rule.
   is a plain `PATCH`.
   Every grant counts, not just the role level: a user, group or deploy-key
   grant beside `no_access` is drift. The access-level reset removes it, and
-  the apply log says how many grants it removed. Settings the spec does not
+  the apply log says how many grants it removed, and how many extra
+  unprotect role levels it dropped (only the highest is sent back). Settings the spec does not
   manage (code-owner approval, the role allowed to unprotect) are carried
   across the reset. Every mode warns before that
   reset that the branch is briefly unprotected.

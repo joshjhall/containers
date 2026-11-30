@@ -84,7 +84,6 @@ fn apply_write(
         }
     }
     let mut msg = format!("{} {failed}: {last}", w.describe);
-    push_403_hint(&mut msg, api.program(), &last);
     let restored = api.send(w.method, &w.path, Some(&restore.body));
     // The same rule after the restore: a status-less failure, or a 5xx, may
     // have landed, and the restore then conflicts with it.
@@ -101,6 +100,8 @@ fn apply_write(
         );
         return Ok(());
     }
+    // Only now: a write that landed had the permission the hint says it lacks.
+    push_403_hint(&mut msg, api.program(), &last);
     // A failed call may still have landed (a timeout, a 5xx after the write),
     // so report what the host shows, not what the calls implied.
     let reread = api.get(&restore.check);
@@ -525,6 +526,20 @@ mod tests {
         let main = api.get(GL_MAIN).unwrap().unwrap();
         assert_eq!(main["push_access_levels"], json!([{"access_level": 0}]));
         assert_eq!(main["merge_access_levels"], json!([{"access_level": 40}]));
+    }
+
+    #[test]
+    fn a_landed_403_carries_no_permission_hint() {
+        // A 403 whose write landed anyway: the restore conflicts with it.
+        let api = Scripted::new(
+            vec![Err(http(403)), Err(http(409))],
+            Ok(Some(main_with(&json!([{"access_level": 0}]), &json!([{"access_level": 40}])))),
+        );
+        let mut err = Vec::new();
+        apply_write(&reprotect_main(), &api, &mut err).unwrap();
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains("an earlier attempt had landed"), "{err}");
+        assert!(!err.contains("lacks permission"), "{err}");
     }
 
     #[test]
