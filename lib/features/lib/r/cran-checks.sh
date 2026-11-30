@@ -16,9 +16,10 @@
 
 # r_primary_fingerprints — read `gpg --show-keys --with-colons` on stdin and
 # print one primary-key fingerprint per line. Only an fpr record directly
-# after a `pub` record counts; subkey fingerprints (after `sub`) are skipped.
+# after a `pub` record counts: any other record (uid, sub, ...) clears the
+# flag, so a subkey fingerprint is never read as a primary one.
 r_primary_fingerprints() {
-    command awk -F: '$1 == "pub" {want = 1; next} $1 == "fpr" && want {print $10; want = 0}'
+    command awk -F: '$1 == "pub" {want = 1; next} $1 == "fpr" && want {print $10} {want = 0}'
 }
 
 # r_keyring_holds_only EXPECTED FINGERPRINTS — succeed only when the

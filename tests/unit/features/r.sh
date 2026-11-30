@@ -217,6 +217,15 @@ test_r_sh_guards_exit_nonzero() {
         assert_equals "ok" "$verdict" \
             "r.sh fails closed on ${fn}: one 'if ! ${fn} ...; then ... exit 1 ... fi' block"
     done
+    # The R --version capture itself: a failing R must exit 1, not fall through
+    verdict=$(command awk '
+        /^_r_version_line=\$\(\/usr\/local\/bin\/R --version 2>&1\) \|\| \{$/ {inblk = 1; next}
+        inblk && /^[[:space:]]+exit 1$/ {found = 1}
+        inblk && /^\}$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+        END {print ((blocks == 1 && ok == 1) ? "ok" : "bad:" blocks "/" ok)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh exits 1 when R --version itself fails"
 }
 
 test_r_sh_cran_key_fingerprint() {
@@ -266,6 +275,15 @@ test_keyring_subkey_only_fails() {
         "${OTHER_FPR: -16}" "$OTHER_FPR" "${CRAN_FPR: -16}" "$CRAN_FPR")
     assert_equals "fail" "$(_keyring_verdict "$block")" \
         "CRAN fingerprint as a subkey of another primary key fails"
+}
+
+test_keyring_fpr_not_directly_after_pub_fails() {
+    # A pub with no fpr of its own must not adopt a later subkey's fpr
+    local block
+    block=$(printf 'pub:-:4096:1:%s:1:::-:::scSC:\nsub:-:4096:1:%s:1::::::e:\nfpr:::::::::%s:\n' \
+        "${CRAN_FPR: -16}" "${CRAN_FPR: -16}" "$CRAN_FPR")
+    assert_equals "fail" "$(_keyring_verdict "$block")" \
+        "fpr after a sub (not directly after pub) is not a primary fingerprint"
 }
 
 test_empty_expected_never_matches() {
@@ -396,6 +414,7 @@ run_test test_keyring_extra_key_fails "Keyring: CRAN key plus extra key fails"
 run_test test_keyring_duplicate_key_fails "Keyring: CRAN key listed twice fails"
 run_test test_keyring_empty_fails "Keyring: empty keyring fails"
 run_test test_keyring_subkey_only_fails "Keyring: CRAN fingerprint as subkey only fails"
+run_test test_keyring_fpr_not_directly_after_pub_fails "Keyring: fpr not directly after pub is ignored"
 run_test test_empty_expected_never_matches "Empty expected value never passes a guard"
 run_test test_madison_versions_parse "Madison: version column parse"
 run_test test_pin_present_passes "Pin: 4.5.3 published passes"
