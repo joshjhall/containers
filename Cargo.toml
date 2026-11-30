@@ -21,7 +21,7 @@ luggage = { path = "crates/luggage" }
 # IS the snapshot pin: a full containers-db commit SHA, never a branch or tag.
 # Move it by editing the rev and running `cargo update -p repo-baseline`;
 # stibbons' build.rs refuses a Cargo.lock entry that disagrees with it.
-repo-baseline = { git = "https://github.com/joshjhall/containers-db", rev = "3f95d004d593b288ba63eb515cb0606810bbee95" }
+repo-baseline = { git = "https://github.com/joshjhall/containers-db", rev = "b22a958e1af872fb85356af3d8bb66356cecb286" }
 
 # Shared dependencies
 clap = { version = "4", features = ["derive"] }

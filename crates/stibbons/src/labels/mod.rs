@@ -10,10 +10,10 @@
 //! [`platform`] (detect), [`plan`] (diff) are pure; [`backend`] wraps the
 //! `gh`/`glab` CLIs behind a trait. This module wires them together.
 
-mod backend;
-mod exec;
+pub mod backend;
+pub mod exec;
 mod metadata;
-mod plan;
+pub mod plan;
 mod platform;
 
 use std::path::PathBuf;
@@ -21,6 +21,8 @@ use std::path::PathBuf;
 use backend::{GithubCli, GitlabCli, LabelBackend};
 use plan::{LabelChange, count};
 
+pub use metadata::LabelDef;
+use metadata::canon_color;
 pub use platform::Platform;
 
 /// Options for a `labels sync` (also used by `setup`).
@@ -123,13 +125,41 @@ pub fn run_sync(opts: &SyncOptions) -> Result<(), Box<dyn std::error::Error>> {
         println!("No label definitions found in {} skill dir(s). Nothing to sync.", roots.len());
         return Ok(());
     }
+    let mut desired = agg.labels;
+    let overridden =
+        apply_platform_precedence(&mut desired, &crate::platform::spec::platform_labels()?);
+    if overridden > 0 {
+        println!(
+            "{overridden} label(s) take color/description from the platform spec (labels.yml)."
+        );
+    }
 
     // 3. Pick a backend and reconcile through the backend-agnostic core.
     let backend: Box<dyn LabelBackend> = match platform {
         Platform::GitHub => Box::new(GithubCli),
         Platform::GitLab => Box::new(GitlabCli),
     };
-    reconcile(backend.as_ref(), &agg.labels, platform, agg.source_files, opts.dry_run)
+    reconcile(backend.as_ref(), &desired, platform, agg.source_files, opts.dry_run)
+}
+
+/// The platform vocabulary (`labels.yml`) wins on a shared name: a label both
+/// define takes the spec's color and description, so `labels sync` and
+/// `setup platform` never fight over it. Labels only the spec defines are not
+/// added here — `setup platform` owns those. Returns how many were overridden.
+fn apply_platform_precedence(labels: &mut [LabelDef], platform: &[LabelDef]) -> usize {
+    let mut n = 0;
+    for label in labels.iter_mut() {
+        if let Some(p) = platform.iter().find(|p| p.name == label.name) {
+            if canon_color(&p.color) != canon_color(&label.color)
+                || p.description != label.description
+            {
+                n += 1;
+            }
+            label.color.clone_from(&p.color);
+            label.description.clone_from(&p.description);
+        }
+    }
+    n
 }
 
 /// Backend-agnostic reconcile: fetch remote labels, diff against `desired`,
@@ -325,6 +355,22 @@ mod tests {
 
         assert_eq!(*backend.created.borrow(), vec!["status/on-hold"]);
         assert_eq!(*backend.updated.borrow(), vec!["severity/high"]);
+    }
+
+    #[test]
+    fn platform_labels_win_on_shared_names_only() {
+        let mut labels = vec![
+            label("status/blocked", "000000", "skill wording"),
+            label("skill/only", "111111", "kept"),
+        ];
+        let platform = vec![
+            label("status/blocked", "E99695", "Waiting on an unresolved dependency"),
+            label("type/bug", "D73A4A", "not added"),
+        ];
+        assert_eq!(apply_platform_precedence(&mut labels, &platform), 1);
+        assert_eq!(labels[0], platform[0]);
+        assert_eq!(labels[1], label("skill/only", "111111", "kept"));
+        assert_eq!(labels.len(), 2);
     }
 
     #[test]

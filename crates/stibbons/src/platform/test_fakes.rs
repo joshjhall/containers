@@ -1,0 +1,245 @@
+//! In-memory stand-ins for the host API and the label backend.
+//!
+//! [`FakeApi`] models just enough REST behavior (create, merge-update,
+//! replace, delete) that applying a plan to it converges: a second plan
+//! against the same fake must come back clean.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+use super::api::{ApiError, HostApi};
+use super::encode_segment;
+use crate::labels::LabelDef;
+use crate::labels::backend::LabelBackend;
+
+const RULESETS: &str = "repos/{owner}/{repo}/rulesets";
+const RULESET_LIST: &str = "repos/{owner}/{repo}/rulesets?per_page=100";
+
+/// A fake REST host.
+#[derive(Default)]
+pub struct FakeApi {
+    program: &'static str,
+    state: RefCell<BTreeMap<String, Value>>,
+    writes: RefCell<Vec<(String, String)>>,
+    fail_writes: RefCell<Option<u16>>,
+    fail_gets: RefCell<BTreeMap<String, u16>>,
+}
+
+impl FakeApi {
+    fn with(program: &'static str, entries: &[(&str, Value)]) -> Self {
+        let api = Self { program, ..Self::default() };
+        for (k, v) in entries {
+            api.state.borrow_mut().insert((*k).to_string(), v.clone());
+        }
+        api
+    }
+
+    /// A GitHub repo with permissive merge settings and no rulesets.
+    pub fn github_empty() -> Self {
+        Self::with(
+            "gh",
+            &[
+                (
+                    "repos/{owner}/{repo}",
+                    json!({"allow_squash_merge": true, "allow_merge_commit": true,
+                           "allow_rebase_merge": true, "delete_branch_on_merge": false}),
+                ),
+                (RULESET_LIST, json!([])),
+            ],
+        )
+    }
+
+    /// A GitLab project with a `main` default branch, nothing protected and no
+    /// approval rules.
+    pub fn gitlab_empty() -> Self {
+        Self::with(
+            "glab",
+            &[
+                ("projects/:id", json!({"default_branch": "main", "merge_method": "merge"})),
+                ("projects/:id/approval_rules", json!([])),
+            ],
+        )
+    }
+
+    fn converge(self, host: crate::labels::Platform) -> Self {
+        let (settings, _) = super::load_specs(host).unwrap();
+        let mut plan = super::Plan::default();
+        match host {
+            crate::labels::Platform::GitHub => {
+                super::github::plan(&settings, &self, std::path::Path::new("/x"), &mut plan)
+                    .unwrap();
+            }
+            crate::labels::Platform::GitLab => {
+                super::gitlab::plan(&settings, &self, &mut plan).unwrap();
+            }
+        }
+        for action in plan.actions {
+            if let super::Action::Api(w) = action {
+                self.send(w.method, &w.path, w.body.as_ref()).unwrap();
+            }
+        }
+        self.clear_writes();
+        self
+    }
+
+    /// [`Self::github_empty`] with the spec applied.
+    pub fn github_converged() -> Self {
+        Self::github_empty().converge(crate::labels::Platform::GitHub)
+    }
+
+    /// [`Self::gitlab_empty`] with the spec applied.
+    pub fn gitlab_converged() -> Self {
+        Self::gitlab_empty().converge(crate::labels::Platform::GitLab)
+    }
+
+    /// Mutate the stored resource at `path`.
+    pub fn edit(&self, path: &str, f: impl FnOnce(&mut Value)) {
+        f(self.state.borrow_mut().get_mut(path).unwrap_or_else(|| panic!("no {path}")));
+    }
+
+    /// Writes issued so far, as `(method, path)`.
+    pub fn writes(&self) -> Vec<(String, String)> {
+        self.writes.borrow().clone()
+    }
+
+    /// Forget the write log.
+    pub fn clear_writes(&self) {
+        self.writes.borrow_mut().clear();
+    }
+
+    /// Make every write fail with HTTP `status`.
+    pub fn fail_writes_with(&self, status: u16) {
+        *self.fail_writes.borrow_mut() = Some(status);
+    }
+
+    /// Make `GET path` fail with HTTP `status`.
+    pub fn fail_get_with(&self, path: &str, status: u16) {
+        self.fail_gets.borrow_mut().insert(path.to_string(), status);
+    }
+}
+
+fn merge(into: &mut Value, body: &Value) {
+    if let (Some(dst), Some(src)) = (into.as_object_mut(), body.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+impl HostApi for FakeApi {
+    fn program(&self) -> &str {
+        self.program
+    }
+
+    fn get(&self, path: &str) -> Result<Option<Value>, ApiError> {
+        if let Some(status) = self.fail_gets.borrow().get(path) {
+            return Err(ApiError { status: Some(*status), message: format!("HTTP {status}") });
+        }
+        Ok(self.state.borrow().get(path).cloned())
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
+        self.writes.borrow_mut().push((method.to_string(), path.to_string()));
+        if let Some(status) = *self.fail_writes.borrow() {
+            return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
+        }
+        let body = body.cloned().unwrap_or(Value::Null);
+        let mut state = self.state.borrow_mut();
+        match (method, path) {
+            ("POST", RULESETS) => {
+                let mut rs = body;
+                rs["id"] = json!(1);
+                let summary = json!({"id": 1, "name": rs["name"], "source_type": "Repository"});
+                state.insert(format!("{RULESETS}/1"), rs);
+                state.get_mut(RULESET_LIST).unwrap().as_array_mut().unwrap().push(summary);
+            }
+            ("PUT", p) if p.starts_with(RULESETS) => {
+                let mut rs = body;
+                rs["id"] = json!(1);
+                state.insert(p.to_string(), rs);
+            }
+            ("POST", "projects/:id/protected_branches") => {
+                let name = body["name"].as_str().unwrap().to_string();
+                state.insert(
+                    format!("projects/:id/protected_branches/{}", encode_segment(&name)),
+                    json!({
+                        "name": name,
+                        "push_access_levels": [{"access_level": body["push_access_level"]}],
+                        "merge_access_levels": [{"access_level": body["merge_access_level"]}],
+                        "allow_force_push": body["allow_force_push"],
+                    }),
+                );
+            }
+            ("POST", "projects/:id/approval_rules") => {
+                let mut rule = body;
+                rule["id"] = json!(7);
+                state.get_mut(path).unwrap().as_array_mut().unwrap().push(rule);
+            }
+            ("PUT", p) if p.starts_with("projects/:id/approval_rules/") => {
+                let list = state.get_mut("projects/:id/approval_rules").unwrap();
+                merge(&mut list[0], &body);
+            }
+            ("DELETE", p) => {
+                state.remove(p);
+            }
+            (_, p) => {
+                let entry = state.entry(p.to_string()).or_insert_with(|| json!({}));
+                merge(entry, &body);
+            }
+        }
+        Ok(Value::Null)
+    }
+}
+
+/// A fake label backend.
+#[derive(Default)]
+pub struct FakeLabels {
+    remote: RefCell<BTreeMap<String, (String, String)>>,
+    writes: RefCell<Vec<String>>,
+}
+
+impl FakeLabels {
+    /// Start with these `(name, color, description)` labels.
+    pub fn with(labels: &[(&str, &str, &str)]) -> Self {
+        let f = Self::default();
+        for (n, c, d) in labels {
+            f.remote.borrow_mut().insert((*n).to_string(), ((*c).to_string(), (*d).to_string()));
+        }
+        f
+    }
+
+    /// Label names written so far.
+    pub fn writes(&self) -> Vec<String> {
+        self.writes.borrow().clone()
+    }
+
+    /// Forget the write log.
+    pub fn clear_writes(&self) {
+        self.writes.borrow_mut().clear();
+    }
+
+    fn put(&self, label: &LabelDef) {
+        self.writes.borrow_mut().push(label.name.clone());
+        self.remote
+            .borrow_mut()
+            .insert(label.name.clone(), (label.color.clone(), label.description.clone()));
+    }
+}
+
+impl LabelBackend for FakeLabels {
+    fn list(&self) -> Result<BTreeMap<String, (String, String)>, Box<dyn std::error::Error>> {
+        Ok(self.remote.borrow().clone())
+    }
+
+    fn create(&self, label: &LabelDef) -> Result<(), Box<dyn std::error::Error>> {
+        self.put(label);
+        Ok(())
+    }
+
+    fn update(&self, label: &LabelDef) -> Result<(), Box<dyn std::error::Error>> {
+        self.put(label);
+        Ok(())
+    }
+}

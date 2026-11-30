@@ -1,0 +1,629 @@
+//! `stibbons setup platform` — apply and check the host platform settings spec.
+//!
+//! Some baseline settings live only on the host (merge settings, the
+//! default-branch ruleset or protected branch, the label vocabulary); no repo
+//! file carries them. containers-db specifies them under `baseline/platform/`,
+//! and [`spec`] reads that spec from the pinned `repo-baseline` crate.
+//!
+//! The pipeline: load and version-check every spec file the run needs (before
+//! any host call) → read the host's current state through [`api::HostApi`] →
+//! build a [`Plan`] of per-setting rows and the writes that would close the
+//! drift → print it → then, by [`Mode`], stop (dry run), report drift (check),
+//! or apply the writes.
+//!
+//! Labels go through the existing `labels` backend (`gh label` / `glab label`)
+//! rather than a second writer. Only the platform `labels.yml` vocabulary is
+//! written here; `labels sync` keeps its skill-metadata set but takes color and
+//! description from `labels.yml` for any name both define.
+
+pub mod api;
+mod github;
+mod gitlab;
+pub mod spec;
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::labels::backend::LabelBackend;
+use crate::labels::plan::{LabelChange, compute_plan};
+use crate::labels::{LabelDef, Platform};
+use api::{ApiError, HostApi};
+use spec::SpecFile;
+
+/// What the run does with the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Print the diff; never write. The default.
+    DryRun,
+    /// Print the diff, then write it to the host.
+    Apply,
+    /// Print the diff; drift is a failure (exit 1).
+    Check,
+}
+
+/// Options for one run.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The repository root (for the CI `merge-gate` scan).
+    pub root: PathBuf,
+    /// The host to configure.
+    pub host: Platform,
+    /// What to do with the plan.
+    pub mode: Mode,
+}
+
+/// The state of one setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// Host matches the spec.
+    Ok,
+    /// Host differs from the spec.
+    Drift {
+        /// The host's value (`absent` when unset).
+        have: String,
+        /// The spec's value.
+        want: String,
+    },
+    /// The whole resource is missing and will be created.
+    Missing,
+    /// A per-repo setting: shown, never drift, never overwritten.
+    PerRepo {
+        /// The host's value.
+        have: String,
+    },
+}
+
+/// One line of the diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// e.g. `repository`, `ruleset default-branch`, `label type/bug`.
+    pub resource: String,
+    /// The setting within the resource; empty for a whole resource.
+    pub setting: String,
+    /// Its state.
+    pub status: Status,
+}
+
+impl Row {
+    fn new(resource: &str, setting: &str, status: Status) -> Self {
+        Self { resource: resource.to_string(), setting: setting.to_string(), status }
+    }
+
+    /// True for a row `check` fails on.
+    #[must_use]
+    pub const fn is_drift(&self) -> bool {
+        matches!(self.status, Status::Drift { .. } | Status::Missing)
+    }
+}
+
+/// One host write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostWrite {
+    /// HTTP method.
+    pub method: &'static str,
+    /// API path (with the CLI's repo placeholders).
+    pub path: String,
+    /// JSON body.
+    pub body: Option<Value>,
+    /// What it does, for the apply log.
+    pub describe: String,
+    /// Extra context appended when this write fails.
+    pub on_fail: Option<String>,
+}
+
+/// One write in apply order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// A REST call.
+    Api(HostWrite),
+    /// A label create/update through the labels backend.
+    Label(LabelChange),
+}
+
+/// The diff, the writes that close it, and warnings.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// Per-setting rows, in print order.
+    pub rows: Vec<Row>,
+    /// Writes, in apply order.
+    pub actions: Vec<Action>,
+    /// Non-fatal notes, printed to stderr before anything is applied.
+    pub warnings: Vec<String>,
+}
+
+impl Plan {
+    fn row(&mut self, resource: &str, setting: &str, status: Status) {
+        self.rows.push(Row::new(resource, setting, status));
+    }
+
+    fn write(&mut self, method: &'static str, path: String, body: Option<Value>, describe: String) {
+        self.actions.push(Action::Api(HostWrite { method, path, body, describe, on_fail: None }));
+    }
+
+    /// Number of drifted rows.
+    #[must_use]
+    pub fn drift_count(&self) -> usize {
+        self.rows.iter().filter(|r| r.is_drift()).count()
+    }
+}
+
+/// Load and version-check the spec files `host` needs, before any host call.
+///
+/// # Errors
+///
+/// Returns the first spec error (unknown `version`, bad YAML), naming the file.
+pub fn load_specs(host: Platform) -> Result<(SpecFile, SpecFile), String> {
+    let settings = SpecFile::embedded(match host {
+        Platform::GitHub => spec::GITHUB,
+        Platform::GitLab => spec::GITLAB,
+    })?;
+    let labels = SpecFile::embedded(spec::LABELS)?;
+    Ok((settings, labels))
+}
+
+/// Build the plan for `host` against the given specs.
+///
+/// # Errors
+///
+/// Returns an error when a host read fails (other than a tolerated 403/404) or
+/// the spec is malformed.
+pub fn build_plan(
+    host: Platform,
+    settings: &SpecFile,
+    label_spec: &SpecFile,
+    root: &Path,
+    api: &dyn HostApi,
+    labels: &dyn LabelBackend,
+) -> Result<Plan, Box<dyn std::error::Error>> {
+    let mut plan = Plan::default();
+    match host {
+        Platform::GitHub => github::plan(settings, api, root, &mut plan)?,
+        Platform::GitLab => gitlab::plan(settings, api, &mut plan)?,
+    }
+    plan_labels(&label_spec.labels()?, labels, &mut plan)?;
+    Ok(plan)
+}
+
+/// Run `setup platform`. Returns `true` when `check` found drift.
+///
+/// # Errors
+///
+/// Returns an error on a refused spec, a failed host read, or a failed write.
+pub fn run(
+    opts: &Options,
+    api: &dyn HostApi,
+    labels: &dyn LabelBackend,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let (settings, label_spec) = load_specs(opts.host)?;
+    let plan = build_plan(opts.host, &settings, &label_spec, &opts.root, api, labels)?;
+
+    writeln!(out, "Platform: {} (spec: containers-db baseline/platform)", opts.host)?;
+    for row in &plan.rows {
+        writeln!(out, "{}", format_row(row))?;
+    }
+    for warning in &plan.warnings {
+        writeln!(err, "warning: {warning}")?;
+    }
+    let drift = plan.drift_count();
+
+    match opts.mode {
+        Mode::DryRun => {
+            if drift == 0 {
+                writeln!(out, "\nHost matches the spec.")?;
+            } else {
+                writeln!(
+                    out,
+                    "\nDry run: {drift} drifted setting(s), {} write(s) planned. \
+                     Run with --apply to write them.",
+                    plan.actions.len()
+                )?;
+            }
+            Ok(false)
+        }
+        Mode::Check => {
+            if drift == 0 {
+                writeln!(out, "\nHost matches the spec.")?;
+            } else {
+                writeln!(out, "\n{drift} drifted setting(s).")?;
+            }
+            Ok(drift > 0)
+        }
+        Mode::Apply => {
+            if plan.actions.is_empty() {
+                writeln!(out, "\nHost matches the spec; nothing to apply.")?;
+                return Ok(false);
+            }
+            writeln!(out)?;
+            for action in &plan.actions {
+                apply(action, api, labels)?;
+                writeln!(out, "  applied: {}", describe(action))?;
+            }
+            writeln!(out, "\nApplied {} write(s).", plan.actions.len())?;
+            Ok(false)
+        }
+    }
+}
+
+fn describe(action: &Action) -> String {
+    match action {
+        Action::Api(w) => w.describe.clone(),
+        Action::Label(LabelChange::Create(l)) => format!("create label {}", l.name),
+        Action::Label(LabelChange::Update { desired, .. }) => {
+            format!("update label {}", desired.name)
+        }
+        Action::Label(LabelChange::Ok(l)) => format!("label {} unchanged", l.name),
+    }
+}
+
+fn apply(
+    action: &Action,
+    api: &dyn HostApi,
+    labels: &dyn LabelBackend,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        Action::Api(w) => {
+            api.send(w.method, &w.path, w.body.as_ref())
+                .map_err(|e| write_error(api.program(), w, &e))?;
+        }
+        Action::Label(LabelChange::Create(l)) => labels.create(l)?,
+        Action::Label(LabelChange::Update { desired, .. }) => labels.update(desired)?,
+        Action::Label(LabelChange::Ok(_)) => {}
+    }
+    Ok(())
+}
+
+/// A failed write as a message that says what to do about it.
+fn write_error(program: &str, w: &HostWrite, e: &ApiError) -> String {
+    let mut msg = format!("{} failed: {e}", w.describe);
+    if e.status == Some(403) {
+        msg.push_str(match program {
+            "gh" => {
+                "\n  the token lacks permission for this write: repository settings and \
+                 rulesets need a token with Administration: write (a classic token with \
+                 `repo` scope, or a fine-grained token granted Administration)"
+            }
+            _ => {
+                "\n  the token lacks permission for this write: project settings need the \
+                  Maintainer role (and an `api`-scoped token)"
+            }
+        });
+    }
+    if let Some(note) = &w.on_fail {
+        let _ = write!(msg, "\n  {note}");
+    }
+    msg
+}
+
+/// Diff the platform label vocabulary against the host's labels.
+fn plan_labels(
+    desired: &[LabelDef],
+    backend: &dyn LabelBackend,
+    plan: &mut Plan,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let remote = backend.list()?;
+    for change in compute_plan(desired, &remote) {
+        match &change {
+            LabelChange::Ok(l) => plan.row(&format!("label {}", l.name), "", Status::Ok),
+            LabelChange::Create(l) => {
+                plan.row(&format!("label {}", l.name), "", Status::Missing);
+                plan.actions.push(Action::Label(change.clone()));
+            }
+            LabelChange::Update { desired, color_changed, desc_changed } => {
+                let (have_color, have_desc) = &remote[&desired.name];
+                let resource = format!("label {}", desired.name);
+                if *color_changed {
+                    plan.row(
+                        &resource,
+                        "color",
+                        Status::Drift { have: have_color.clone(), want: desired.color.clone() },
+                    );
+                }
+                if *desc_changed {
+                    plan.row(
+                        &resource,
+                        "description",
+                        Status::Drift {
+                            have: have_desc.clone(),
+                            want: desired.description.clone(),
+                        },
+                    );
+                }
+                plan.actions.push(Action::Label(change.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One diff line.
+#[must_use]
+pub fn format_row(row: &Row) -> String {
+    let target = if row.setting.is_empty() {
+        row.resource.clone()
+    } else {
+        format!("{}: {}", row.resource, row.setting)
+    };
+    match &row.status {
+        Status::Ok => format!("  OK        {target}"),
+        Status::Drift { have, want } => format!("  DRIFT     {target}: {have} -> {want}"),
+        Status::Missing => format!("  MISSING   {target} (will be created)"),
+        Status::PerRepo { have } => {
+            format!("  PER-REPO  {target} = {have} (per-repo; not managed)")
+        }
+    }
+}
+
+/// A JSON value for display: strings bare, `absent` for none.
+#[must_use]
+pub fn show(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "absent".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// True when `have` carries everything `want` states.
+///
+/// Objects: every key of `want` is in `have` and matches (the host may add
+/// fields). Arrays: same length, element-wise match. Scalars: equal.
+#[must_use]
+pub fn covers(want: &Value, have: &Value) -> bool {
+    match (want, have) {
+        (Value::Object(w), Value::Object(h)) => {
+            w.iter().all(|(k, wv)| h.get(k).is_some_and(|hv| covers(wv, hv)))
+        }
+        (Value::Array(w), Value::Array(h)) => {
+            w.len() == h.len() && w.iter().zip(h).all(|(wv, hv)| covers(wv, hv))
+        }
+        (Value::Number(w), Value::Number(h)) => w.as_f64() == h.as_f64(),
+        _ => want == have,
+    }
+}
+
+/// Compare the flat settings `section` against host object `have`: one row
+/// per key, per-repo keys reported but never drift. Returns the drifted keys
+/// with their spec values (the body of the write that fixes them).
+fn diff_flat(
+    spec: &SpecFile,
+    section: &serde_json::Map<String, Value>,
+    have: &Value,
+    resource: &str,
+    skip: &[&str],
+    plan: &mut Plan,
+) -> serde_json::Map<String, Value> {
+    let mut fix = serde_json::Map::new();
+    for (key, want) in section {
+        if skip.contains(&key.as_str()) {
+            continue;
+        }
+        let host = have.get(key);
+        if spec.is_per_repo(key) {
+            plan.row(resource, key, Status::PerRepo { have: show(host) });
+        } else if host.is_some_and(|h| covers(want, h)) {
+            plan.row(resource, key, Status::Ok);
+        } else {
+            plan.row(resource, key, Status::Drift { have: show(host), want: show(Some(want)) });
+            fix.insert(key.clone(), want.clone());
+        }
+    }
+    fix
+}
+
+/// Job ids and job `name:`s across `<root>/.github/workflows/*.y{a,}ml`.
+#[must_use]
+pub fn ci_job_names(root: &Path) -> BTreeSet<String> {
+    #[derive(serde::Deserialize)]
+    struct Workflow {
+        #[serde(default)]
+        jobs: std::collections::BTreeMap<String, Job>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Job {
+        name: Option<String>,
+    }
+
+    let mut names = BTreeSet::new();
+    let Ok(entries) = std::fs::read_dir(root.join(".github/workflows")) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_yaml = path.extension().is_some_and(|e| e == "yml" || e == "yaml");
+        let Some(text) = is_yaml.then(|| std::fs::read_to_string(&path).ok()).flatten() else {
+            continue;
+        };
+        if let Ok(wf) = serde_saphyr::from_str::<Workflow>(&text) {
+            for (id, job) in wf.jobs {
+                names.extend(job.name);
+                names.insert(id);
+            }
+        }
+    }
+    names
+}
+
+/// Percent-encode a path segment (GitLab branch names in URLs).
+#[must_use]
+pub fn encode_segment(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub mod test_fakes;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::test_fakes::{FakeApi, FakeLabels};
+    use super::*;
+
+    #[test]
+    fn covers_allows_host_extras_but_not_missing_keys() {
+        assert!(covers(&json!({"a": 1}), &json!({"a": 1, "b": 2})));
+        assert!(!covers(&json!({"a": 1, "c": 3}), &json!({"a": 1})));
+        assert!(!covers(&json!([]), &json!([{"actor_id": 1}])));
+        assert!(covers(&json!([{"context": "x"}]), &json!([{"context": "x", "id": 9}])));
+        assert!(covers(&json!(15368), &json!(15368.0)));
+    }
+
+    #[test]
+    fn encode_segment_escapes_slashes() {
+        assert_eq!(encode_segment("release/1.0"), "release%2F1.0");
+        assert_eq!(encode_segment("main"), "main");
+    }
+
+    #[test]
+    fn rows_format_by_status() {
+        let drift = Row::new(
+            "repository",
+            "x",
+            Status::Drift { have: "true".into(), want: "false".into() },
+        );
+        assert_eq!(format_row(&drift), "  DRIFT     repository: x: true -> false");
+        assert!(
+            format_row(&Row::new("label a", "", Status::Missing)).contains("MISSING   label a")
+        );
+    }
+
+    #[test]
+    fn ci_job_names_reads_ids_and_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join(".github/workflows");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ci.yml"),
+            "on: [push]\njobs:\n  lint:\n    runs-on: x\n  gate:\n    name: merge-gate\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.txt"), "jobs:\n  hidden: {}\n").unwrap();
+        let names = ci_job_names(tmp.path());
+        assert!(names.contains("merge-gate") && names.contains("lint"));
+        assert!(!names.contains("hidden"));
+    }
+
+    #[test]
+    fn this_repos_ci_parses() {
+        // The scan must read a real-world workflow (with `on:` keys etc.).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(ci_job_names(&root).contains("test"), "ci.yml has a `test` job");
+    }
+
+    #[test]
+    fn label_plan_creates_missing_and_updates_drifted() {
+        let mut plan = Plan::default();
+        let labels =
+            FakeLabels::with(&[("type/bug", "000000", "Something broken that worked before")]);
+        let desired = vec![
+            LabelDef {
+                name: "type/bug".into(),
+                color: "D73A4A".into(),
+                description: "Something broken that worked before".into(),
+            },
+            LabelDef {
+                name: "type/docs".into(),
+                color: "0075CA".into(),
+                description: "Docs".into(),
+            },
+        ];
+        plan_labels(&desired, &labels, &mut plan).unwrap();
+        assert_eq!(plan.drift_count(), 2);
+        assert!(plan.rows.iter().any(|r| r.resource == "label type/bug" && r.setting == "color"));
+        assert_eq!(plan.actions.len(), 2);
+    }
+
+    #[test]
+    fn write_error_explains_a_403() {
+        let w = HostWrite {
+            method: "PATCH",
+            path: "repos/{owner}/{repo}".into(),
+            body: None,
+            describe: "update repository settings".into(),
+            on_fail: Some("note".into()),
+        };
+        let e = ApiError { status: Some(403), message: "HTTP 403".into() };
+        let msg = write_error("gh", &w, &e);
+        assert!(msg.contains("Administration: write") && msg.ends_with("note"), "{msg}");
+    }
+
+    fn opts(mode: Mode) -> Options {
+        Options { root: PathBuf::from("/nonexistent"), host: Platform::GitHub, mode }
+    }
+
+    #[test]
+    fn dry_run_never_writes_and_check_reports_drift() {
+        let api = FakeApi::github_empty();
+        let labels = FakeLabels::with(&[]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let drift = run(&opts(Mode::DryRun), &api, &labels, &mut out, &mut err).unwrap();
+        assert!(!drift);
+        assert_eq!(api.writes(), Vec::<(String, String)>::new());
+        assert_eq!(labels.writes(), Vec::<String>::new());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Run with --apply"), "{text}");
+
+        let drift =
+            run(&opts(Mode::Check), &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert!(drift);
+        assert_eq!(api.writes(), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn apply_converges_and_second_apply_is_a_noop() {
+        let api = FakeApi::github_empty();
+        let labels = FakeLabels::with(&[]);
+        run(&opts(Mode::Apply), &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert_ne!(api.writes(), Vec::<(String, String)>::new());
+        assert_ne!(labels.writes(), Vec::<String>::new());
+
+        api.clear_writes();
+        labels.clear_writes();
+        let mut out = Vec::new();
+        run(&opts(Mode::Apply), &api, &labels, &mut out, &mut Vec::new()).unwrap();
+        assert_eq!(api.writes(), Vec::<(String, String)>::new());
+        assert_eq!(labels.writes(), Vec::<String>::new());
+        assert!(String::from_utf8(out).unwrap().contains("nothing to apply"));
+        let drift =
+            run(&opts(Mode::Check), &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert!(!drift);
+    }
+
+    #[test]
+    fn gitlab_apply_converges_too() {
+        let api = FakeApi::gitlab_empty();
+        let labels = FakeLabels::with(&[]);
+        let o = Options { host: Platform::GitLab, ..opts(Mode::Apply) };
+        run(&o, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert_ne!(api.writes(), Vec::<(String, String)>::new());
+        api.clear_writes();
+        let check = Options { mode: Mode::Check, ..o.clone() };
+        assert!(!run(&check, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap());
+        run(&o, &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert_eq!(api.writes(), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn a_failed_write_403_is_a_clear_error() {
+        let api = FakeApi::github_empty();
+        api.fail_writes_with(403);
+        let labels = FakeLabels::with(&[]);
+        let e =
+            run(&opts(Mode::Apply), &api, &labels, &mut Vec::new(), &mut Vec::new()).unwrap_err();
+        assert!(e.to_string().contains("Administration: write"), "{e}");
+    }
+}

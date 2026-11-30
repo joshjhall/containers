@@ -1,0 +1,111 @@
+# stibbons setup platform
+
+Some baseline settings live only on the host: no file in the repository can
+carry them. `stibbons setup platform` shows, applies and checks those settings
+from containers-db's platform spec (`baseline/platform/`):
+
+| Host   | Settings                                                                                                                                             |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub | repository merge settings (squash only, delete branch on merge); a `default-branch` ruleset that requires the `merge-gate` check; the label set      |
+| GitLab | project merge settings (pipeline must succeed, discussions resolved); a protected default branch (`push: no_access`); a `default` approval rule; the label set |
+
+The spec compiles into stibbons through the `repo-baseline` crate at the
+`Cargo.toml` rev, the same pin `setup standards` renders its templates from.
+That is why the GitHub ruleset and the CI template's `merge-gate` job always
+come from one containers-db commit.
+
+## Commands
+
+```bash
+stibbons setup platform                    # print the per-setting diff; never writes (exit 0)
+stibbons setup platform --apply            # write the diff to the host
+stibbons setup platform check              # exit 1 on drift (CI-usable)
+stibbons setup platform --ci gitlab        # pick the host instead of reading `origin`
+```
+
+The host is taken from `--ci`. Without it, stibbons uses the host of the
+`origin` remote, as `setup standards` does to pick CI. If neither works, the
+command stops and asks for `--ci`.
+
+All host access goes through `gh api` / `glab api` and `gh label` /
+`glab label`, using whatever account those CLIs are logged in as. If the CLI is
+missing or not logged in, the command fails with a clear error before it
+changes anything.
+
+## Output
+
+Each setting gets one row:
+
+```text
+Platform: github (spec: containers-db baseline/platform)
+  DRIFT     repository: allow_merge_commit: true -> false
+  OK        repository: allow_squash_merge
+  MISSING   ruleset default-branch (will be created)
+  PER-REPO  ruleset default-branch: rules.pull_request.required_approving_review_count = 2 (per-repo; not managed)
+  DRIFT     label status/blocked: color: B60205 -> E99695
+```
+
+`DRIFT` and `MISSING` rows are drift. `check` exits 1 when there is any, and
+`--apply` closes it. A second `--apply` prints `Host matches the spec; nothing
+to apply.` and makes no writes.
+
+## Per-repo settings
+
+A spec line with a trailing `# per-repo` comment is a per-repo choice:
+
+- GitHub `required_approving_review_count`
+- GitLab `merge_method` and `approvals_required`
+
+stibbons shows these as `PER-REPO` rows and never reports them as drift. On an
+existing resource it never overwrites them. It writes the spec value only when
+it creates the ruleset or approval rule.
+
+## What `--apply` changes
+
+- **GitHub repository**: a `PATCH` with only the drifted keys.
+- **GitHub ruleset**: created if absent. Otherwise it is updated in place, and
+  rules the spec does not name stay as they are. Under the spec's `rules:`,
+  `true` means the rule must be present, a mapping means it must be present
+  with at least those parameters, and `false` means it must be absent.
+  `required_signatures: required` adds the `required_signatures` rule;
+  `optional` leaves signing alone.
+- **GitLab project**: a `PUT` with only the drifted keys.
+- **GitLab protected branch** (`DEFAULT_BRANCH` is the project's default
+  branch): created if absent. GitLab Free cannot edit access levels in place,
+  so a push or merge access-level change unprotects the branch and then
+  protects it again. If the second step fails, the error says the branch is
+  unprotected. A change to `allow_force_push` alone is a plain `PATCH`.
+- **GitLab approval rule / push rule**: these are paid-tier features. If
+  reading them returns 403 or 404, stibbons prints a warning and skips them
+  without counting drift.
+- **Labels**: created or updated, never deleted.
+
+A 403 on a write means the token cannot change repository settings. GitHub
+needs Administration: write, and GitLab needs the Maintainer role. The error
+message says which one is missing.
+
+## The merge-gate guard
+
+The GitHub ruleset requires a status check named `merge-gate`. stibbons looks
+for it as a job id or job `name:` in `.github/workflows/*.yml`. If no job
+provides it, every mode prints a warning before it applies anything, because
+that ruleset would block every merge. Run `stibbons setup standards init` first
+to render the CI that defines the job.
+
+## Labels
+
+`labels.yml` is the platform label vocabulary: `type/*`, `severity/*`,
+`effort/*` and `status/*`. `setup platform` writes only these labels, through
+the same `gh label` / `glab label` backend as `stibbons labels sync`.
+
+When `labels.yml` and a skill `metadata.yml` define the same label name,
+**`labels.yml` wins**. `labels sync` uses the spec's color and description for
+that label, so neither command undoes the other. Labels that only skills
+define are still synced by `labels sync`. Labels that only `labels.yml` defines
+are created by `setup platform`, not by `labels sync`.
+
+## Spec versions
+
+Each spec file carries `version: 1`. If stibbons finds a version it does not
+know, it refuses before making any host call and names the file and the
+version. Upgrade stibbons to read a newer spec.
