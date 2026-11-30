@@ -304,12 +304,33 @@ impl SystemClaude {
 /// Empty and relative entries are skipped. Such an entry would resolve against
 /// the current directory, which is the repo just bootstrapped, so a `claude`
 /// committed to that repo could otherwise be run.
+/// On Windows `name.exe` is tried before `name`.
 #[must_use]
 pub fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| {
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let names: Vec<String> = if cfg!(windows) {
+        vec![format!("{name}.exe"), name.to_string()]
+    } else {
+        vec![name.to_string()]
+    };
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| is_executable(p))
+}
+
+/// A regular file the current platform would run: on Unix, one with an
+/// execute bit set.
+fn is_executable(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
 }
 
 impl ClaudeCli for SystemClaude {
@@ -675,6 +696,7 @@ Wizard selections:
 
     /// The real probe turns a failing or garbled `claude` into an error, which
     /// `run` reports as the manual steps.
+    #[cfg(unix)] // shell-script stubs and Unix permission bits
     #[test]
     fn system_claude_probe_rejects_bad_output() {
         use std::os::unix::fs::PermissionsExt;
@@ -705,6 +727,7 @@ Wizard selections:
 
     /// The real runner passes each step's exact argv and maps a non-zero exit
     /// to an error naming the command.
+    #[cfg(unix)] // shell-script stubs and Unix permission bits
     #[test]
     fn system_claude_install_runs_the_exact_argv() {
         use std::os::unix::fs::PermissionsExt;
@@ -760,6 +783,7 @@ Wizard selections:
         assert_eq!(librarian_from(&[], &[]), NONE);
     }
 
+    #[cfg(unix)] // shell-script stubs and Unix permission bits
     #[test]
     fn find_on_path_needs_an_executable_file() {
         use std::os::unix::fs::PermissionsExt;
