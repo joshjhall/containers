@@ -144,6 +144,10 @@ pub struct Restore {
     pub check: String,
     /// The resource, for the error message (e.g. "branch `main`").
     pub subject: String,
+    /// The role levels the failed write itself sets, as `(list field, level)`.
+    /// A 409 counts as "an earlier attempt landed" only when the re-read of
+    /// `check` shows each list as exactly that one role level.
+    pub landed: Vec<(String, u64)>,
 }
 
 /// One write in apply order.

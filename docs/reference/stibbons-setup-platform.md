@@ -83,15 +83,24 @@ it creates the ruleset or approval rule.
   branch): created if absent. GitLab Free cannot edit access levels in place,
   so a push or merge access-level change unprotects the branch and then
   protects it again. If the second step fails with a 429 or 5xx, it is
-  retried once; a 409 on that retry while the branch shows as protected means
-  the first attempt landed, and apply carries on. If it still fails, stibbons restores the protection it read
-  before the reset (role levels, `allow_force_push`, code-owner approval, the
-  unprotect role) and the error lists what it restored and what it could not
-  (user, group or deploy-key grants, and any list with no role level, where
-  GitLab's default applies). It then re-reads the branch, because a failed
-  call may still have landed: the error says the branch is unprotected only
-  when the host shows it unprotected, or when the restore failed and the
-  branch cannot be read. A change to `allow_force_push` alone is a plain `PATCH`.
+  retried once. A 409 on that retry means the first attempt landed, but only
+  if the branch now shows exactly the spec's push and merge role levels; then
+  apply carries on. If it still fails, stibbons restores the protection it read
+  while planning (role levels, `allow_force_push`, code-owner approval, the
+  unprotect role). Changes made on the host since then are not kept. The error
+  lists what it restored and what it could not: user, group or deploy-key
+  grants; extra role levels (only one per list can be sent, so the most
+  restrictive is restored: `no_access` if present, else the highest); and an
+  unprotect list with no role level, where GitLab's default applies.
+  A push or merge list with no role level is restored as `no_access`, so it
+  fails closed instead of taking GitLab's broader default. If the restore gets
+  a 409 while the branch shows the spec's levels, an earlier attempt had
+  landed, and apply carries on with a warning. It then re-reads the branch,
+  because a failed call may still have landed: the error says the branch is
+  unprotected only when the host shows it unprotected, or when the restore
+  failed and the branch cannot be read. A restore the host accepted but does
+  not show is reported as not restored. A change to `allow_force_push` alone
+  is a plain `PATCH`.
   Every grant counts, not just the role level: a user, group or deploy-key
   grant beside `no_access` is drift. The access-level reset removes it, and
   the apply log says how many grants it removed. Settings the spec does not

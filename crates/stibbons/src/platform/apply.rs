@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use super::api::{ApiError, HostApi};
+use super::gitlab::is_role_entry;
 use super::{Action, HostWrite};
 use crate::labels::backend::LabelBackend;
 use crate::labels::plan::LabelChange;
@@ -45,6 +46,8 @@ pub(super) fn apply(
 /// Send one write. A write that carries a [`Restore`](super::Restore) is retried once on a
 /// transient failure; if it still fails, the restore is sent, the host is
 /// re-read, and the error says what was restored and what the host now shows.
+/// A 409 on the retry or on the restore, with the host showing the write's own
+/// levels, means an earlier attempt landed: that is a success.
 fn apply_write(
     w: &HostWrite,
     api: &dyn HostApi,
@@ -67,12 +70,12 @@ fn apply_write(
         match send() {
             Ok(_) => return Ok(()),
             // A conflict on the retry means the first attempt landed after
-            // all: if the host shows the resource, there is nothing to undo.
-            Err(e) if e.status == Some(409) && matches!(api.get(&restore.check), Ok(Some(_))) => {
+            // all, if the host shows the write's own levels: nothing to undo.
+            Err(e) if e.status == Some(409) && landed(api, restore) => {
                 let _ = writeln!(
                     err,
                     "warning: the retry was refused ({e}): the first attempt had landed and \
-                     {} is protected; run `stibbons setup platform --check` to confirm",
+                     {} is protected as planned; run `stibbons setup platform --check` to confirm",
                     restore.subject
                 );
                 return Ok(());
@@ -83,20 +86,49 @@ fn apply_write(
     let mut msg = format!("{} {failed}: {last}", w.describe);
     push_403_hint(&mut msg, api.program(), &last);
     let restored = api.send(w.method, &w.path, Some(&restore.body));
-    match &restored {
-        Ok(_) => {
-            let _ = write!(msg, "\n  restored {}", restore.restores);
+    // The same rule after the restore: a status-less failure, or a 5xx, may
+    // have landed, and the restore then conflicts with it.
+    if let Err(e) = &restored
+        && e.status == Some(409)
+        && landed(api, restore)
+    {
+        let _ = writeln!(
+            err,
+            "warning: {msg}\nwarning: the restore was refused ({e}): an earlier attempt had \
+             landed and {} is protected as planned; run `stibbons setup platform --check` to \
+             confirm",
+            restore.subject
+        );
+        return Ok(());
+    }
+    // A failed call may still have landed (a timeout, a 5xx after the write),
+    // so report what the host shows, not what the calls implied.
+    let reread = api.get(&restore.check);
+    match (&restored, &reread) {
+        // Accepted, yet absent: do not claim it was restored.
+        (Ok(_), Ok(None)) => {
+            let _ = write!(
+                msg,
+                "\n  the restore of {} was accepted, but the host does not show it",
+                restore.restores
+            );
+        }
+        (Ok(_), _) => {
+            let _ = write!(
+                msg,
+                "\n  restored {} as read while planning (changes made on the host since \
+                 then are not kept)",
+                restore.restores
+            );
             if !restore.lost.is_empty() {
                 let _ = write!(msg, "; not restored: {}", restore.lost.join(", "));
             }
         }
-        Err(e) => {
+        (Err(e), _) => {
             let _ = write!(msg, "\n  the restore also failed: {e}");
         }
     }
-    // A failed call may still have landed (a timeout, a 5xx after the write),
-    // so report what the host shows, not what the calls implied.
-    let unprotected = match api.get(&restore.check) {
+    let unprotected = match reread {
         Ok(Some(_)) => {
             let _ = write!(
                 msg,
@@ -121,6 +153,22 @@ fn apply_write(
         let _ = write!(msg, "\n  {note}");
     }
     Err(msg.into())
+}
+
+/// True when the host shows `restore.check` with each of `restore.landed`'s
+/// lists as exactly that one role level: the failed write is what is there.
+/// An unreadable or absent resource, or an empty `landed`, is not proof.
+fn landed(api: &dyn HostApi, restore: &super::Restore) -> bool {
+    let Ok(Some(have)) = api.get(&restore.check) else {
+        return false;
+    };
+    !restore.landed.is_empty()
+        && restore.landed.iter().all(|(field, level)| {
+            have.get(field).and_then(serde_json::Value::as_array).is_some_and(|entries| {
+                matches!(entries.as_slice(), [e] if is_role_entry(e)
+                    && e.get("access_level").and_then(serde_json::Value::as_u64) == Some(*level))
+            })
+        })
 }
 
 /// True for a failure a retry could get past: a rate limit or a server error.
@@ -339,7 +387,7 @@ mod tests {
         // The first POST protects the branch but its response is lost; the
         // retry then conflicts with the protection it created.
         let api = gitlab_push_drift();
-        api.fail_send_after_landing("POST", GL_PROTECT, 504, 1);
+        api.fail_send_after_landing("POST", GL_PROTECT, Some(504), 1);
         let (r, err) = gitlab_apply(&api);
         assert_eq!(r, Ok(false));
         assert!(
@@ -398,8 +446,155 @@ mod tests {
                 lost: Vec::new(),
                 check: GL_MAIN.into(),
                 subject: "branch `main`".into(),
+                landed: vec![("push_access_levels".into(), 0), ("merge_access_levels".into(), 40)],
             }),
         }
+    }
+
+    /// `main` as the host shows it, with these push and merge entries.
+    fn main_with(push: &Value, merge: &Value) -> Value {
+        json!({"name": "main", "push_access_levels": push, "merge_access_levels": merge})
+    }
+
+    #[test]
+    fn a_retry_conflict_at_other_levels_is_not_taken_as_landed() {
+        // Re-protect 502, retry 409: the branch is protected, but not at the
+        // planned levels, so something else protected it. The restore is sent
+        // (and conflicts too), and the run fails.
+        let api = Scripted::new(
+            vec![Err(http(502)), Err(http(409)), Err(http(409))],
+            Ok(Some(main_with(&json!([{"access_level": 40}]), &json!([{"access_level": 40}])))),
+        );
+        let mut err = Vec::new();
+        let e = apply_write(&reprotect_main(), &api, &mut err).unwrap_err().to_string();
+        assert!(api.all_sent(), "the restore was sent");
+        assert!(e.contains("failed twice: HTTP 409"), "{e}");
+        assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
+        assert!(e.contains("branch `main` is protected on the host now"), "{e}");
+        let err = String::from_utf8(err).unwrap();
+        assert!(!err.contains("had landed"), "{err}");
+    }
+
+    #[test]
+    fn landed_needs_exactly_the_planned_role_level_in_every_list() {
+        let restore = reprotect_main().restore.unwrap();
+        let at = |push: &Value, merge: &Value| {
+            landed(&Scripted::new(Vec::new(), Ok(Some(main_with(push, merge)))), &restore)
+        };
+        let planned = json!([{"access_level": 0}]);
+        let maint = json!([{"access_level": 40}]);
+        assert!(at(&planned, &maint));
+        // Wrong push level; a principal beside the planned role; a second role;
+        // a missing list.
+        assert!(!at(&maint, &maint));
+        assert!(!at(&json!([{"access_level": 0}, {"access_level": 0, "user_id": 7}]), &maint));
+        assert!(!at(&planned, &json!([{"access_level": 40}, {"access_level": 30}])));
+        assert!(!at(&planned, &Value::Null));
+        // Absent, unreadable, or nothing to compare: never proof.
+        assert!(!landed(&Scripted::new(Vec::new(), Ok(None)), &restore));
+        assert!(!landed(&Scripted::new(Vec::new(), Err(http(502))), &restore));
+        let mut empty = restore.clone();
+        empty.landed.clear();
+        let host = Scripted::new(Vec::new(), Ok(Some(main_with(&planned, &maint))));
+        assert!(!landed(&host, &empty));
+    }
+
+    #[test]
+    fn a_status_less_reprotect_that_landed_is_a_success_not_a_failure() {
+        // The re-protect lands but the CLI reports no status, so there is no
+        // retry; the restore then conflicts with the spec's own protection.
+        let api = gitlab_push_drift();
+        api.fail_send_after_landing("POST", GL_PROTECT, None, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(!err.contains("retrying"), "{err}");
+        assert!(err.contains("protect branch main failed: glab failed"), "{err}");
+        assert!(
+            err.contains("the restore was refused (HTTP 409): an earlier attempt had landed"),
+            "{err}"
+        );
+        assert_eq!(protect_posts(&api), 2);
+        // The spec's protection stands; the restore did not replace it.
+        let main = api.get(GL_MAIN).unwrap().unwrap();
+        assert_eq!(main["push_access_levels"], json!([{"access_level": 0}]));
+    }
+
+    #[test]
+    fn a_restore_conflict_at_other_levels_is_still_a_failure() {
+        // A 403 that had landed with other levels than the plan's (scripted
+        // here): the restore's 409 is not proof the plan was applied.
+        let api = Scripted::new(
+            vec![Err(http(403)), Err(http(409))],
+            Ok(Some(main_with(&json!([{"access_level": 30}]), &json!([{"access_level": 40}])))),
+        );
+        let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
+        assert!(e.contains("is protected on the host now"), "{e}");
+    }
+
+    #[test]
+    fn an_accepted_restore_that_did_not_land_is_not_reported_restored() {
+        let api = gitlab_push_drift();
+        // The re-protect is refused, then the restore is accepted but never lands.
+        api.fail_send_times("POST", GL_PROTECT, 403, 1);
+        api.succeed_without_landing("POST", GL_PROTECT, 1);
+        let (r, _) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert_eq!(protect_posts(&api), 2);
+        assert!(
+            e.contains(
+                "the restore of the previous protection of `main` (push maintainer, \
+                 merge maintainer"
+            ) && e.contains("was accepted, but the host does not show it"),
+            "{e}"
+        );
+        assert!(!e.contains("restored the previous"), "{e}");
+        assert!(e.contains("branch `main` is now UNPROTECTED"), "{e}");
+        assert_eq!(api.get(GL_MAIN).unwrap(), None);
+    }
+
+    #[test]
+    fn the_restore_message_says_it_put_back_the_planning_time_state() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 403, 1);
+        let e = gitlab_apply(&api).0.unwrap_err();
+        assert!(
+            e.contains("as read while planning (changes made on the host since then are not kept)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn settings_the_spec_does_not_manage_reach_the_host() {
+        // Through the re-protect, and through the restore: the fake stores
+        // both fields, so this proves the bodies carry them.
+        for restore in [false, true] {
+            let api = gitlab_push_drift();
+            api.edit(GL_MAIN, |b| {
+                b["unprotect_access_levels"] = json!([{"access_level": 60}]);
+                b["code_owner_approval_required"] = json!(true);
+            });
+            if restore {
+                api.fail_send_times("POST", GL_PROTECT, 403, 1);
+            }
+            let (r, _) = gitlab_apply(&api);
+            assert_eq!(r.is_err(), restore, "{r:?}");
+            let main = api.get(GL_MAIN).unwrap().expect("main is protected");
+            assert_eq!(main["unprotect_access_levels"], json!([{"access_level": 60}]), "{restore}");
+            assert_eq!(main["code_owner_approval_required"], true, "{restore}");
+        }
+    }
+
+    #[test]
+    fn a_reprotect_accepted_without_landing_leaves_the_branch_unprotected() {
+        // The hook on its own: a send that reports success but changes nothing.
+        let api = gitlab_push_drift();
+        api.succeed_without_landing("POST", GL_PROTECT, 1);
+        assert_eq!(gitlab_apply(&api).0, Ok(false));
+        assert_eq!(api.get(GL_MAIN).unwrap(), None);
+        // Queued outcomes are used up: the next send lands.
+        api.send("POST", GL_PROTECT, Some(&json!({"name": "main"}))).unwrap();
+        assert!(api.get(GL_MAIN).unwrap().is_some());
     }
 
     #[test]
@@ -409,7 +604,9 @@ mod tests {
         let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
         assert!(api.all_sent(), "all three sends were made");
         assert!(e.contains("failed twice: HTTP 409"), "{e}");
-        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+        // The restore was accepted, but the host shows nothing: not "restored".
+        assert!(e.contains("was accepted, but the host does not show it"), "{e}");
+        assert!(!e.contains("restored the previous"), "{e}");
         assert!(e.contains("is now UNPROTECTED"), "{e}");
     }
 

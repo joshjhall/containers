@@ -146,7 +146,7 @@ fn plan_protected_branch(
             "resetting the access levels of `{name}` unprotects it and then protects it \
              again; the branch is unprotected between those two calls"
         ));
-        let restore = restore_body(&name, &path, &have);
+        let restore = restore_body(&name, &path, &have, [push, merge]);
         let (reprotect, dropped_unprotect) = reprotect_body(create_body, &have);
         extra_grants += dropped_unprotect;
         let dropped = if extra_grants > 0 {
@@ -205,10 +205,13 @@ fn reprotect_body(mut body: Value, have: &Value) -> (Value, usize) {
 }
 
 /// The protect body that puts back the protection `have` described, for when
-/// the re-protect after an access-level reset fails. Only role levels can be
-/// sent on Free; per-principal grants, and a list with no role level (GitLab
-/// then applies its default), are reported as not restored.
-fn restore_body(name: &str, path: &str, have: &Value) -> Restore {
+/// the re-protect after an access-level reset fails. Only one role level per
+/// list can be sent on Free: the most restrictive is restored and any other
+/// role level is reported as not restored, as are per-principal grants. A push
+/// or merge list with no role level is restored as `no_access` (fail closed)
+/// rather than left to GitLab's default, which may be broader. `planned` is
+/// the re-protect's `[push, merge]` levels, for [`Restore::landed`].
+fn restore_body(name: &str, path: &str, have: &Value, planned: [u64; 2]) -> Restore {
     let mut body = json!({ "name": name });
     let mut restores = Vec::new();
     let mut lost = Vec::new();
@@ -223,14 +226,32 @@ fn restore_body(name: &str, path: &str, have: &Value) -> Restore {
             .into_iter()
             .flatten()
             .partition(|e| is_role_entry(e));
-        // Same rule as the reset: the most restrictive role level wins.
-        match roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).max() {
+        let mut levels: Vec<u64> =
+            roles.iter().filter_map(|e| e.get("access_level")?.as_u64()).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        match most_restrictive(&levels) {
             Some(l) => {
                 body[key] = json!(l);
                 restores.push(format!("{label} {}", level_name(l)));
+                for other in levels.iter().filter(|o| **o != l) {
+                    lost.push(format!(
+                        "{label} {} role level (only one role level can be restored; {} was)",
+                        level_name(*other),
+                        level_name(l)
+                    ));
+                }
             }
-            // An absent unprotect list is GitLab's own default, not a loss.
-            None if key != "unprotect_access_level" || !principals.is_empty() => {
+            // Fail closed: GitLab's default for an omitted level is maintainer,
+            // which may be broader than the per-principal grants it replaces.
+            None if key != "unprotect_access_level" => {
+                body[key] = json!(0);
+                restores.push(format!("{label} no_access instead of GitLab's default"));
+            }
+            // An absent unprotect list is GitLab's own default, not a loss;
+            // `no_access` is not a valid unprotect level, so there is no
+            // fail-closed value to send.
+            None if !principals.is_empty() => {
                 lost.push(format!(
                     "{label} role level (none to restore; GitLab's default applies, \
                      which may be broader)"
@@ -248,16 +269,29 @@ fn restore_body(name: &str, path: &str, have: &Value) -> Restore {
             restores.push(format!("{key} {v}"));
         }
     }
-    let restores = if restores.is_empty() {
-        format!("the protection of `{name}` (GitLab defaults)")
-    } else {
-        format!("the previous protection of `{name}` ({})", restores.join(", "))
-    };
-    Restore { body, restores, lost, check: path.to_string(), subject: format!("branch `{name}`") }
+    // Never empty: push and merge always contribute.
+    let restores = format!("the previous protection of `{name}` ({})", restores.join(", "));
+    Restore {
+        body,
+        restores,
+        lost,
+        check: path.to_string(),
+        subject: format!("branch `{name}`"),
+        landed: vec![
+            ("push_access_levels".into(), planned[0]),
+            ("merge_access_levels".into(), planned[1]),
+        ],
+    }
+}
+
+/// The most restrictive of these role levels: `no_access` if present, else
+/// the highest.
+fn most_restrictive(levels: &[u64]) -> Option<u64> {
+    if levels.contains(&0) { Some(0) } else { levels.iter().max().copied() }
 }
 
 /// True for an access entry that grants a role, not a user, group or key.
-fn is_role_entry(e: &Value) -> bool {
+pub(super) fn is_role_entry(e: &Value) -> bool {
     ["user_id", "group_id", "deploy_key_id"].iter().all(|k| e.get(k).is_none_or(Value::is_null))
 }
 
@@ -572,24 +606,28 @@ mod tests {
             "allow_force_push": true,
             "code_owner_approval_required": false,
         });
-        let r = restore_body("main", MAIN, &have);
+        let r = restore_body("main", MAIN, &have, [0, 40]);
+        // Merge had only a group grant: fail closed rather than omit the key.
         assert_eq!(
             r.body,
-            json!({"name": "main", "push_access_level": 30, "unprotect_access_level": 60,
+            json!({"name": "main", "push_access_level": 30, "merge_access_level": 0,
+                   "unprotect_access_level": 60,
                    "allow_force_push": true, "code_owner_approval_required": false})
         );
         assert_eq!(
             r.restores,
-            "the previous protection of `main` (push developer, unprotect admin, \
+            "the previous protection of `main` (push developer, \
+             merge no_access instead of GitLab's default, unprotect admin, \
              allow_force_push true, code_owner_approval_required false)"
         );
         assert_eq!(
             r.lost,
-            [
-                "1 push user/group/deploy-key grant(s)",
-                "merge role level (none to restore; GitLab's default applies, which may be broader)",
-                "1 merge user/group/deploy-key grant(s)",
-            ]
+            ["1 push user/group/deploy-key grant(s)", "1 merge user/group/deploy-key grant(s)"]
+        );
+        // The re-protect's own levels, not the ones being restored.
+        assert_eq!(
+            r.landed,
+            [("push_access_levels".to_string(), 0), ("merge_access_levels".to_string(), 40)]
         );
 
         // No unprotect list at all is GitLab's default, not a loss.
@@ -597,26 +635,58 @@ mod tests {
             "push_access_levels": [{"access_level": 40}],
             "merge_access_levels": [{"access_level": 40}],
         });
-        let r = restore_body("main", MAIN, &roles_only);
+        let r = restore_body("main", MAIN, &roles_only, [0, 40]);
         assert!(r.lost.is_empty(), "{:?}", r.lost);
         assert!(r.body.get("unprotect_access_level").is_none());
         assert_eq!((r.check.as_str(), r.subject.as_str()), (MAIN, "branch `main`"));
 
-        // Only a principal may unprotect: its role level is a loss too.
-        let principal_only =
-            json!({"unprotect_access_levels": [{"access_level": 40, "user_id": 3}]});
-        let r = restore_body("main", MAIN, &principal_only);
+        // Only a principal may push, merge or unprotect: push and merge fail
+        // closed; unprotect has no fail-closed level, so its role is a loss.
+        let principal_only = json!({
+            "push_access_levels": [{"access_level": 30, "user_id": 3}],
+            "unprotect_access_levels": [{"access_level": 40, "user_id": 3}],
+        });
+        let r = restore_body("main", MAIN, &principal_only, [0, 40]);
+        assert_eq!(r.body["push_access_level"], 0);
+        assert_eq!(r.body["merge_access_level"], 0);
+        assert!(r.body.get("unprotect_access_level").is_none());
         assert_eq!(
             r.lost,
             [
-                "push role level (none to restore; GitLab's default applies, which may be broader)",
-                "merge role level (none to restore; GitLab's default applies, which may be broader)",
+                "1 push user/group/deploy-key grant(s)",
                 "unprotect role level (none to restore; GitLab's default applies, which may be broader)",
                 "1 unprotect user/group/deploy-key grant(s)",
             ]
         );
-        // Nothing to name: no empty parentheses.
-        assert_eq!(r.restores, "the protection of `main` (GitLab defaults)");
+        assert_eq!(
+            r.restores,
+            "the previous protection of `main` (push no_access instead of GitLab's default, \
+             merge no_access instead of GitLab's default)"
+        );
+    }
+
+    #[test]
+    fn restore_body_keeps_no_access_and_names_the_role_levels_it_drops() {
+        // `no_access` beside maintainer is restored as `no_access`, not as the
+        // looser maintainer, and the dropped maintainer level is named.
+        let have = json!({
+            "push_access_levels": [{"access_level": 40}, {"access_level": 0}],
+            "merge_access_levels": [{"access_level": 30}, {"access_level": 40},
+                                    {"access_level": 40}],
+        });
+        let r = restore_body("main", MAIN, &have, [0, 40]);
+        assert_eq!(r.body["push_access_level"], 0);
+        // Without a `no_access`, the highest level is the most restrictive.
+        assert_eq!(r.body["merge_access_level"], 40);
+        assert_eq!(
+            r.lost,
+            [
+                "push maintainer role level (only one role level can be restored; no_access was)",
+                "merge developer role level (only one role level can be restored; maintainer was)",
+            ]
+        );
+        assert_eq!(most_restrictive(&[]), None);
+        assert_eq!(most_restrictive(&[30, 60]), Some(60));
     }
 
     #[test]
@@ -630,6 +700,11 @@ mod tests {
         let restore = post.restore.as_ref().expect("re-protect carries a restore");
         assert_eq!(restore.body["push_access_level"], 40);
         assert_eq!(restore.body["merge_access_level"], 40);
+        // The spec's levels, which a conflicting retry must show to count as landed.
+        assert_eq!(
+            restore.landed,
+            [("push_access_levels".to_string(), 0), ("merge_access_levels".to_string(), 40)]
+        );
         let Action::Api(del) = &p.actions[0] else { panic!() };
         assert!(del.restore.is_none());
     }
