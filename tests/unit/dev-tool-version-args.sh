@@ -48,12 +48,17 @@ _script_version_vars() {
 # <run-marker> is the script path the Dockerfile RUN step invokes.
 check_forwarded() {
     local script="$1" dockerfile="$2" marker="$3"
-    local run_line var arg_line skip
+    local run_line from_line var arg_line skip
     run_line="$(command grep -nF "$marker" "$dockerfile" | command head -n1 | command cut -d: -f1)"
     if [ -z "$run_line" ]; then
         echo "no RUN step invokes $marker"
         return 0
     fi
+    # An ARG is scoped to the stage it is declared in: one from an earlier
+    # stage (or the pre-FROM global scope) is not in the RUN's environment.
+    from_line="$(command head -n "$run_line" "$dockerfile" | command grep -nE '^FROM ' |
+        command tail -n1 | command cut -d: -f1)"
+    from_line="${from_line:-0}"
     while IFS= read -r var; do
         [ -n "$var" ] || continue
         skip=false
@@ -63,11 +68,18 @@ check_forwarded() {
             echo "$var: ARG has a non-empty default (must be empty; the script owns the default)"
             continue
         fi
-        arg_line="$(command grep -nE "^ARG ${var}=?\$" "$dockerfile" | command head -n1 | command cut -d: -f1)"
+        # The declaration that governs the RUN is the LAST one at or before it
+        # (a later stage may legitimately redeclare an ARG).
+        arg_line="$(command head -n "$run_line" "$dockerfile" | command grep -nE "^ARG ${var}=?\$" |
+            command tail -n1 | command cut -d: -f1)"
         if [ -z "$arg_line" ]; then
-            echo "$var: not declared as a Dockerfile ARG (a compose pin would be silently dropped)"
-        elif [ "$arg_line" -gt "$run_line" ]; then
-            echo "$var: ARG declared after the RUN step for $marker"
+            if command grep -qE "^ARG ${var}=?\$" "$dockerfile"; then
+                echo "$var: ARG declared after the RUN step for $marker"
+            else
+                echo "$var: not declared as a Dockerfile ARG (a compose pin would be silently dropped)"
+            fi
+        elif [ "$arg_line" -lt "$from_line" ]; then
+            echo "$var: ARG declared before the FROM of the stage that runs $marker (out of scope)"
         fi
     done < <(_script_version_vars "$script")
 }
@@ -137,6 +149,14 @@ test_fixture_arg_after_run_fails() {
         "BAR_VERSION: ARG declared after the RUN step" "an ARG after the RUN is reported"
 }
 
+test_fixture_arg_in_earlier_stage_fails() {
+    _fixture "$(printf 'FROM a AS one\nARG FOO_VERSION=\nARG BAR_VERSION=\nFROM b AS two\nARG FOO_VERSION=\nRUN /x/tool.sh')"
+    assert_contains "$(check_forwarded "$SCRATCH/tool.sh" "$SCRATCH/Dockerfile" /x/tool.sh)" \
+        "BAR_VERSION: ARG declared before the FROM" "an ARG from an earlier stage is reported"
+    assert_not_contains "$(check_forwarded "$SCRATCH/tool.sh" "$SCRATCH/Dockerfile" /x/tool.sh)" \
+        "FOO_VERSION" "an ARG redeclared in the RUN's own stage is accepted"
+}
+
 test_fixture_missing_run_fails() {
     _fixture "$(printf 'ARG FOO_VERSION=\nARG BAR_VERSION=')"
     assert_contains "$(check_forwarded "$SCRATCH/tool.sh" "$SCRATCH/Dockerfile" /x/tool.sh)" \
@@ -203,6 +223,7 @@ run_test "test_fixture_clean_passes" "fixture: fully forwarded passes"
 run_test "test_fixture_missing_arg_fails" "fixture: missing ARG fails"
 run_test "test_fixture_nonempty_default_fails" "fixture: non-empty ARG default fails"
 run_test "test_fixture_arg_after_run_fails" "fixture: ARG after RUN fails"
+run_test "test_fixture_arg_in_earlier_stage_fails" "fixture: ARG in an earlier stage fails"
 run_test "test_fixture_missing_run_fails" "fixture: missing RUN step fails"
 run_test "test_empty_arg_keeps_script_default" "empty ARG keeps the script default; set ARG overrides"
 run_test "test_override_still_verified" "overridden version still goes through download verification"
