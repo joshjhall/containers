@@ -505,7 +505,6 @@ fn mode_bits_are_enforced(scratch: &Path) -> bool {
 /// empty. Returns the aside path and the guard that unlocks it.
 #[cfg(unix)]
 fn lock_aside(state_root: &Path) -> (PathBuf, RestoreMode) {
-    use std::os::unix::fs::PermissionsExt;
     let parent = state_root.join("stibbons").join("agent-scripts");
     let asides: Vec<PathBuf> = std::fs::read_dir(&parent)
         .unwrap()
@@ -514,11 +513,20 @@ fn lock_aside(state_root: &Path) -> (PathBuf, RestoreMode) {
         .collect();
     assert_eq!(asides.len(), 1, "exactly one aside at MovedAside: {asides:?}");
     let aside = asides.into_iter().next().unwrap();
-    let locked = aside.join("locked");
+    let guard = lock_dir(&aside);
+    (aside, guard)
+}
+
+/// Makes `dir` undeletable by `remove_dir_all`: a `0500` subdirectory
+/// holding a file, which it cannot empty. Returns the unlocking guard.
+#[cfg(unix)]
+fn lock_dir(dir: &Path) -> RestoreMode {
+    use std::os::unix::fs::PermissionsExt;
+    let locked = dir.join("locked");
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("pin"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
-    (aside, RestoreMode(locked))
+    RestoreMode(locked)
 }
 
 /// #1646: if a moved-aside tree cannot be removed after a successful
@@ -625,4 +633,132 @@ fn aside_cleanup_failure_after_failed_install_reports_install_error() {
     assert!(matches!(err, ScriptsDirError::UnsafePath { .. }), "{err:?}");
     let aside_name = aside.file_name().unwrap().to_string_lossy().into_owned();
     assert_eq!(leftovers(tmp.path()), vec![aside_name], "only the locked aside survives");
+}
+
+/// What [`install_with_two_asides`] observed: both aside paths, in the order
+/// they were moved aside, and the lock guards (kept alive until drop).
+#[cfg(unix)]
+struct TwoAsides {
+    err: ScriptsDirError,
+    dir: PathBuf,
+    first: PathBuf,
+    second: PathBuf,
+    _guards: Vec<RestoreMode>,
+}
+
+/// Drives one prepare that moves two trees aside and then installs. At the
+/// first `MovedAside`, the first aside is locked and a fresh `0700` differing
+/// occupant is planted at the target. The retried rename hits that occupant,
+/// and the loop moves it aside as well (the second aside). The rename after
+/// that succeeds. With `lock_second`, the second aside is also made
+/// undeletable.
+#[cfg(unix)]
+fn install_with_two_asides(state_root: &Path, lock_second: bool) -> TwoAsides {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = prepare_scripts_dir(Some(state_root), "myproject-agent-1", &scripts()).unwrap();
+    let parent = dir.parent().unwrap().to_owned();
+    let mut first: Option<PathBuf> = None;
+    let mut second: Option<PathBuf> = None;
+    let mut guards = Vec::new();
+
+    let err =
+        prepare_with_hook(Some(state_root), "myproject-agent-1", &other_scripts(), &mut |s| {
+            if s != Stage::MovedAside {
+                return;
+            }
+            if let Some(first) = &first {
+                assert!(second.is_none(), "more than two move-asides");
+                let others: Vec<PathBuf> = std::fs::read_dir(&parent)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| {
+                        p != first
+                            && p.file_name()
+                                .unwrap()
+                                .to_string_lossy()
+                                .starts_with(".myproject-agent-1.old-")
+                    })
+                    .collect();
+                assert_eq!(others.len(), 1, "exactly one new aside: {others:?}");
+                let aside = others.into_iter().next().unwrap();
+                assert!(aside.join("rival.sh").exists(), "second aside is the planted rival");
+                if lock_second {
+                    guards.push(lock_dir(&aside));
+                }
+                second = Some(aside);
+            } else {
+                let (aside, guard) = lock_aside(state_root);
+                guards.push(guard);
+                first = Some(aside);
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+                std::fs::write(dir.join("rival.sh"), "x").unwrap();
+            }
+        })
+        .expect_err("a locked aside must fail the prepare");
+
+    TwoAsides {
+        err,
+        dir,
+        first: first.expect("first move-aside happened"),
+        second: second.expect("second move-aside happened"),
+        _guards: guards,
+    }
+}
+
+/// Asserts `err` is the `Io` error for `path`.
+#[cfg(unix)]
+fn assert_io_names(err: &ScriptsDirError, path: &Path) {
+    match err {
+        ScriptsDirError::Io { path: got, .. } => {
+            assert_eq!(*got, path.display().to_string(), "{err}");
+        }
+        other => panic!("expected Io naming {}, got {other:?}", path.display()),
+    }
+}
+
+/// #1697: when the first of several asides cannot be removed, the cleanup
+/// loop still removes the later ones. An early return on the first removal
+/// failure would leak the second aside.
+#[cfg(unix)]
+#[test]
+fn first_aside_cleanup_failure_still_removes_later_asides() {
+    let tmp = tempfile::tempdir().unwrap();
+    if !mode_bits_are_enforced(tmp.path()) {
+        return;
+    }
+
+    let run = install_with_two_asides(tmp.path(), false);
+
+    assert_io_names(&run.err, &run.first);
+    assert!(!run.second.exists(), "later aside leaked: {}", run.second.display());
+    assert_complete(&run.dir, &other_scripts());
+    let first_name = run.first.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(leftovers(tmp.path()), vec![first_name], "only the locked aside survives");
+}
+
+/// #1697: when several asides cannot be removed, the error names the FIRST
+/// one. With a single failing aside, first-error and last-error look the
+/// same, so both asides are locked here.
+#[cfg(unix)]
+#[test]
+fn multiple_aside_cleanup_failures_report_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    if !mode_bits_are_enforced(tmp.path()) {
+        return;
+    }
+
+    let run = install_with_two_asides(tmp.path(), true);
+
+    assert_io_names(&run.err, &run.first);
+    assert!(run.second.exists(), "the locked second aside cannot be removed");
+    assert_complete(&run.dir, &other_scripts());
+    let mut want: Vec<String> = [&run.first, &run.second]
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    want.sort();
+    let mut got = leftovers(tmp.path());
+    got.sort();
+    assert_eq!(got, want, "both locked asides survive");
 }
