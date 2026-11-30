@@ -591,6 +591,251 @@ test_installed_version_line() {
         "empty R --version output fails"
 }
 
+# ============================================================================
+# CRAN origin for r-recommended's r-cran-* deps (#1834)
+# ============================================================================
+# Debian main carries several r-cran-* packages at the same upstream version
+# with a plain `-1` revision, which sorts above CRAN's `-1~trixiecran.0`. r.sh
+# pins the CRAN origin and asserts every installed R package is a CRAN build.
+
+# _all_cran <codename> <dpkg-query rows> — "pass", or "fail" then ":" and the
+# offenders the helper printed. _all_cran_verdict keeps only pass/fail.
+_all_cran() {
+    bash -c '
+        source "$1"
+        if out=$(printf "%s" "$3" | r_packages_all_cran "$2"); then
+            echo pass
+        else
+            echo "fail${out:+:$out}"
+        fi
+    ' _ "$CHECKS_FILE" "$1" "$2"
+}
+
+_all_cran_verdict() {
+    local out
+    out=$(_all_cran "$1" "$2")
+    printf '%s' "${out%%:*}"
+}
+
+DPKG_ALL_CRAN='ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-base-dev|4.5.3-1~trixiecran.0
+ii |r-recommended|4.5.3-1~trixiecran.0
+ii |r-cran-boot|1.3-32-1~trixiecran.0
+ii |r-cran-mass|7.3-65-1~trixiecran.0'
+
+test_r_sh_pins_cran_origin() {
+    # The host is passed as bash -c's $1, never interpolated into the script
+    assert_file_contains "$SOURCE_FILE" \
+        "^    bash -c 'printf \"Package: r-base\\* r-cran-\\* r-recommended\\\\nPin: origin %s\\\\nPin-Priority: 600\\\\n\" \"\\\$1\" >/etc/apt/preferences.d/r-cran' \\\\\$" \
+        "r.sh pins r-base*, r-cran-* and r-recommended to the CRAN host at 600"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    _ "\${R_CRAN_HOST}"$' \
+        "the pinned host is R_CRAN_HOST, passed as an argument"
+    # Run r.sh's own pin-writing command, redirected into a sandbox, and check
+    # the stanza apt will actually read
+    local sandbox pin
+    sandbox=$(command mktemp -d)
+    command sed -n '/^log_command "Pinning R packages to the CRAN origin"/,/^    _ "\${R_CRAN_HOST}"$/p' "$SOURCE_FILE" |
+        command sed -e '1d' -e "s|/etc/apt/preferences.d/r-cran|$sandbox/r-cran|" >"$sandbox/pin.sh"
+    # Never run the extracted command unless it is confined to the sandbox: if
+    # r.sh's pin path changes, the rewrite above misses and it would write the
+    # real /etc/apt/preferences.d
+    if command grep -q '/etc/' "$sandbox/pin.sh" || ! command grep -qF "$sandbox/r-cran" "$sandbox/pin.sh"; then
+        command rm -rf "$sandbox"
+        assert_equals "confined" "escapes sandbox" "r.sh's pin command is redirected into the sandbox"
+        return
+    fi
+    bash -c '
+        R_CRAN_HOST=cloud.r-project.org
+        source "$1"
+    ' _ "$sandbox/pin.sh"
+    pin=$(command cat "$sandbox/r-cran" 2>/dev/null || true)
+    command rm -rf "$sandbox"
+    assert_equals "Package: r-base* r-cran-* r-recommended
+Pin: origin cloud.r-project.org
+Pin-Priority: 600" "$pin" "r.sh's pin command writes the CRAN origin stanza"
+    # The pinned host must be derived from the repo URL r.sh actually
+    # configures: evaluate r.sh's own R_CRAN_REPO_URL and R_CRAN_HOST lines, so
+    # a changed host or a dropped https:// scheme cannot pass against a copy
+    local host
+    host=$(bash -c '
+        eval "$(command grep -E "^R_CRAN_(REPO_URL|HOST)=" "$1")"
+        printf "%s|%s" "$R_CRAN_REPO_URL" "$R_CRAN_HOST"
+    ' _ "$SOURCE_FILE")
+    assert_equals "https://cloud.r-project.org/bin/linux/debian|cloud.r-project.org" "$host" \
+        "R_CRAN_HOST is the bare hostname of r.sh's R_CRAN_REPO_URL"
+    # The pin must exist before the apt_update that resolves the R install
+    local order
+    order=$(command awk '
+        /preferences\.d\/r-cran/ && !pin {pin = NR}
+        /^apt_update$/ && pin && !upd {upd = NR}
+        /^    r-recommended="/ && !inst {inst = NR}
+        END {print ((pin && upd && inst && pin < upd && upd < inst) ? "ok" : "bad:" pin "/" upd "/" inst)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$order" "the CRAN pin is written before apt_update and the R install"
+}
+
+test_r_sh_guards_cran_origin() {
+    # The canned rows below are only realistic if r.sh queries exactly this
+    # format and these packages — dropping 'r-cran-*' would silently stop
+    # checking r-recommended's deps
+    assert_file_contains "$SOURCE_FILE" \
+        '^_r_pkg_status=\$(dpkg-query -W -f='"'"'\${db:Status-Abbrev}|\${Package}|\${Version}\\n'"'"' \\$' \
+        "r.sh queries dpkg for status|package|version rows"
+    assert_file_contains "$SOURCE_FILE" \
+        '^    '"'"'r-base\*'"'"' '"'"'r-cran-\*'"'"' r-recommended 2>/dev/null) || true$' \
+        "r.sh queries r-base*, r-cran-* and r-recommended"
+    assert_file_contains "$SOURCE_FILE" \
+        '^if ! _r_non_cran=\$(r_packages_all_cran "\${VERSION_CODENAME}" <<<"\$_r_pkg_status"); then$' \
+        "r.sh checks installed R packages are CRAN builds"
+    local verdict
+    verdict=$(command awk '
+        /^    r-recommended="/ {inst = NR}
+        /^if ! _r_non_cran=/ {chk = NR}
+        /^if ! _r_non_cran=\$\(r_packages_all_cran / {inblk = 1; next}
+        inblk && /^[[:space:]]+exit 1$/ {found = 1}
+        inblk && /^fi$/ {inblk = 0; blocks++; if (found) ok++; found = 0}
+        END {print ((blocks == 1 && ok == 1 && inst && chk > inst) ? "ok" : "bad:" blocks "/" ok "/" inst "/" chk)}
+    ' "$SOURCE_FILE")
+    assert_equals "ok" "$verdict" \
+        "r.sh exits 1 after the R install when a package is not a CRAN build"
+}
+
+# _run_guard <dpkg-query stdout> [stub exit] — run r.sh's own origin-guard
+# block (the dpkg-query call through its closing `fi`) against a stub
+# dpkg-query that prints the given rows and, when they are empty, the "no
+# packages found" stderr dpkg-query gives. The stub exits with [stub exit]
+# (default: 0 with rows, 1 without). Prints the logged errors then "rc=<n>".
+_run_guard() {
+    local sandbox
+    sandbox=$(command mktemp -d)
+    printf '%s' "$1" >"$sandbox/rows"
+    printf '%s' "${2:-$([ -n "$1" ] && echo 0 || echo 1)}" >"$sandbox/rc"
+    command cat >"$sandbox/dpkg-query" <<'STUB'
+#!/bin/bash
+rows=$(< "$(dirname "$0")/rows")
+if [ -z "$rows" ]; then
+    echo "dpkg-query: no packages found matching r-cran-*" >&2
+else
+    printf '%s\n' "$rows"
+fi
+exit "$(< "$(dirname "$0")/rc")"
+STUB
+    command chmod +x "$sandbox/dpkg-query"
+    command sed -n '/^_r_pkg_status=\$(dpkg-query/,/^fi$/p' "$SOURCE_FILE" >"$sandbox/guard.sh"
+    # PATH is set inside the child: BASH_ENV can rebuild an inherited PATH
+    bash -c '
+        set -euo pipefail
+        PATH="$3:$PATH"
+        source "$1"
+        log_error() { printf "ERR: %s\n" "$*"; }
+        log_feature_end() { :; }
+        VERSION_CODENAME=trixie
+        R_VERSION_SHORT=40
+        source "$2"
+        echo "rc=0"
+    ' _ "$CHECKS_FILE" "$sandbox/guard.sh" "$sandbox" || echo "rc=$?"
+    command rm -rf "$sandbox"
+}
+
+test_r_sh_guard_block_behaviour() {
+    local out
+    out=$(_run_guard "$DPKG_ALL_CRAN")
+    assert_equals "rc=0" "$out" "the guard passes an all-CRAN install"
+
+    # Real dpkg-query prints the rows it found AND exits 1 when any one
+    # pattern matched nothing; the rows must still be checked, not discarded
+    out=$(_run_guard "$DPKG_ALL_CRAN" 1)
+    assert_equals "rc=0" "$out" "the guard passes all-CRAN rows despite a non-zero dpkg-query exit"
+
+    out=$(_run_guard "$DPKG_ALL_CRAN
+ii |r-cran-class|7.3-23-1")
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-cran-class 7.3-23-1
+rc=1" "$out" "the guard exits 1 naming the Debian main package"
+
+    # The stderr line keeps a trailing space (tr turns its newline into one),
+    # spelled as ${sp} so no source line ends in whitespace
+    local sp=' '
+    out=$(_run_guard "")
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): <no installed R packages found>
+ERR: dpkg-query: dpkg-query: no packages found matching r-cran-*${sp}
+rc=1" "$out" "with no rows the guard exits 1 and logs dpkg-query's stderr"
+
+    # Rows that matched but none installed: name them, not dpkg-query's stderr
+    out=$(_run_guard 'un |r-base-core|' 0)
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): <no installed R packages found>
+ERR: dpkg-query matched only packages that are not installed: un |r-base-core|
+rc=1" "$out" "with only not-installed rows the guard exits 1 and logs those rows"
+}
+
+test_all_cran_passes() {
+    assert_equals "pass" "$(_all_cran trixie "$DPKG_ALL_CRAN")" \
+        "all-CRAN trixie packages pass"
+}
+
+test_all_cran_debian_main_row_fails() {
+    local mixed="$DPKG_ALL_CRAN
+ii |r-cran-class|7.3-23-1
+ii |r-cran-nlme|3.1.168-1"
+    assert_equals "fail:r-cran-class 7.3-23-1
+r-cran-nlme 3.1.168-1" "$(_all_cran trixie "$mixed")" \
+        "Debian main r-cran-* builds fail and are named"
+}
+
+test_all_cran_wrong_codename_fails() {
+    assert_equals "fail" "$(_all_cran_verdict bookworm "$DPKG_ALL_CRAN")" \
+        "trixie CRAN builds do not satisfy a bookworm check"
+    assert_equals "pass" \
+        "$(_all_cran bookworm 'ii |r-cran-mass|7.3-65-1~bookwormcran.0')" \
+        "bookworm CRAN builds pass a bookworm check"
+}
+
+test_all_cran_ignores_not_installed() {
+    # dpkg-query -W also lists packages dpkg merely knows of (e.g. `un`, `rc`)
+    local rows="$DPKG_ALL_CRAN
+un |r-base-html|
+rc |r-cran-class|7.3-23-1"
+    assert_equals "pass" "$(_all_cran trixie "$rows")" \
+        "rows that are not installed (un/rc) are ignored"
+}
+
+test_all_cran_checks_held_and_half_installed() {
+    # Only the actual-state letter decides whether a row is checked: a held
+    # (`hi`) or half-installed / unconfigured (`iH`, `iU`, `iF`) Debian main
+    # build is on disk and must fail, not be skipped
+    local state
+    for state in 'hi' 'iH' 'iU' 'iF'; do
+        assert_equals "fail:r-cran-class 7.3-23-1" \
+            "$(_all_cran trixie "$DPKG_ALL_CRAN
+${state} |r-cran-class|7.3-23-1")" \
+            "a ${state} Debian main row fails"
+    done
+    assert_equals "pass" \
+        "$(_all_cran trixie 'hi |r-cran-mass|7.3-65-1~trixiecran.0')" \
+        "a held CRAN build passes"
+}
+
+test_all_cran_empty_fails() {
+    assert_equals "fail" "$(_all_cran trixie '')" \
+        "no installed R packages fails closed"
+    assert_equals "fail" "$(_all_cran trixie 'un |r-base-core|')" \
+        "only not-installed rows fails closed"
+    # The full output, not just the verdict: an early return prints nothing,
+    # while a dropped guard would run awk with suffix "~cran." and list rows
+    assert_equals "fail" "$(_all_cran '' "$DPKG_ALL_CRAN")" \
+        "empty codename fails closed before checking any row"
+    assert_equals "fail" "$(_all_cran '' 'ii |r-cran-x|1.0-1~cran.0')" \
+        "empty codename never passes a row that contains ~cran."
+}
+
+test_all_cran_suffix_not_substring_of_upstream() {
+    # The suffix must include the `~`: a Debian main revision that merely
+    # mentions the codename is not a CRAN build
+    assert_equals "fail:r-cran-mass 7.3-65-1+trixiecran.0" \
+        "$(_all_cran trixie 'ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
+        "a revision without CRAN's ~<codename>cran. suffix fails"
+}
+
 run_test test_script_exists_and_executable "Script exists and is executable"
 run_test test_uses_strict_mode "Uses set -euo pipefail"
 run_test test_sources_feature_header "Sources feature-header.sh"
@@ -643,5 +888,15 @@ run_test test_cran_version_dpkg_ordering "CRAN version: dpkg ordering, not sort 
 run_test test_cran_version_without_dpkg_fails "CRAN version: fails closed without dpkg"
 run_test test_cran_version_absent_fails "CRAN version: absent version fails"
 run_test test_installed_version_line "Installed R --version line matches pin"
+run_test test_r_sh_pins_cran_origin "r.sh pins R packages to the CRAN origin before install"
+run_test test_r_sh_guards_cran_origin "r.sh fails closed when an R package is not a CRAN build"
+run_test test_r_sh_guard_block_behaviour "r.sh origin guard block: pass / offender / empty behaviour"
+run_test test_all_cran_passes "CRAN origin: all-CRAN packages pass"
+run_test test_all_cran_debian_main_row_fails "CRAN origin: Debian main rows fail and are named"
+run_test test_all_cran_wrong_codename_fails "CRAN origin: codename must match"
+run_test test_all_cran_ignores_not_installed "CRAN origin: not-installed rows ignored"
+run_test test_all_cran_checks_held_and_half_installed "CRAN origin: held / half-installed rows are checked"
+run_test test_all_cran_empty_fails "CRAN origin: empty input / codename fails closed"
+run_test test_all_cran_suffix_not_substring_of_upstream "CRAN origin: suffix requires the tilde"
 
 generate_report
