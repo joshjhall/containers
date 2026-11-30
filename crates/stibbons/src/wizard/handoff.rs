@@ -646,6 +646,39 @@ Wizard selections:
         assert!(cancel_is_no(Err(E::NotTTY)).is_err(), "other errors still fail");
     }
 
+    /// The real runner passes each step's exact argv and maps a non-zero exit
+    /// to an error naming the command.
+    #[test]
+    fn system_claude_install_runs_the_exact_argv() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("argv.log");
+        let stub = dir.path().join("claude");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\nprintf '\\n' >> '{}'\n\
+                 [ \"$2\" = enable ] && exit 3\nexit 0\n",
+                log.display(),
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cli = SystemClaude { bin: Some(stub) };
+
+        cli.install(Install::Marketplace).unwrap();
+        cli.install(Install::Plugin).unwrap();
+        let err = cli.install(Install::Enable).unwrap_err().to_string();
+        assert_eq!(err, "`claude plugin enable dev-core@librarian` failed");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "plugin|marketplace|add|joshjhall/librarian|\n\
+             plugin|install|dev-core@librarian|\n\
+             plugin|enable|dev-core@librarian|\n"
+        );
+    }
+
     #[test]
     fn missing_steps_cover_each_gap() {
         assert_eq!(missing(ALL), []);
