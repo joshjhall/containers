@@ -637,6 +637,14 @@ test_r_sh_pins_cran_origin() {
     sandbox=$(command mktemp -d)
     command sed -n '/^log_command "Pinning R packages to the CRAN origin"/,/^    _ "\${R_CRAN_HOST}"$/p' "$SOURCE_FILE" |
         command sed -e '1d' -e "s|/etc/apt/preferences.d/r-cran|$sandbox/r-cran|" >"$sandbox/pin.sh"
+    # Never run the extracted command unless it is confined to the sandbox: if
+    # r.sh's pin path changes, the rewrite above misses and it would write the
+    # real /etc/apt/preferences.d
+    if command grep -q '/etc/' "$sandbox/pin.sh" || ! command grep -qF "$sandbox/r-cran" "$sandbox/pin.sh"; then
+        command rm -rf "$sandbox"
+        assert_equals "confined" "escapes sandbox" "r.sh's pin command is redirected into the sandbox"
+        return
+    fi
     bash -c '
         R_CRAN_HOST=cloud.r-project.org
         source "$1"
