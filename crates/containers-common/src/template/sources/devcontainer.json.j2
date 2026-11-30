@@ -14,6 +14,7 @@
   // the first link of any project postStartCommand chain.
   "postStartCommand": "recover-entrypoint && echo 'Container started'",
   "customizations": {
+{%- if include_vscode %}
     "vscode": {
       "extensions": [
 {%- for ext in vscode_extensions %}
@@ -33,14 +34,17 @@
           }
         }
       }
-    }{% if zed_extensions %},
+    }{% if include_zed and zed_extensions %},{% endif %}
+{%- endif %}
+{%- if include_zed and zed_extensions %}
     "zed": {
       "extensions": [
 {%- for ext in zed_extensions %}
         "{{ ext }}"{% if not loop.last %},{% endif %}
 {%- endfor %}
       ]
-    }{% endif %}
+    }
+{%- endif %}
   },
   "remoteUser": "{{ username }}",
   // Keep the image-native UID/GID (1000:1000). Left at its default (true),

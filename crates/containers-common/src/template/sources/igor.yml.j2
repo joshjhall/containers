@@ -7,6 +7,12 @@ project:
   name: {{ project_name }}
   username: {{ username }}
   base_image: {{ base_image }}
+{%- if project_ides is not none %}
+  ides:{% if not project_ides %} []{% endif %}
+{%- for ide in project_ides %}
+    - {{ ide }}
+{%- endfor %}
+{%- endif %}
 features:
 {%- for feat in explicit_features %}
   - {{ feat }}

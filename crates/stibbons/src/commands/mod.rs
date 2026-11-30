@@ -17,6 +17,8 @@
 //!
 //! - [`init`] — scaffold a new project from the wizard or an existing
 //!   `.igor.yml`.
+//! - [`new`] — bootstrap a new repo's foundation: baseline render plus the
+//!   host platform settings, from flags or prompts.
 //! - [`add_remove`] — change the feature selection and re-render.
 //! - [`update`] — re-render the existing selection after a version bump.
 //! - [`setup`] — repository configuration: issue-tracker label sync, and the
@@ -35,6 +37,7 @@
 pub mod add_remove;
 pub mod features;
 pub mod init;
+pub mod new;
 pub mod setup;
 pub mod shared;
 pub mod status;

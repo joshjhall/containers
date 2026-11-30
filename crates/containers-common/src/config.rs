@@ -64,6 +64,24 @@ pub struct ProjectConfig {
     /// Workspace directory inside the container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_dir: Option<String>,
+
+    /// IDEs whose `devcontainer.json` customizations are rendered (`vscode`,
+    /// `zed`); `None` renders both (the behavior before this field existed),
+    /// `Some([])` neither. `stibbons init` fills it from the IDE answer that
+    /// `stibbons new` recorded, so the question is asked once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ides: Option<Vec<String>>,
+}
+
+/// The IDE names [`ProjectConfig::ides`] accepts.
+pub const KNOWN_IDES: [&str; 2] = ["vscode", "zed"];
+
+impl ProjectConfig {
+    /// Whether `ide`'s devcontainer customizations are rendered.
+    #[must_use]
+    pub fn wants_ide(&self, ide: &str) -> bool {
+        self.ides.as_ref().is_none_or(|list| list.iter().any(|i| i == ide))
+    }
 }
 
 /// Agent/worktree settings.
@@ -191,6 +209,15 @@ impl IgorConfig {
         check_field("project.username", &self.project.username, is_ident_char)?;
         check_field("project.base_image", &self.project.base_image, is_image_ref_char)?;
         check_field("containers_dir", &self.containers_dir, is_rel_path_char)?;
+        for ide in self.project.ides.iter().flatten() {
+            if !KNOWN_IDES.contains(&ide.as_str()) {
+                return Err(format!(
+                    "project.ides: unknown IDE {ide:?} (known: {})",
+                    KNOWN_IDES.join(" ")
+                )
+                .into());
+            }
+        }
         Ok(())
     }
 
@@ -372,6 +399,7 @@ mod tests {
                 username: "developer".into(),
                 base_image: "debian:trixie-slim".into(),
                 working_dir: None,
+                ides: None,
             },
             ..IgorConfig::default()
         };
@@ -399,6 +427,31 @@ mod tests {
                 assert!(msg.contains(field), "error names the field: {msg}");
             }
         }
+    }
+
+    /// `project.ides` accepts the known IDEs (and an empty list) and rejects
+    /// anything else, naming the field.
+    #[test]
+    fn validate_checks_project_ides() {
+        let mut cfg = cfg_with("name", "myapp");
+        cfg.project.ides = Some(vec!["vscode".into(), "zed".into()]);
+        cfg.validate().unwrap();
+        cfg.project.ides = Some(Vec::new());
+        cfg.validate().unwrap();
+        cfg.project.ides = Some(vec!["emacs".into()]);
+        let msg = cfg.validate().unwrap_err().to_string();
+        assert!(msg.contains("project.ides") && msg.contains("emacs"), "{msg}");
+    }
+
+    /// `None` keeps both IDEs (configs written before the field existed).
+    #[test]
+    fn wants_ide_defaults_to_every_ide() {
+        let mut p = ProjectConfig::default();
+        assert!(p.wants_ide("vscode") && p.wants_ide("zed"));
+        p.ides = Some(vec!["zed".into()]);
+        assert!(!p.wants_ide("vscode") && p.wants_ide("zed"));
+        p.ides = Some(Vec::new());
+        assert!(!p.wants_ide("vscode") && !p.wants_ide("zed"));
     }
 
     /// The baseline the rejections are measured against: the same builder with

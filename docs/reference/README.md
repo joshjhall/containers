@@ -11,6 +11,8 @@ APIs, and system specifications.
   arguments and environment variables
 - [**Feature Dependencies**](features.md) - Which tools depend on which other
   tools
+- [**stibbons new**](stibbons-new.md) - Bootstrap a new repo: choose
+  language slices, CI host, IDEs and platform settings, then render the baseline
 - [**stibbons setup standards**](stibbons-setup-standards.md) - Apply and
   drift-check the repo baseline (lint, hooks, tests, CI)
 - [**stibbons setup platform**](stibbons-setup-platform.md) - Show, apply and

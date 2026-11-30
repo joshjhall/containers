@@ -51,7 +51,18 @@ fn run_platform(args: PlatformArgs) -> Result<SetupOutcome, Box<dyn std::error::
     };
     let host = resolve_host(&ci)?;
     let opts = platform::Options { root: std::env::current_dir()?, host, mode, allow_unverified };
-    let (api, backend): (_, Box<dyn labels::backend::LabelBackend>) = match host {
+    let drift = run_platform_live(&opts, &mut std::io::stdout(), &mut std::io::stderr())?;
+    Ok(if drift { SetupOutcome::Drift } else { SetupOutcome::Done })
+}
+
+/// One platform pass against the real host CLI (`gh` / `glab`); returns
+/// whether the host drifted from the spec. Shared with `stibbons new`.
+pub fn run_platform_live(
+    opts: &platform::Options,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let (api, backend): (_, Box<dyn labels::backend::LabelBackend>) = match opts.host {
         labels::Platform::GitHub => {
             (platform::api::CliApi::github(), Box::new(labels::backend::GithubCli))
         }
@@ -59,14 +70,7 @@ fn run_platform(args: PlatformArgs) -> Result<SetupOutcome, Box<dyn std::error::
             (platform::api::CliApi::gitlab(), Box::new(labels::backend::GitlabCli))
         }
     };
-    let drift = platform::run(
-        &opts,
-        &api,
-        backend.as_ref(),
-        &mut std::io::stdout(),
-        &mut std::io::stderr(),
-    )?;
-    Ok(if drift { SetupOutcome::Drift } else { SetupOutcome::Done })
+    platform::run(opts, &api, backend.as_ref(), out, err)
 }
 
 /// `--ci`, else the `origin` remote's host (as `setup standards` picks CI).

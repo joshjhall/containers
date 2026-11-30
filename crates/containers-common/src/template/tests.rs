@@ -485,3 +485,64 @@ fn zed_extensions_empty_when_no_zed_aware_features() {
         "zed_extensions should be empty when no enabled feature contributes any"
     );
 }
+
+/// Render `devcontainer.json` for terraform (which carries both VS Code and Zed
+/// extensions) with `ides`, and parse it (dropping the `//` comment lines).
+fn devcontainer_customizations(ides: Option<&[&str]>) -> serde_json::Value {
+    let reg = Registry::new();
+    let sel = resolve(&make_explicit(&["terraform"]), &reg);
+    let ctx = RenderContext::new(
+        ProjectConfig {
+            name: "test".into(),
+            username: "dev".into(),
+            base_image: "debian:trixie-slim".into(),
+            ides: ides.map(|l| l.iter().map(|s| (*s).to_string()).collect()),
+            ..ProjectConfig::default()
+        },
+        "containers",
+        &sel,
+        &reg,
+        BTreeMap::new(),
+        AgentConfig::default(),
+    );
+    let output = Renderer::new().unwrap().render("devcontainer.json.tmpl", &ctx).unwrap();
+    let json: String =
+        output.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    let v: serde_json::Value = serde_json::from_str(&json)
+        .unwrap_or_else(|e| panic!("ides {ides:?} rendered invalid JSON ({e}):\n{output}"));
+    v["customizations"].clone()
+}
+
+/// `project.ides` picks the customization blocks, and every selection stays
+/// valid JSON (the comma between the blocks is the fragile part).
+#[test]
+fn devcontainer_customizations_follow_project_ides() {
+    let keys = |ides: Option<&[&str]>| -> Vec<String> {
+        devcontainer_customizations(ides).as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(keys(None), ["vscode", "zed"], "unset keeps both (pre-#1766 output)");
+    assert_eq!(keys(Some(&["vscode", "zed"])), ["vscode", "zed"]);
+    assert_eq!(keys(Some(&["vscode"])), ["vscode"]);
+    assert_eq!(keys(Some(&["zed"])), ["zed"]);
+    assert!(keys(Some(&[])).is_empty(), "ides: [] renders no customizations");
+}
+
+/// An unset `ides` renders byte-identically to selecting both, so configs
+/// written before the field existed see no drift.
+#[test]
+fn devcontainer_unset_ides_matches_both() {
+    let render = |ides: Option<Vec<String>>| {
+        let reg = Registry::new();
+        let sel = resolve(&make_explicit(&["terraform"]), &reg);
+        let ctx = RenderContext::new(
+            ProjectConfig { name: "t".into(), ides, ..ProjectConfig::default() },
+            "containers",
+            &sel,
+            &reg,
+            BTreeMap::new(),
+            AgentConfig::default(),
+        );
+        Renderer::new().unwrap().render("devcontainer.json.tmpl", &ctx).unwrap()
+    };
+    assert_eq!(render(None), render(Some(vec!["vscode".into(), "zed".into()])));
+}
