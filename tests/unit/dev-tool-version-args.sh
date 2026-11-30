@@ -186,14 +186,28 @@ test_override_still_verified() {
     local out rc=0
     out="$(
         cd "$SCRATCH" || exit 99
-        # shellcheck source=/dev/null
-        source "$PROJECT_ROOT/lib/features/lib/install-github-release.sh" >/dev/null 2>&1 || true
+        # The library refuses to load (return 1, before defining
+        # install_github_release) unless feature-header's log_message exists, so
+        # stub the logging API FIRST. Never `|| true` this source: a refused
+        # load must fail the test loudly, not surface as "command not found".
         log_message() { :; }
+        log_warning() { :; }
         log_error() { :; }
         log_command() {
             shift
             "$@"
         }
+        # shellcheck source=/dev/null
+        source "$PROJECT_ROOT/lib/features/lib/install-github-release.sh" >/dev/null 2>&1 ||
+            {
+                echo "install-github-release.sh refused to load"
+                exit 98
+            }
+        declare -f install_github_release >/dev/null ||
+            {
+                echo "install_github_release not defined after source"
+                exit 97
+            }
         register_tool_checksum_fetcher() { :; }
         dpkg() { echo amd64; }
         create_secure_temp_dir() { command mktemp -d "$SCRATCH/dl.XXXX"; }
