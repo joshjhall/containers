@@ -12,7 +12,7 @@
 //! kills the child if the timeout expires. Standard library only — no extra
 //! dependency, so the workspace `Cargo.lock` is untouched.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,9 +58,37 @@ impl std::error::Error for ExecError {}
 /// Returns [`ExecError::Spawn`] if the process cannot start, or
 /// [`ExecError::Timeout`] if it is still running when `timeout` elapses (the
 /// child is killed and reaped before returning).
-pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, ExecError> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+pub fn run_with_timeout(cmd: Command, timeout: Duration) -> Result<Output, ExecError> {
+    run_with_input(cmd, None, timeout)
+}
+
+/// [`run_with_timeout`], but with `input` written to the child's stdin (then
+/// closed) instead of a null stdin. `None` behaves exactly like
+/// [`run_with_timeout`].
+///
+/// The write runs on its own thread so a child that fills its stdout pipe
+/// before reading all of stdin cannot deadlock against us.
+///
+/// # Errors
+///
+/// As [`run_with_timeout`].
+pub fn run_with_input(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<Output, ExecError> {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(ExecError::Spawn)?;
+
+    // A child that exits without reading stdin closes the pipe; the write then
+    // fails with EPIPE, which is the child's business, not ours.
+    let writer = match (child.stdin.take(), input) {
+        (Some(mut pipe), Some(bytes)) => Some(std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        })),
+        _ => None,
+    };
 
     // Take the pipes and drain each on its own thread. Holding onto the pipes
     // and reading only after the child exits would deadlock if the child fills
@@ -85,6 +113,9 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, E
         }
     };
 
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
     let stdout = stdout_reader.map_or_else(Vec::new, join_drain);
     let stderr = stderr_reader.map_or_else(Vec::new, join_drain);
     Ok(Output { status, stdout, stderr })
@@ -133,6 +164,32 @@ mod tests {
         let cmd = Command::new("stibbons-no-such-binary-xyz");
         let err = run_with_timeout(cmd, Duration::from_secs(5)).unwrap_err();
         assert!(matches!(err, ExecError::Spawn(_)), "expected spawn error, got {err:?}");
+    }
+
+    #[test]
+    fn input_reaches_child_stdin() {
+        let cmd = Command::new("cat");
+        let out = run_with_input(cmd, Some(b"{\"a\":1}".to_vec()), Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"{\"a\":1}");
+    }
+
+    #[test]
+    fn child_that_ignores_stdin_does_not_hang() {
+        // `true` exits without reading; the writer hits EPIPE and is ignored.
+        let input = vec![b'x'; 1 << 20];
+        let out =
+            run_with_input(Command::new("true"), Some(input), Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+    }
+
+    #[test]
+    fn large_input_round_trips_without_deadlock() {
+        // More than a pipe buffer in both directions at once.
+        let input = vec![b'y'; 262_144];
+        let out = run_with_input(Command::new("cat"), Some(input.clone()), Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(out.stdout, input);
     }
 
     #[test]

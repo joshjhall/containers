@@ -35,3 +35,4 @@ Sub-index of [MEMORY.md](MEMORY.md): open when driving golems, the ship-issue/ne
 - [Fine-grained PAT lacks admin](fine-grained-pat-lacks-admin.md) — repo-settings writes 403 despite permissions.admin=true
 - [Stale repo-local git identity](stale-repo-local-git-identity.md) — `.git/config` `t <t@t.t>` shadows the 1Password global identity
 - [Negated closing keyword still closes](negated-closing-keyword-still-closes.md) — "does not close #N" in a PR body auto-closes #N on merge
+- [Cross-repo harness review](cross-repo-harness-review.md) — review a containers-db PR from a containers worktree; verify the inline diff bytes in reviewer transcripts

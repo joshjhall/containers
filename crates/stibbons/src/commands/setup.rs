@@ -4,8 +4,11 @@
 //! tracker (the same body as `labels sync`); `setup standards` applies and
 //! checks the repo baseline (see [`crate::standards`]).
 
-use crate::cli::{SetupArgs, SetupCommand, StandardsCommand, SyncArgs};
+use crate::cli::{
+    CiArg, PlatformArgs, PlatformCommand, SetupArgs, SetupCommand, StandardsCommand, SyncArgs,
+};
 use crate::labels;
+use crate::platform::{self, Mode};
 use crate::standards::{self, InitOptions, Templates, manifest::Ci};
 
 /// Outcome of a successful `setup` run that `main` maps to an exit code.
@@ -34,7 +37,46 @@ pub fn run_setup(args: SetupArgs) -> Result<SetupOutcome, Box<dyn std::error::Er
             Ok(SetupOutcome::Done)
         }
         Some(SetupCommand::Standards { command }) => run_standards(command),
+        Some(SetupCommand::Platform(args)) => run_platform(args),
     }
+}
+
+fn run_platform(args: PlatformArgs) -> Result<SetupOutcome, Box<dyn std::error::Error>> {
+    let (mode, ci, allow_unverified) = match args.command {
+        Some(PlatformCommand::Check { ci, allow_unverified }) => {
+            (Mode::Check, ci, allow_unverified)
+        }
+        None if args.apply => (Mode::Apply, args.ci, false),
+        None => (Mode::DryRun, args.ci, false),
+    };
+    let host = resolve_host(&ci)?;
+    let opts = platform::Options { root: std::env::current_dir()?, host, mode, allow_unverified };
+    let (api, backend): (_, Box<dyn labels::backend::LabelBackend>) = match host {
+        labels::Platform::GitHub => {
+            (platform::api::CliApi::github(), Box::new(labels::backend::GithubCli))
+        }
+        labels::Platform::GitLab => {
+            (platform::api::CliApi::gitlab(), Box::new(labels::backend::GitlabCli))
+        }
+    };
+    let drift = platform::run(
+        &opts,
+        &api,
+        backend.as_ref(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )?;
+    Ok(if drift { SetupOutcome::Drift } else { SetupOutcome::Done })
+}
+
+/// `--ci`, else the `origin` remote's host (as `setup standards` picks CI).
+fn resolve_host(ci: &CiArg) -> Result<labels::Platform, Box<dyn std::error::Error>> {
+    if let Some(flag) = &ci.ci {
+        return labels::parse_platform_flag(flag);
+    }
+    labels::detect_origin_platform().ok_or_else(|| {
+        "could not tell the host from the `origin` remote; pass --ci github|gitlab".into()
+    })
 }
 
 fn run_standards(command: StandardsCommand) -> Result<SetupOutcome, Box<dyn std::error::Error>> {

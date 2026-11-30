@@ -213,6 +213,7 @@ stibbons labels sync --platform github     # override remote auto-detection
 stibbons labels sync --skills-dir DIR      # scan DIR (repeatable)
 stibbons setup                             # umbrella: runs labels sync
 stibbons setup standards init|check|accept # repo baseline (lint, hooks, tests, CI)
+stibbons setup platform [check] [--apply]  # host settings + platform label vocabulary
 ```
 
 `setup standards` applies containers-db's repo-baseline scaffold without a
@@ -229,6 +230,13 @@ References never override a real definition and never push an empty color; a
 name referenced but never defined anywhere is skipped with a warning. When two
 skills define the same label with conflicting color/description, the first
 (alphabetically by file) wins and a warning is emitted.
+
+The containers-db platform spec (`labels.yml`) **takes precedence** on a shared
+name: a skill label that `labels.yml` also defines gets the spec's color and
+description, so `labels sync` and `stibbons setup platform` never fight over it.
+Labels only `labels.yml` defines are written by `setup platform`, not by
+`labels sync`. See
+[stibbons setup platform](../reference/stibbons-setup-platform.md#labels).
 
 ### Selecting and overriding librarian plugins
 

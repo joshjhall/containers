@@ -170,6 +170,49 @@ pub enum SetupCommand {
         #[command(subcommand)]
         command: StandardsCommand,
     },
+
+    /// Show, apply or check the host settings no repo file carries (merge
+    /// settings, default-branch ruleset or protected branch, labels), from the
+    /// containers-db platform spec. Prints the diff only unless `--apply`.
+    Platform(PlatformArgs),
+}
+
+/// `stibbons setup platform [check] [--ci github|gitlab] [--apply]`.
+#[derive(clap::Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct PlatformArgs {
+    #[command(subcommand)]
+    pub command: Option<PlatformCommand>,
+
+    #[command(flatten)]
+    pub ci: CiArg,
+
+    /// Write the changes to the host. Without it, only the diff is printed.
+    #[arg(long)]
+    pub apply: bool,
+}
+
+/// `setup platform` subcommands.
+#[derive(Subcommand, Debug)]
+pub enum PlatformCommand {
+    /// Report host settings that differ from the spec (exit 1 on drift).
+    Check {
+        #[command(flatten)]
+        ci: CiArg,
+
+        /// Pass even when a section cannot be read (HTTP 403/404, e.g. a
+        /// GitLab tier without approval rules). By default it fails.
+        #[arg(long)]
+        allow_unverified: bool,
+    },
+}
+
+/// Shared `--ci` flag for `setup platform`.
+#[derive(clap::Args, Debug)]
+pub struct CiArg {
+    /// The host: `github` or `gitlab`. Default: the `origin` remote's host.
+    #[arg(long, value_name = "PLATFORM")]
+    pub ci: Option<String>,
 }
 
 /// `setup standards` subcommands.

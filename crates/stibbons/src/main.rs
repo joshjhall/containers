@@ -13,6 +13,7 @@ mod agent;
 mod cli;
 mod commands;
 mod labels;
+mod platform;
 mod render;
 mod services;
 mod standards;

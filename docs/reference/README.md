@@ -13,6 +13,9 @@ APIs, and system specifications.
   tools
 - [**stibbons setup standards**](stibbons-setup-standards.md) - Apply and
   drift-check the repo baseline (lint, hooks, tests, CI)
+- [**stibbons setup platform**](stibbons-setup-platform.md) - Show, apply and
+  drift-check the host settings no repo file carries (merge settings, ruleset or
+  protected branch, labels)
 
 ### Versioning
 
