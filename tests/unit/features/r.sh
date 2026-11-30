@@ -685,6 +685,75 @@ test_r_sh_checks_each_package_version() {
         "r.sh exits 1 when a package lacks r-base-core's version"
 }
 
+# _run_pkg_check <r-base-dev madison> <r-recommended madison> [stub exit] —
+# run r.sh's own per-package loop (`for _r_pkg ...` through `done`) with
+# _r_cran_version=4.5.3-1~trixiecran.0 against a stub `apt-cache madison`
+# that prints the given listing per package and exits [stub exit] (default
+# 0). Prints the logged errors then "rc=<n>".
+_run_pkg_check() {
+    local sandbox
+    sandbox=$(command mktemp -d)
+    printf '%s' "$1" >"$sandbox/r-base-dev"
+    printf '%s' "$2" >"$sandbox/r-recommended"
+    printf '%s' "${3:-0}" >"$sandbox/rc"
+    command cat >"$sandbox/apt-cache" <<'STUB'
+#!/bin/bash
+[ "$1" = madison ] || exit 2
+f="$(dirname "$0")/$2"
+[ -f "$f" ] && printf '%s\n' "$(< "$f")"
+exit "$(< "$(dirname "$0")/rc")"
+STUB
+    command chmod +x "$sandbox/apt-cache"
+    command sed -n '/^for _r_pkg in /,/^done$/p' "$SOURCE_FILE" >"$sandbox/loop.sh"
+    # PATH is set inside the child: BASH_ENV can rebuild an inherited PATH
+    bash -c '
+        set -euo pipefail
+        PATH="$3:$PATH"
+        source "$1"
+        log_error() { printf "ERR: %s\n" "$*"; }
+        log_feature_end() { :; }
+        VERSION_CODENAME=trixie
+        R_VERSION_SHORT=40
+        R_CRAN_REPO_URL="https://cloud.r-project.org/bin/linux/debian"
+        R_CRAN_SUITE="trixie-cran40/"
+        _r_cran_version="4.5.3-1~trixiecran.0"
+        source "$2"
+        echo "rc=0"
+    ' _ "$CHECKS_FILE" "$sandbox/loop.sh" "$sandbox" || echo "rc=$?"
+    command rm -rf "$sandbox"
+}
+
+MADISON_REC_TRIXIE=" r-recommended | 4.5.3-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
+
+test_r_sh_pkg_check_behaviour() {
+    local out
+    out=$(_run_pkg_check "$MADISON_DEV_TRIXIE" "$MADISON_REC_TRIXIE")
+    assert_equals "rc=0" "$out" "the loop passes when both packages list r-base-core's version"
+
+    # r-base-dev has only older builds: fail naming it, before r-recommended
+    out=$(_run_pkg_check " r-base-dev | 4.5.2-1~trixiecran.0 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages" \
+        "$MADISON_REC_TRIXIE")
+    assert_equals "ERR: r-base-dev is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
+ERR: Available r-base-dev versions: 4.5.2-1~trixiecran.0
+ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+rc=1" "$out" "a mismatched r-base-dev exits 1 and names it and its versions"
+
+    # r-recommended is checked too, and an absent listing reads as <none>
+    out=$(_run_pkg_check "$MADISON_DEV_TRIXIE" "")
+    assert_equals "ERR: r-recommended is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
+ERR: Available r-recommended versions: <none>
+ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+rc=1" "$out" "a missing r-recommended exits 1 with <none> listed"
+
+    # apt-cache itself failing must reach the clear error, not abort under
+    # pipefail with no message
+    out=$(_run_pkg_check "" "" 100)
+    assert_equals "ERR: r-base-dev is not published at r-base-core's CRAN version 4.5.3-1~trixiecran.0 in trixie-cran40
+ERR: Available r-base-dev versions: <none>
+ERR: CRAN's r-base packages are out of step (e.g. a binNMU on r-base-core only); pin R_VERSION to a release where they match
+rc=1" "$out" "a failing apt-cache still exits 1 through the logged error"
+}
+
 # _version_line_verdict <version> <line>
 _version_line_verdict() {
     bash -c '
@@ -1009,6 +1078,7 @@ run_test test_version_listed_whole_line_only "Per-package version: whole-line ex
 run_test test_version_listed_other_origin_fails "Per-package version: non-CRAN-source rows do not count"
 run_test test_version_listed_empty_fails "Per-package version: empty listing / version fails"
 run_test test_r_sh_checks_each_package_version "r.sh checks r-base-dev/r-recommended at the resolved version"
+run_test test_r_sh_pkg_check_behaviour "r.sh per-package loop: pass / mismatch / missing / apt-cache failure"
 run_test test_installed_version_line "Installed R --version line matches pin"
 run_test test_r_sh_pins_cran_origin "r.sh pins R packages to the CRAN origin before install"
 run_test test_r_sh_guards_cran_origin "r.sh fails closed when an R package is not a CRAN build"
