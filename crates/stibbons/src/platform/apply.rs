@@ -61,9 +61,9 @@ fn apply_write(
         return Err(write_error(api.program(), w, &last).into());
     };
     let mut failed = "failed";
-    // A 4xx (a missing permission, a rejected body) fails the same way again;
-    // a status-less failure may be a CLI or auth error, or a write that landed.
-    // Either way the restore below is a second attempt of its own.
+    // A 4xx (a missing permission, a rejected body) or a CLI/auth error fails
+    // the same way again, and the restore below is a second attempt of its
+    // own. A rate limit, 5xx or timeout may clear, so it is retried once.
     if is_transient(&last) {
         // Best-effort: a broken stderr must not skip the restore below.
         let _ = writeln!(err, "warning: {} failed ({last}); retrying once", w.describe);
@@ -182,9 +182,10 @@ fn landed(read: &Result<Option<serde_json::Value>, ApiError>, restore: &super::R
         })
 }
 
-/// True for a failure a retry could get past: a rate limit or a server error.
-fn is_transient(e: &ApiError) -> bool {
-    e.status.is_some_and(|s| s == 429 || s >= 500)
+/// True for a failure a retry could get past: a rate limit, a server error,
+/// or a status-less timeout or spawn hiccup, as [`ApiError`] records it.
+const fn is_transient(e: &ApiError) -> bool {
+    e.transient
 }
 
 /// A failed write as a message that says what to do about it.
@@ -276,7 +277,7 @@ mod tests {
             on_fail: Some("note".into()),
             restore: None,
         };
-        let e = ApiError { status: Some(403), message: "HTTP 403".into() };
+        let e = ApiError::http(403, "HTTP 403");
         let msg = write_error("gh", &w, &e);
         assert!(msg.contains("Administration: write") && msg.ends_with("note"), "{msg}");
     }
@@ -371,6 +372,31 @@ mod tests {
     }
 
     #[test]
+    fn a_timed_out_reprotect_is_retried() {
+        let api = gitlab_push_drift();
+        api.fail_send_timeout("POST", GL_PROTECT, false, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(err.contains("failed (glab timed out); retrying once"), "{err}");
+        assert_eq!(protect_posts(&api), 2);
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
+    }
+
+    #[test]
+    fn a_timed_out_reprotect_that_landed_is_a_success_not_a_failure() {
+        // The first POST lands but times out; the retry conflicts with it.
+        let api = gitlab_push_drift();
+        api.fail_send_timeout("POST", GL_PROTECT, true, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(
+            err.contains("the retry was refused (HTTP 409): the first attempt had landed"),
+            "{err}"
+        );
+        assert_eq!(protect_posts(&api), 2);
+    }
+
+    #[test]
     fn a_rate_limited_reprotect_is_retried() {
         let api = gitlab_push_drift();
         api.fail_send_times("POST", GL_PROTECT, 429, 1);
@@ -442,7 +468,7 @@ mod tests {
     }
 
     fn http(s: u16) -> ApiError {
-        ApiError { status: Some(s), message: format!("HTTP {s}") }
+        ApiError::http(s, format!("HTTP {s}"))
     }
 
     /// The re-protect write of a `main` access-level reset.
@@ -797,14 +823,15 @@ mod tests {
     }
 
     #[test]
-    fn only_rate_limits_and_server_errors_are_transient() {
-        let e = |status| ApiError { status, message: String::new() };
+    fn rate_limits_server_errors_and_transient_status_less_failures_are_transient() {
         for s in [429, 500, 502, 503] {
-            assert!(is_transient(&e(Some(s))), "{s}");
+            assert!(is_transient(&ApiError::http(s, "")), "{s}");
         }
-        for s in [None, Some(400), Some(403), Some(409), Some(422), Some(499)] {
-            assert!(!is_transient(&e(s)), "{s:?}");
+        for s in [400, 403, 409, 422, 499] {
+            assert!(!is_transient(&ApiError::http(s, "")), "{s}");
         }
+        assert!(is_transient(&ApiError::transient("timed out")));
+        assert!(!is_transient(&ApiError::permanent("not logged in")));
     }
 
     #[test]
