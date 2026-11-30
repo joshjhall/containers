@@ -446,6 +446,52 @@ spawn_sleeper() {
     return 0
 }
 
+test_process_identity_reports_dead_as_gone() {
+    # process_identity is what keeps a dead holder from faking a pass in
+    # assert_teardown_reaps and from being reaped in teardown, so its
+    # "nothing" answers need pinning, not just its live one (#1832). A zombie
+    # is the case `kill -0` gets wrong. Fixture: a bash that backgrounds a
+    # short child and then execs a sleep that never waits, so the child stays
+    # a zombie for that sleep's lifetime. The child outlives the exec: one
+    # that exits first is reaped by the still-running bash and never zombies.
+    # BASH_ENV is cleared so the fixture bash does not first source the
+    # container rc files, which under parallel load can outlast the wait.
+    if [ ! -d /proc/self ]; then
+        skip_test "no /proc; process_identity uses its kill -0 fallback"
+        return 0
+    fi
+    BASH_ENV="" command bash -c 'command sleep 1 & exec sleep 30' \
+        >/dev/null 2>&1 &
+    local parent=$! zombie="" state="" waited=0
+    while [ "$state" != "Z" ]; do
+        waited=$((waited + 1))
+        if [ "$waited" -gt 150 ]; then
+            reap_holder "$parent"
+            fail_test "Setup: no zombie child of $parent appeared"
+            return 0
+        fi
+        command sleep 0.1
+        zombie=$(command pgrep -P "$parent" || true)
+        [ -n "$zombie" ] || continue
+        state=$(command ps -o stat= -p "$zombie" 2>/dev/null || true)
+        state="${state:0:1}"
+    done
+    local zombie_id live_id
+    zombie_id=$(process_identity "$zombie")
+    live_id=$(process_identity "$parent")
+    reap_holder "$parent" # exec'd sleep; reaping it releases the zombie too
+
+    # The live parent is the control: same helper, same moment, non-empty.
+    assert_not_equals "" "$live_id" "process_identity reports a live process"
+    assert_equals "" "$zombie_id" "process_identity reports a zombie as gone"
+
+    # A PID above pid_max can never exist.
+    local pid_max
+    { read -r pid_max </proc/sys/kernel/pid_max; } 2>/dev/null || pid_max=4194304
+    assert_equals "" "$(process_identity "$((pid_max + 1))")" \
+        "process_identity reports a nonexistent PID as gone"
+}
+
 test_teardown_spares_recycled_holder_pid() {
     # #1832: an unreleased holder exits on its own after 30s, and its PID may
     # then belong to an unrelated process. Fake that: point LOCK_HOLDER_PID at
@@ -634,6 +680,7 @@ run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-t
 run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
 run_test_with_setup test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
 run_test_with_setup test_release_lock_reports_timeout "release_lock returns non-zero on timeout (#1832)"
+run_test_with_setup test_process_identity_reports_dead_as_gone "process_identity reports zombie and missing PIDs as gone (#1832)"
 run_test_with_setup test_teardown_spares_recycled_holder_pid "Teardown spares a recycled holder PID (#1832)"
 run_test_with_setup test_teardown_reaps_unreleased_lock_holder "Teardown reaps an unreleased lock holder (#1815)"
 run_test_with_setup test_teardown_reaps_unreleased_open_holder "Teardown reaps an unreleased open-file holder (#1815)"
