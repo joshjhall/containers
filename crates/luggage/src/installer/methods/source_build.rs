@@ -449,3 +449,7 @@ fn resolve_command(command: &str, source_root: &Path) -> PathBuf {
 #[cfg(all(test, unix))]
 #[path = "source_build_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "source_build_launcher_tests.rs"]
+mod launcher_tests;
