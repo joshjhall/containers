@@ -56,10 +56,13 @@ FROM rust:1.99-slim-trixie AS luggage-builder
 # If the git fetch itself becomes a problem, the escape hatches are building
 # from a trimmed manifest that excludes stibbons, or `cargo vendor`-ing the git
 # source.
+# /usr/local/cargo/git is a cache mount (never a bind mount) so a layer-cache
+# miss reuses the containers-db checkout instead of re-cloning it (#1787).
 WORKDIR /workspace
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/workspace/target \
     cargo build --release -p luggage --bin luggage \
     && cp target/release/luggage /tmp/luggage
