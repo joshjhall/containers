@@ -190,6 +190,16 @@ test_r_sh_sources_cran_checks() {
         "r.sh gates the pin on r_version_published"
     assert_file_contains "$SOURCE_FILE" 'r_version_line_matches "${R_VERSION}"' \
         "r.sh gates the installed version on r_version_line_matches"
+    # The parsers too — otherwise an inline awk copy could drift while the
+    # parser tests below keep passing against code the build no longer runs
+    assert_file_contains "$SOURCE_FILE" '^    r_primary_fingerprints || true)$' \
+        "r.sh parses the keyring through r_primary_fingerprints"
+    assert_file_contains "$SOURCE_FILE" '^    r_madison_versions || true)$' \
+        "r.sh parses madison output through r_madison_versions"
+    assert_file_not_contains "$SOURCE_FILE" "awk -F:" \
+        "r.sh has no inline gpg --with-colons awk parser"
+    assert_file_not_contains "$SOURCE_FILE" "awk -F'|'" \
+        "r.sh has no inline madison awk parser"
 }
 
 test_r_sh_guards_exit_nonzero() {
