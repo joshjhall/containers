@@ -8,10 +8,12 @@
 
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -88,22 +90,18 @@ impl Host {
     }
 
     fn run_with_path(&self, args: &[&str], path: &str) -> Output {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_stibbons"));
-        cmd.current_dir(&self.root).args(args).env("PATH", path);
-        cmd.env("STUB_FIX", &self.fix).env("STUB_LOG", &self.log).env_remove("BASH_ENV");
-        for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
-            cmd.env_remove(var);
-        }
-        cmd.output().unwrap()
+        common::hermetic_stibbons(&self.root)
+            .args(args)
+            .env("PATH", path)
+            .env("STUB_FIX", &self.fix)
+            .env("STUB_LOG", &self.log)
+            .env_remove("BASH_ENV")
+            .output()
+            .unwrap()
     }
 
     fn git(&self, args: &[&str]) {
-        let mut cmd = Command::new("git");
-        cmd.args(args).current_dir(&self.root);
-        for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
-            cmd.env_remove(var);
-        }
-        assert!(cmd.status().unwrap().success(), "git {args:?}");
+        common::git(&self.root, args);
     }
 
     fn log(&self) -> String {
