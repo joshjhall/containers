@@ -656,6 +656,14 @@ test_r_sh_checks_each_package_version() {
     assert_file_contains "$SOURCE_FILE" \
         '^        r_madison_versions "\${R_CRAN_SUITE}" "\${R_CRAN_REPO_URL}" || true)$' \
         "r.sh filters each package listing to the configured CRAN source"
+    # The point of #1835: the error names the package, the version it lacks,
+    # and what CRAN does list for it — not apt_install's opaque failure
+    assert_file_contains "$SOURCE_FILE" \
+        '^        log_error "\${_r_pkg} is not published at r-base-core'"'"'s CRAN version \${_r_cran_version} in \${VERSION_CODENAME}-cran\${R_VERSION_SHORT}"$' \
+        "r.sh's error names the package and the missing version"
+    assert_file_contains "$SOURCE_FILE" \
+        '^        log_error "Available \${_r_pkg} versions: \$(printf '"'"'%s'"'"' "\${_r_pkg_available:-<none>}" | command tr '"'"'\\n'"'"' '"'"' '"'"')"$' \
+        "r.sh's error lists the versions CRAN publishes for that package"
     # Order matters: the check must sit between resolution and apt_install
     local verdict
     verdict=$(command awk '
