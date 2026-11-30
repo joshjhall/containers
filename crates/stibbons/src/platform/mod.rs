@@ -872,6 +872,28 @@ mod tests {
     }
 
     #[test]
+    fn a_status_less_failure_restores_without_a_retry() {
+        let api = gitlab_push_drift();
+        api.fail_send_statusless("POST", GL_PROTECT, 1);
+        let (r, err) = gitlab_apply(&api);
+        let e = r.unwrap_err();
+        assert!(!err.contains("retrying"), "{err}");
+        assert_eq!(protect_posts(&api), 2);
+        assert!(e.contains("protect branch main failed: glab failed"), "{e}");
+        assert!(e.contains("restored the previous protection of `main`"), "{e}");
+    }
+
+    #[test]
+    fn a_rate_limited_reprotect_is_retried() {
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 429, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(err.contains("failed (HTTP 429); retrying once"), "{err}");
+        assert_eq!(protect_posts(&api), 2);
+    }
+
+    #[test]
     fn a_failed_restore_keeps_the_unprotected_note() {
         let api = gitlab_push_drift();
         api.fail_send_times("POST", GL_PROTECT, 500, 3);

@@ -20,7 +20,8 @@ const RULESET_LIST: &str = "repos/{owner}/{repo}/rulesets?per_page=100";
 /// A scripted failure for one `(method, path)`.
 #[derive(Clone, Copy)]
 struct FailSend {
-    status: u16,
+    /// `None` is a CLI failure that reported no HTTP status.
+    status: Option<u16>,
     left: usize,
     /// Apply the write, then report the failure (a timeout after the fact).
     landed: bool,
@@ -131,14 +132,21 @@ impl FakeApi {
 
     /// Make the next `times` sends of `method path` fail with HTTP `status`.
     pub fn fail_send_times(&self, method: &str, path: &str, status: u16, times: usize) {
-        let f = FailSend { status, left: times, landed: false };
+        let f = FailSend { status: Some(status), left: times, landed: false };
         self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
     }
 
     /// Like [`Self::fail_send_times`], but each failing send is applied first,
     /// as when a write lands and the response is lost.
     pub fn fail_send_after_landing(&self, method: &str, path: &str, status: u16, times: usize) {
-        let f = FailSend { status, left: times, landed: true };
+        let f = FailSend { status: Some(status), left: times, landed: true };
+        self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
+    }
+
+    /// Make the next `times` sends of `method path` fail with no HTTP status,
+    /// as when the CLI itself errors (not logged in, unparseable output).
+    pub fn fail_send_statusless(&self, method: &str, path: &str, times: usize) {
+        let f = FailSend { status: None, left: times, landed: false };
         self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
     }
 
@@ -182,8 +190,8 @@ impl HostApi for FakeApi {
             if f.landed {
                 self.write(method, path, body)?;
             }
-            let status = f.status;
-            return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
+            let message = f.status.map_or_else(|| "glab failed".into(), |s| format!("HTTP {s}"));
+            return Err(ApiError { status: f.status, message });
         }
         self.write(method, path, body)
     }
