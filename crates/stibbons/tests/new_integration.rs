@@ -273,3 +273,19 @@ fn a_bad_claude_value_is_rejected_by_the_parser() {
     );
     assert!(!tmp.path().join(".stibbons-standards.yml").exists(), "wrote before rejecting");
 }
+
+/// `--claude no` skips the handoff: `claude` is neither probed nor launched.
+#[test]
+fn claude_no_leaves_claude_alone() {
+    let tmp = shell_python_repo();
+    let tools = tempfile::tempdir().unwrap();
+    // A failing probe would print "Could not check librarian"; a launch writes
+    // prompt.txt. Neither may happen.
+    let path = claude_path(tools.path(), Some(("not json", "not json")));
+    let out = new_with_claude(tmp.path(), &path, &["--claude", "no"]);
+    assert_ok(&out, "new --claude no");
+    let stdout = stdout_of(&out);
+    assert!(!stdout.contains("librarian"), "{stdout}");
+    assert!(!Path::new(&path).join("calls.log").exists());
+    assert!(!Path::new(&path).join("prompt.txt").exists());
+}

@@ -217,7 +217,7 @@ pub fn run(
         Ok(have) => have,
         Err(e) => {
             writeln!(out, "Could not check librarian in Claude Code: {e}")?;
-            writeln!(out, "Not launching. Make sure these have been run:")?;
+            writeln!(out, "Not launching. If librarian is not set up yet, run:")?;
             for s in missing(Librarian { marketplace: false, plugin: false, enabled: false }) {
                 writeln!(out, "  {}", s.command())?;
             }
@@ -340,18 +340,35 @@ pub struct InquireAsker;
 
 impl Asker for InquireAsker {
     fn continue_in_claude(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
-        Ok(Confirm::new("Continue in Claude Code?")
-            .with_default(true)
-            .with_help_message("tailor the baseline with librarian's repo-setup skill")
-            .prompt()?)
+        cancel_is_no(
+            Confirm::new("Continue in Claude Code?")
+                .with_default(true)
+                .with_help_message("tailor the baseline with librarian's repo-setup skill")
+                .prompt(),
+        )
     }
 
     fn install(&mut self, steps: &[Install]) -> Result<bool, Box<dyn std::error::Error>> {
         let cmds: Vec<String> = steps.iter().map(|s| s.command()).collect();
-        Ok(Confirm::new("librarian is not set up for Claude Code. Install it now?")
-            .with_default(false)
-            .with_help_message(&format!("runs: {}", cmds.join(" && ")))
-            .prompt()?)
+        cancel_is_no(
+            Confirm::new("librarian is not set up for Claude Code. Install it now?")
+                .with_default(false)
+                .with_help_message(&format!("runs: {}", cmds.join(" && ")))
+                .prompt(),
+        )
+    }
+}
+
+/// Esc or Ctrl-C at a handoff question is a "no", not a failed wizard: the
+/// baseline is already written by the time either is asked.
+fn cancel_is_no(
+    answer: Result<bool, inquire::InquireError>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match answer {
+        Err(
+            inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted,
+        ) => Ok(false),
+        other => Ok(other?),
     }
 }
 
@@ -608,6 +625,15 @@ Wizard selections:
         assert_eq!(cli.calls, ["probe"]);
         assert!(out.contains("Could not check librarian in Claude Code: boom\n"), "{out}");
         assert!(out.contains("  claude plugin install dev-core@librarian\n"), "{out}");
+    }
+
+    #[test]
+    fn a_cancelled_question_is_a_no() {
+        use inquire::InquireError as E;
+        assert!(!cancel_is_no(Err(E::OperationCanceled)).unwrap());
+        assert!(!cancel_is_no(Err(E::OperationInterrupted)).unwrap());
+        assert!(cancel_is_no(Ok(true)).unwrap());
+        assert!(cancel_is_no(Err(E::NotTTY)).is_err(), "other errors still fail");
     }
 
     #[test]

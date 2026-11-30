@@ -74,22 +74,26 @@ pub fn run(args: NewArgs) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut asker = InquireAsker;
     let asker: Option<&mut dyn Asker> = if interactive { Some(&mut asker) } else { None };
-    let selections = selections(&root, &answers)?;
+    let selections = selections(&root, &answers);
     handoff::run(&mut SystemClaude::default(), asker, args.claude, &root, &selections, &mut out)?;
     Ok(())
 }
 
 /// The starting prompt's view of the answers, plus the snapshot the baseline
-/// was just rendered from.
-fn selections(root: &Path, a: &NewAnswers) -> Result<Selections, Box<dyn std::error::Error>> {
-    let state = standards::state::StandardsState::load(&root.join(standards::state::STATE_FILE))?;
-    Ok(Selections {
+/// was just rendered from. An unreadable state file only costs the snapshot:
+/// the handoff is optional and must not fail a wizard whose baseline is
+/// already written.
+fn selections(root: &Path, a: &NewAnswers) -> Selections {
+    let state = standards::state::StandardsState::load(&root.join(standards::state::STATE_FILE))
+        .ok()
+        .flatten();
+    Selections {
         slices: a.langs.iter().cloned().collect(),
         ci: a.host.to_string(),
         ides: a.ides.iter().map(|i| i.as_str().to_string()).collect(),
         platform: a.platform,
         snapshot: state.map_or_else(String::new, |s| s.snapshot),
-    })
+    }
 }
 
 /// The defaults the repo itself offers: the manifest's slices, the detected
@@ -361,6 +365,25 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(state.ide, Some(Vec::new()));
+    }
+
+    /// The handoff is optional, so an unreadable state file costs only the
+    /// snapshot line and never an error.
+    #[test]
+    fn selections_survive_a_corrupt_state_file() {
+        let tmp = repo();
+        let a = answers(Platform::GitLab, PlatformChoice::Apply);
+        std::fs::write(tmp.path().join(standards::state::STATE_FILE), "{ not: [yaml").unwrap();
+        let s = selections(tmp.path(), &a);
+        assert_eq!(s.snapshot, "");
+        assert_eq!(s.ci, "gitlab");
+        assert_eq!(s.slices, ["python", "shell"]);
+        assert_eq!(s.ides, ["vscode", "zed"]);
+
+        let fresh = repo();
+        run_new(fresh.path(), &answers(Platform::GitHub, PlatformChoice::Skip));
+        let s = selections(fresh.path(), &a);
+        assert!(!s.snapshot.is_empty(), "a rendered baseline records its snapshot");
     }
 
     fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
