@@ -68,7 +68,7 @@ test_creates_fuse_cleanup_cron_script() {
     # reporting voice. The sweep itself — findmnt discovery, the fuser
     # guard, the walk — lives in the shared lib/runtime/fuse-cleanup.sh, which
     # the boot pass also calls (issue #948). Those assertions moved to
-    # tests/unit/runtime/fuse-cleanup.sh along with the code.
+    # tests/unit/runtime/fuse-cleanup.sh (and fuse-cleanup-locks.sh) with the code.
     assert_file_contains "$FEATURE_FILE" "/usr/local/bin/fuse-cleanup-cron" "Creates fuse-cleanup-cron wrapper script"
     assert_file_contains "$FEATURE_FILE" "/usr/local/bin/fuse-cleanup" "Delegates to the shared fuse-cleanup GC"
 }

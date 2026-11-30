@@ -154,9 +154,10 @@ test_fuse_cleanup_shared_script_runs() {
 # under a scratch root (via the FUSE_CLEANUP_ROOTS test seam, so no live mount
 # is touched) and requires exit 0, an exact count of 2, AND both files gone.
 # Compared in-container for the substring reason given in
-# assert_fuse_cleanup_cleans_none. The walk logic itself, the fuser held-open skip
-# and findmnt discovery are covered in tests/unit/runtime/fuse-cleanup.sh; this
-# pins that the binary the image ships is that logic.
+# assert_fuse_cleanup_cleans_none. The walk logic and findmnt discovery are
+# covered in tests/unit/runtime/fuse-cleanup.sh, and the fuser held-open skip in
+# tests/unit/runtime/fuse-cleanup-locks.sh; this pins that the binary the image
+# ships is that logic.
 test_fuse_cleanup_sweeps_seeded_files() {
     local image="${IMAGE_TO_TEST:-test-bindfs-$$}"
 
