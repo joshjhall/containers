@@ -30,7 +30,8 @@ r_keyring_holds_only() {
 }
 
 # r_madison_versions — read `apt-cache madison <pkg>` on stdin and print the
-# version column, one per line, with spaces stripped.
+# version column, one per line, with spaces stripped. Lines without a `|`
+# (blank lines, "N: Unable to locate package" notices) are dropped.
 r_madison_versions() {
     command awk -F'|' 'NF >= 2 {gsub(/ /, "", $2); print $2}'
 }
@@ -38,10 +39,12 @@ r_madison_versions() {
 # r_version_published VERSION AVAILABLE — succeed when the newline-separated
 # AVAILABLE list holds a Debian version for exactly upstream VERSION, i.e.
 # `VERSION-<debian revision>`. Dots are literal and the `-` anchors the end,
-# so 4.5.3 does not match 4.5.30-1 or 4.5.3.1-1.
+# so 4.5.3 does not match 4.5.30-1 or 4.5.3.1-1. A here-string, not a pipe:
+# under the caller's pipefail, grep -q exiting early could SIGPIPE a printf
+# and turn a published version into a spurious "not published".
 r_version_published() {
     local pattern="^${1//./\\.}-"
-    [ -n "$1" ] && printf '%s\n' "$2" | command grep -q -- "$pattern"
+    [ -n "$1" ] && command grep -q -- "$pattern" <<<"$2"
 }
 
 # r_version_line_matches VERSION LINE — succeed when LINE (the first line of

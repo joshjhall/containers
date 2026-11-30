@@ -297,9 +297,10 @@ _pin_verdict() {
 }
 
 test_madison_versions_parse() {
+    # Blank and pipe-less notice lines must not leak through as empty versions
     local got
     got=$(bash -c 'source "$1"; printf "%s\n" "$2" | r_madison_versions' \
-        _ "$CHECKS_FILE" "$MADISON_TRIXIE")
+        _ "$CHECKS_FILE" $'N: Unable to locate package r-base-core\n\n'"$MADISON_TRIXIE")
     assert_equals $'4.5.3-1~trixiecran.0\n4.5.2-1~trixiecran.0\n4.5.0-3' "$got" \
         "r_madison_versions extracts the space-stripped version column"
 }
@@ -321,6 +322,20 @@ test_pin_near_miss_fails() {
  r-base-core | 14.5.3-1 | https://cloud.r-project.org/bin/linux/debian trixie-cran40/ Packages"
     assert_equals "fail" "$(_pin_verdict 4.5.3 "$near")" \
         "4.5.3 matches none of 4.5.30-1, 4.5.3.1-1, 4x5x3-1, 14.5.3-1"
+}
+
+test_pin_published_under_pipefail() {
+    # r.sh runs the helper under `set -euo pipefail`; a large listing with the
+    # match on the first line must still read as published (no SIGPIPE 141)
+    local got
+    got=$(bash -c '
+        set -euo pipefail
+        source "$1"
+        avail=$(printf "4.5.3-1~trixiecran.0\n"; for ((i = 1; i <= 20000; i++)); do printf "9.9.%s-1\n" "$i"; done)
+        if r_version_published 4.5.3 "$avail"; then echo pass; else echo fail; fi
+    ' _ "$CHECKS_FILE")
+    assert_equals "pass" "$got" \
+        "published pin on the first of 20000 lines passes under pipefail"
 }
 
 test_pin_empty_madison_fails() {
@@ -386,6 +401,7 @@ run_test test_madison_versions_parse "Madison: version column parse"
 run_test test_pin_present_passes "Pin: 4.5.3 published passes"
 run_test test_pin_absent_fails "Pin: 4.6.2 unpublished fails"
 run_test test_pin_near_miss_fails "Pin: near-miss versions do not match 4.5.3"
+run_test test_pin_published_under_pipefail "Pin: published version passes under pipefail"
 run_test test_pin_empty_madison_fails "Pin: empty madison fails"
 run_test test_installed_version_line "Installed R --version line matches pin"
 
