@@ -149,12 +149,15 @@ fn apply_write(
         Ok(None) => true,
         Err(e) => {
             let _ = write!(msg, "\n  could not re-read {}: {e}", restore.subject);
-            // After a restore that succeeded, the branch is most likely
-            // protected: say it is unconfirmed rather than that it is not.
-            if restored.is_ok() {
+            // After a restore that succeeded, or one refused with a 409 (the
+            // host only refuses to protect a branch that is already
+            // protected), the branch is most likely protected: say it is
+            // unconfirmed rather than that it is not.
+            let conflict = matches!(&restored, Err(e) if e.status == Some(409));
+            if restored.is_ok() || conflict {
                 msg.push_str("; run `stibbons setup platform --check` to confirm its protection");
             }
-            restored.is_err()
+            restored.is_err() && !conflict
         }
     };
     if unprotected && let Some(note) = &w.on_fail {
@@ -542,6 +545,26 @@ mod tests {
         assert!(!err.contains("lacks permission"), "{err}");
         // One read decides the verdict; no second read to disagree with it.
         assert_eq!(api.reads.get(), 1);
+    }
+
+    #[test]
+    fn a_restore_conflict_on_an_unreadable_host_is_not_reported_unprotected() {
+        // Re-protect 502, retry 409, restore 409, and every read fails: the
+        // 409s say the branch is protected, so it must not be called
+        // UNPROTECTED, nor taken as landed (its levels are unknown).
+        let api =
+            Scripted::new(vec![Err(http(502)), Err(http(409)), Err(http(409))], Err(http(502)));
+        let e = apply_write(&reprotect_main(), &api, &mut Vec::new()).unwrap_err().to_string();
+        assert!(api.all_sent());
+        assert!(e.contains("the restore also failed: HTTP 409"), "{e}");
+        assert!(
+            e.contains(
+                "could not re-read branch `main`: HTTP 502; run `stibbons setup platform \
+                 --check` to confirm its protection"
+            ),
+            "{e}"
+        );
+        assert!(!e.contains("UNPROTECTED"), "{e}");
     }
 
     #[test]
