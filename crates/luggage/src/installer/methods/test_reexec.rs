@@ -49,6 +49,7 @@ pub fn reexec_self(module: &str, test: &str, envs: &[(&str, &str)], sentinel: &s
 }
 
 /// What a child left behind: the `Command::output()` fields.
+#[derive(Debug)]
 pub struct ChildOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -138,11 +139,13 @@ mod tests {
         let start = Instant::now();
         // `Command` holds boxed `pre_exec` hooks, so it is not `UnwindSafe`;
         // it is moved in and never observed after the unwind.
-        let run = std::panic::AssertUnwindSafe(|| output_within(cmd, Duration::from_millis(300)));
-        let panic = std::panic::catch_unwind(run).err().expect("a hung child must fail the caller");
+        // Two seconds, not less: the `echo` must land before the kill even on
+        // a loaded runner, and it still leaves `sleep 30` far from finishing.
+        let run = std::panic::AssertUnwindSafe(|| output_within(cmd, Duration::from_secs(2)));
+        let panic = std::panic::catch_unwind(run).expect_err("a hung child must fail the caller");
         let elapsed = start.elapsed();
         let message = panic.downcast_ref::<String>().expect("panic message is a String");
-        assert!(message.contains("timed out after 300ms"), "{message}");
+        assert!(message.contains("timed out after 2s"), "{message}");
         assert!(message.contains("before-the-hang"), "output captured so far: {message}");
         assert!(elapsed < Duration::from_secs(10), "must not wait for the child: {elapsed:?}");
     }
@@ -158,5 +161,16 @@ mod tests {
         assert_eq!(out.stdout.len(), 200_000);
         assert!(out.stdout.iter().all(|&b| b == b'x'));
         assert_eq!(out.stderr, b"err\n");
+    }
+
+    /// A test name that matches nothing makes libtest run zero tests and exit
+    /// 0, so success alone would pass; the sentinel check is what fails it.
+    #[test]
+    fn reexec_self_fails_a_child_that_never_ran_the_checks() {
+        let run = || reexec_self(module_path!(), "no_such_test", &[], "never printed");
+        let panic = std::panic::catch_unwind(run).expect_err("a missing test must fail");
+        let message = panic.downcast_ref::<String>().expect("panic message is a String");
+        assert!(message.starts_with("child never ran the checks"), "{message}");
+        assert!(message.contains("0 passed"), "the child ran libtest with no match: {message}");
     }
 }
