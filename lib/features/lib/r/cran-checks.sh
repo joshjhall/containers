@@ -12,6 +12,7 @@
 #   r_keyring_holds_only "$EXPECTED_FPR" "$fprs" || exit 1
 #   avail=$(apt-cache madison r-base-core | r_madison_versions)
 #   r_version_published "$R_VERSION" "$avail" || exit 1
+#   deb_version=$(r_cran_version_for "$R_VERSION" "$avail")
 #   r_version_line_matches "$R_VERSION" "$(R --version | first line)" || exit 1
 
 # r_primary_fingerprints — read `gpg --show-keys --with-colons` on stdin and
@@ -31,10 +32,14 @@ r_keyring_holds_only() {
 }
 
 # r_madison_versions — read `apt-cache madison <pkg>` on stdin and print the
-# version column, one per line, with spaces stripped. Lines without a `|`
-# (blank lines, "N: Unable to locate package" notices) are dropped.
+# version column of CRAN rows only, one per line, with spaces stripped. A row
+# is CRAN's when its source column names a `<codename>-cran<N>/` suite;
+# Debian main's own r-base-core (`trixie/main`) is dropped, so a version only
+# Debian publishes is never "published" and never offered as an alternative
+# (#1824). Lines without a source column (blank lines, "N: Unable to locate
+# package" notices) are dropped too.
 r_madison_versions() {
-    command awk -F'|' 'NF >= 2 {gsub(/ /, "", $2); print $2}'
+    command awk -F'|' 'NF >= 3 && $3 ~ /-cran[0-9]+\// {gsub(/ /, "", $2); print $2}'
 }
 
 # r_version_published VERSION AVAILABLE — succeed when the newline-separated
@@ -46,6 +51,21 @@ r_madison_versions() {
 r_version_published() {
     local pattern="^${1//./\\.}-"
     [ -n "$1" ] && command grep -q -- "$pattern" <<<"$2"
+}
+
+# r_cran_version_for VERSION AVAILABLE — print the full Debian version in the
+# newline-separated AVAILABLE list (CRAN rows from r_madison_versions) for
+# upstream VERSION, the highest by `sort -V` if CRAN has several revisions.
+# r.sh installs this exact version: an `=VERSION-*` glob lets apt pick Debian
+# main's build whenever both origins carry the same upstream version, since
+# e.g. 4.5.0-3 sorts above 4.5.0-1~trixiecran.0 (#1824). Fails (prints
+# nothing) when VERSION is empty or not in AVAILABLE. grep reads all its
+# input and sort waits for EOF, so no stage can SIGPIPE an earlier one.
+r_cran_version_for() {
+    [ -n "$1" ] || return 1
+    local pattern="^${1//./\\.}-" best
+    best=$(command grep -- "$pattern" <<<"$2" | command sort -V | command tail -n 1) || true
+    [ -n "$best" ] && printf '%s\n' "$best"
 }
 
 # r_version_line_matches VERSION LINE — succeed when LINE (the first line of

@@ -160,11 +160,13 @@ apt_update
 # Install R with version pinning.
 #
 # Fail closed: if CRAN's Debian repo does not publish R_VERSION for this
-# codename, abort with the versions it DOES publish. Never fall back to an
-# unpinned r-base (CRAN latest or Debian's own build) — that silently ships a
-# different R than the pin claims, which is how a 4.6.x pin produced R 4.5.3
-# images (#1666). bin/check-versions.sh derives R "latest" from these same
-# {codename}-cran40 listings so auto-patch can't pin an unpublished version.
+# codename, abort with the versions it DOES publish. Only CRAN-suite madison
+# rows count — r_madison_versions drops Debian main's own r-base-core (#1824).
+# Never fall back to an unpinned r-base (CRAN latest or Debian's own build) —
+# that silently ships a different R than the pin claims, which is how a 4.6.x
+# pin produced R 4.5.3 images (#1666). bin/check-versions.sh derives R
+# "latest" from these same {codename}-cran40 listings so auto-patch can't pin
+# an unpublished version.
 log_message "Installing R ${R_VERSION} from CRAN (${VERSION_CODENAME}-cran${R_VERSION_SHORT})..."
 
 _r_available=$(apt-cache madison r-base-core 2>/dev/null |
@@ -177,10 +179,18 @@ if ! r_version_published "${R_VERSION}" "$_r_available"; then
     exit 1
 fi
 
+# Install CRAN's exact Debian version, not an R_VERSION-based glob: when
+# Debian main also carries this upstream version, its revision (e.g. 4.5.0-3)
+# sorts above CRAN's (4.5.0-1~trixiecran.0) and the glob would install Debian's
+# build (#1824). r-base-dev and r-recommended are built from the same r-base
+# source, so they share r-base-core's version string.
+_r_cran_version=$(r_cran_version_for "${R_VERSION}" "$_r_available")
+log_message "Resolved R ${R_VERSION} to CRAN package version ${_r_cran_version}"
+
 apt_install \
-    r-base-core="${R_VERSION}-*" \
-    r-base-dev="${R_VERSION}-*" \
-    r-recommended="${R_VERSION}-*"
+    r-base-core="${_r_cran_version}" \
+    r-base-dev="${_r_cran_version}" \
+    r-recommended="${_r_cran_version}"
 
 # ============================================================================
 # Build Dependencies
