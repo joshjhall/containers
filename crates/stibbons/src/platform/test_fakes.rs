@@ -144,7 +144,7 @@ impl FakeApi {
     }
 
     /// Make the next `times` sends of `method path` fail with no HTTP status,
-    /// as when the CLI itself errors (not logged in, unparseable output).
+    /// as when the CLI itself errors (not logged in, unparsable output).
     pub fn fail_send_statusless(&self, method: &str, path: &str, times: usize) {
         let f = FailSend { status: None, left: times, landed: false };
         self.fail_sends.borrow_mut().insert((method.to_string(), path.to_string()), f);
