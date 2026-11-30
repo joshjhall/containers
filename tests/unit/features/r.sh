@@ -631,6 +631,21 @@ test_r_sh_pins_cran_origin() {
     assert_file_contains "$SOURCE_FILE" \
         '^    _ "\${R_CRAN_HOST}"$' \
         "the pinned host is R_CRAN_HOST, passed as an argument"
+    # Run r.sh's own pin-writing command, redirected into a sandbox, and check
+    # the stanza apt will actually read
+    local sandbox pin
+    sandbox=$(command mktemp -d)
+    command sed -n '/^log_command "Pinning R packages to the CRAN origin"/,/^    _ "\${R_CRAN_HOST}"$/p' "$SOURCE_FILE" |
+        command sed -e '1d' -e "s|/etc/apt/preferences.d/r-cran|$sandbox/r-cran|" >"$sandbox/pin.sh"
+    bash -c '
+        R_CRAN_HOST=cloud.r-project.org
+        source "$1"
+    ' _ "$sandbox/pin.sh"
+    pin=$(command cat "$sandbox/r-cran" 2>/dev/null || true)
+    command rm -rf "$sandbox"
+    assert_equals "Package: r-base* r-cran-* r-recommended
+Pin: origin cloud.r-project.org
+Pin-Priority: 600" "$pin" "r.sh's pin command writes the CRAN origin stanza"
     # The pinned host must be derived from the repo URL r.sh actually
     # configures: evaluate r.sh's own R_CRAN_REPO_URL and R_CRAN_HOST lines, so
     # a changed host or a dropped https:// scheme cannot pass against a copy
