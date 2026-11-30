@@ -62,7 +62,9 @@ fn templates_dir_manifest_with_missing_source_errors() {
 ///
 /// `render.sh` and `manifest.tsv` come from `repo_baseline::TEMPLATES_DIR`: the
 /// cargo git checkout of the exact rev the embedded templates were compiled
-/// from, so there is no checkout to resolve and nothing to skip. Covers every
+/// from, so there is no checkout to resolve and nothing to skip. `render.sh`
+/// runs from a copy with one upstream race patched out ([`race_free_render_sh`]).
+/// Covers every
 /// mode — tracked files, `once` stubs, and the `AGENTS.md` symlink — and every
 /// `--ide` shape (default, both, one, none) on both CI hosts; `None` passes no
 /// `--ide` to either side, so their defaults are compared too.
@@ -72,10 +74,10 @@ fn templates_dir_manifest_with_missing_source_errors() {
 #[test]
 fn matches_baseline_render_sh() {
     use standards_common::tree;
-    use std::path::Path;
     use std::process::Command;
 
-    let render = Path::new(repo_baseline::TEMPLATES_DIR).join("render.sh");
+    let reference = race_free_render_sh();
+    let render = reference.path().join("render.sh");
     for (slices, ci, ide, editors) in [
         ("shell,python", "github", None, &[".vscode", ".zed"][..]),
         ("shell", "gitlab", None, &[".vscode", ".zed"]),
@@ -120,4 +122,33 @@ fn matches_baseline_render_sh() {
         }
         assert_eq!(tree(ours.path()), want, "stibbons and render.sh disagree for {what}");
     }
+}
+
+/// A copy of the pinned `render.sh` with its `printf | grep -q` race removed.
+///
+/// Upstream runs `set -o pipefail`, and `grep -q` exits at its first match. If
+/// that happens before the `printf` finishes writing, `printf` dies of SIGPIPE,
+/// the pipeline fails, and `|| continue` drops the row: the script exits 0 but
+/// leaves a tracked target empty. That only happens under load, such as this
+/// test binary running beside the others, so parity failed intermittently
+/// (#1764, upstream joshjhall/containers-db#658). Replacing `grep -q` with `grep >/dev/null` makes grep read all
+/// of its input and changes nothing else. Remove this once the pin moves past
+/// the upstream fix. Until then the exact-count assert fails loudly when
+/// upstream rewrites those lines.
+#[cfg(unix)]
+fn race_free_render_sh() -> tempfile::TempDir {
+    const RACY: &str = "| grep -qxF ";
+    const FIXED: &str = "| grep -xF >/dev/null ";
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&baseline_templates(), dir.path());
+    let script = dir.path().join("render.sh");
+    let text = fs::read_to_string(&script).unwrap();
+    assert_eq!(
+        text.matches(RACY).count(),
+        3,
+        "render.sh's `printf | grep -q` pipelines changed upstream; if the race is \
+         fixed, drop race_free_render_sh and run the pinned script directly"
+    );
+    fs::write(&script, text.replace(RACY, FIXED)).unwrap();
+    dir
 }
