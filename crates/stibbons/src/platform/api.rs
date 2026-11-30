@@ -7,6 +7,7 @@
 
 use std::fmt::{self, Write as _};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -53,19 +54,22 @@ pub trait HostApi {
 #[derive(Debug, Clone)]
 pub struct CliApi {
     program: &'static str,
+    /// Wall-clock limit per call; a field (not the constant inline) so tests
+    /// can exercise the timeout branch without waiting out the default.
+    timeout: Duration,
 }
 
 impl CliApi {
     /// `gh api`.
     #[must_use]
     pub const fn github() -> Self {
-        Self { program: "gh" }
+        Self { program: "gh", timeout: DEFAULT_CLI_TIMEOUT }
     }
 
     /// `glab api`.
     #[must_use]
     pub const fn gitlab() -> Self {
-        Self { program: "glab" }
+        Self { program: "glab", timeout: DEFAULT_CLI_TIMEOUT }
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
@@ -75,7 +79,7 @@ impl CliApi {
         if input.is_some() {
             cmd.args(["-H", "Content-Type: application/json", "--input", "-"]);
         }
-        let output = exec::run_with_input(cmd, input, DEFAULT_CLI_TIMEOUT).map_err(|e| {
+        let output = exec::run_with_input(cmd, input, self.timeout).map_err(|e| {
             let message = match e {
                 ExecError::Spawn(io) if io.kind() == std::io::ErrorKind::NotFound => {
                     format!("`{}` not found on PATH — install it, or pass --ci", self.program)
@@ -156,12 +160,16 @@ mod cli_tests {
 
     /// A `CliApi` over a shell script that runs `body` (args in `$@`).
     fn stub(body: &str) -> (tempfile::TempDir, CliApi) {
+        stub_with_mode(body, 0o755)
+    }
+
+    fn stub_with_mode(body: &str, mode: u32) -> (tempfile::TempDir, CliApi) {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("fakecli");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         let program: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
-        (dir, CliApi { program })
+        (dir, CliApi { program, timeout: DEFAULT_CLI_TIMEOUT })
     }
 
     #[test]
@@ -194,9 +202,40 @@ mod cli_tests {
 
     #[test]
     fn missing_binary_is_a_clear_error() {
-        let api = CliApi { program: "stibbons-no-such-cli-xyz" };
+        let api = CliApi { program: "stibbons-no-such-cli-xyz", timeout: DEFAULT_CLI_TIMEOUT };
         let e = api.get("x").unwrap_err();
         assert!(e.message.contains("not found on PATH"), "{e}");
+        assert_eq!(e.status, None);
+    }
+
+    #[test]
+    fn send_keeps_a_404_as_an_error() {
+        // Only `get` maps 404 to `None`; `send` must surface it with its status.
+        let (_d, api) = stub("echo 'gh: Not Found (HTTP 404)' >&2; exit 1");
+        let e = api.send("GET", "x", None).unwrap_err();
+        assert_eq!(e.status, Some(404));
+        assert!(e.message.contains("api -X GET x` failed"), "{e}");
+    }
+
+    #[test]
+    fn non_executable_cli_is_a_failed_to_run_error() {
+        // Present on disk but not executable: a spawn error that is not
+        // NotFound, so it must not claim the CLI is missing from PATH.
+        let (_d, api) = stub_with_mode("true", 0o644);
+        let e = api.get("x").unwrap_err();
+        assert!(e.message.starts_with(&format!("failed to run `{}`: ", api.program)), "{e}");
+        assert!(!e.message.contains("not found on PATH"), "{e}");
+        assert_eq!(e.status, None);
+    }
+
+    #[test]
+    fn a_hung_cli_times_out_with_the_command_in_the_message() {
+        // `exec` so the killed process is `sleep` itself, not a shell parent
+        // whose orphaned child would hold the output pipes open.
+        let (_d, mut api) = stub("exec sleep 30");
+        api.timeout = Duration::from_secs(1);
+        let e = api.send("GET", "x", None).unwrap_err();
+        assert_eq!(e.message, format!("`{} api -X GET x` timed out after 1s", api.program));
         assert_eq!(e.status, None);
     }
 
