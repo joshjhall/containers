@@ -581,10 +581,23 @@ _assert_op_absent_cases() {
     local resolve="$1" who="$2" no_op_path lib
     no_op_path=$(_op_free_path)
     for lib in "$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" "$TEST_TEMP_DIR/absent-op-usable.sh"; do
+        # Positive control: the same restricted PATH plus an op stub resolves,
+        # so the skip below is down to op's absence, not a missing tool.
+        _stub_claude_op 1
+        command cp "$TEST_TEMP_DIR/bin/op" "$no_op_path/op"
+        _reset_op_gate_scratch
+        assert_equals "resolved" \
+            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok)" \
+            "$who: control (OP_USABLE_LIB=${lib##*/}): restricted PATH + op stub resolves"
+        command rm -f "$no_op_path/op"
+
         _reset_op_gate_scratch
         assert_equals "skipped" \
-            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok)" \
+            "$("$resolve" PATH="$no_op_path" OP_USABLE_LIB="$lib" OP_SERVICE_ACCOUNT_TOKEN=tok \
+                OP_ANTHROPIC_BASE_URL_REF="$CLAUDE_OP_BASE_URL_REF")" \
             "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): skip"
+        assert_equals "<unset>" "$(command cat "$TEST_TEMP_DIR/base-url")" \
+            "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): ANTHROPIC_BASE_URL stays unset"
         assert_file_not_exists "$TEST_TEMP_DIR/anthropic-auth-token" \
             "$who: no op on PATH (OP_USABLE_LIB=${lib##*/}): no token file written"
         assert_file_not_exists "$TEST_TEMP_DIR/not-found.calls" \
