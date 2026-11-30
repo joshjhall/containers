@@ -91,6 +91,11 @@ The version compatibility system helps you:
 - `--r-version <ver>` - Override R version (e.g., 4.4.0)
 - `--base-image <image>` - Override Debian base image (e.g., debian:12-slim)
 
+These flags cover language runtimes. To pin individual dev tools such as
+`RUMDL_VERSION` or `CARGO_MACHETE_VERSION` in a consuming project, pass them
+as build args. See
+[Dev-Tool Version Overrides](environment-variables.md#dev-tool-version-overrides).
+
 ### Actions
 
 - `--update-matrix` - Update compatibility matrix with test results

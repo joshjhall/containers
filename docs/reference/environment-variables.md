@@ -192,6 +192,48 @@ Control which version of each language to install:
 | `LIBRARIAN_SIGNER_ISSUER` | `https://token.actions.githubusercontent.com` | cosign `--certificate-oidc-issuer` for librarian verification (GitHub Actions OIDC). Override for a fork or test signer |
 | `KEYBINDING_PROFILE` | `iterm`   | Terminal keybinding profile (iterm, xterm, minimal) |
 
+### Dev-Tool Version Overrides
+
+Every tool version that `lib/features/dev-tools.sh` and
+`lib/features/rust-dev.sh` read is also a build arg (#1798). Set one to pin
+that tool independently of the containers version, so bumping the containers
+submodule doesn't also move your lint tools:
+
+```yaml
+# docker-compose.yml
+services:
+  dev:
+    build:
+      args:
+        INCLUDE_DEV_TOOLS: "true"
+        RUMDL_VERSION: "0.3.4"         # keep in step with your CI pin
+        DPRINT_VERSION: "0.64.3"
+        CARGO_MACHETE_VERSION: "0.10.0" # rust-dev tool (INCLUDE_RUST_DEV)
+```
+
+These args default to **empty**. An empty value means "use the script's
+default", so the default pin still lives in one place: the script, where the
+weekly auto-patch bumps it. Look in the script for the current default.
+
+An overridden version gets the same download verification as the default.
+If no checksum is pinned for that version, the normal fallback applies:
+published checksums first, then TOFU. With
+`REQUIRE_VERIFIED_DOWNLOADS=true` the TOFU fallback is refused and the build
+fails. The rust-dev tools install with `cargo install --locked <crate>@<ver>`,
+so crates.io checksums cover them.
+
+- **dev-tools** (`INCLUDE_DEV_TOOLS`): every `*_VERSION` in
+  `lib/features/dev-tools.sh` (rumdl, dprint, gitleaks, lefthook, uv, …)
+- **rust-dev** (`INCLUDE_RUST_DEV`): every `*_VERSION` in
+  `lib/features/rust-dev.sh` (cargo-machete, nextest, cargo-deny, …)
+
+The `ARG <TOOL>_VERSION=` blocks in the `Dockerfile` hold the exact list, one
+block right above each script's `RUN` step.
+
+`SHELLCHECK_VERSION` is not a build arg. CI is the only consumer; the image
+installs the distro package. `tests/unit/dev-tool-version-args.sh` fails if a
+script gains a version variable without a matching `ARG`.
+
 ### Security & Logging Flags
 
 | Variable                     | Default | Description                                                         |

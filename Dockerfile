@@ -448,6 +448,34 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     if [ "${INCLUDE_NODE_DEV}" = "true" ]; then \
     SKIP_LSP_INSTALL=${SKIP_LSP_INSTALL} /tmp/build-scripts/features/node-dev.sh; \
     fi
+# rust-dev tool version overrides (#1798). EMPTY defaults on purpose: the script's
+# ${VAR:-default} treats empty as unset, so the pinned default lives only in
+# lib/features/rust-dev.sh (where auto-patch bumps it). Set one via --build-arg / compose
+# build.args to pin a tool; declared ARGs reach the RUN env automatically.
+# Overrides still pass download verification. Guarded by
+# tests/unit/dev-tool-version-args.sh.
+ARG CARGO_BINSTALL_VERSION=
+ARG TREE_SITTER_CLI_VERSION=
+ARG CARGO_WATCH_VERSION=
+ARG CARGO_EXPAND_VERSION=
+ARG CARGO_MODULES_VERSION=
+ARG CARGO_OUTDATED_VERSION=
+ARG CARGO_SWEEP_VERSION=
+ARG CARGO_AUDIT_VERSION=
+ARG CARGO_DENY_VERSION=
+ARG CARGO_GEIGER_VERSION=
+ARG CARGO_MACHETE_VERSION=
+ARG NEXTEST_VERSION=
+ARG LLVM_COV_VERSION=
+ARG BACON_VERSION=
+ARG TOKEI_VERSION=
+ARG HYPERFINE_CARGO_VERSION=
+ARG JUST_CARGO_VERSION=
+ARG SCCACHE_VERSION=
+ARG MDBOOK_VERSION=
+ARG CARGO_RELEASE_VERSION=
+ARG TAPLO_CLI_VERSION=
+ARG MOLD_VERSION=
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_RUST_DEV}" = "true" ]; then \
@@ -532,6 +560,45 @@ ARG CLAUDE_SKILLS
 # (tune the target with NOTCHBAR_AGENTS_HOST/PORT). Default images stay clean;
 # build with =true for images that run under a host monitor. Rebuild to toggle.
 ARG INCLUDE_HOST_EVENTS=false
+# dev-tools tool version overrides (#1798). EMPTY defaults on purpose: the script's
+# ${VAR:-default} treats empty as unset, so the pinned default lives only in
+# lib/features/dev-tools.sh (where auto-patch bumps it). Set one via --build-arg / compose
+# build.args to pin a tool; declared ARGs reach the RUN env automatically.
+# Overrides still pass download verification. Guarded by
+# tests/unit/dev-tool-version-args.sh.
+# SHELLCHECK_VERSION is CI-only (not installed in the image), so not forwarded.
+ARG DUF_VERSION=
+ARG DIRENV_VERSION=
+ARG ENTR_VERSION=
+ARG MKCERT_VERSION=
+ARG GLAB_VERSION=
+ARG LAZYGIT_VERSION=
+ARG DELTA_VERSION=
+ARG ACT_VERSION=
+ARG GITCLIFF_VERSION=
+ARG BIOME_VERSION=
+ARG TAPLO_VERSION=
+ARG JUST_VERSION=
+ARG EZA_VERSION=
+ARG UV_VERSION=
+ARG LEFTHOOK_VERSION=
+ARG GITLEAKS_VERSION=
+ARG RUMDL_VERSION=
+ARG DPRINT_VERSION=
+ARG OSV_SCANNER_VERSION=
+ARG YQ_VERSION=
+ARG SD_VERSION=
+ARG DUA_VERSION=
+ARG HYPERFINE_VERSION=
+ARG VALE_VERSION=
+ARG TYPOS_VERSION=
+ARG SHFMT_VERSION=
+ARG CONFORM_VERSION=
+ARG HADOLINT_VERSION=
+ARG ACTIONLINT_VERSION=
+ARG CODEGRAPH_VERSION=
+ARG AGNIX_VERSION=
+ARG JSONC_PARSER_VERSION=
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_DEV_TOOLS}" = "true" ]; then \
