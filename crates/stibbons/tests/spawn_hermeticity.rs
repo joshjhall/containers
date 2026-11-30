@@ -366,7 +366,9 @@ fn scanner_finds_common_helpers() {
 }
 
 /// The guard rejects each bypass shape, on synthetic sources (never by
-/// editing a tracked file). `(label, src, is_common, expected rejection)`.
+/// editing a tracked file). `(label, src, is_common, expected rejection)`;
+/// each expectation names both the scope and the rule, so a case cannot pass
+/// because a different rule happened to fire.
 #[test]
 fn routing_guard_rejects_bypasses() {
     let common_with = |extra: &str| format!("{COMMON_SRC}\n{extra}\n");
@@ -378,7 +380,7 @@ fn routing_guard_rejects_bypasses() {
                  Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}",
             ),
             true,
-            "run_foo",
+            "`run_foo` uses stibbons_bin outside",
         ),
         (
             "bare CARGO_BIN_EXE spawn",
@@ -387,7 +389,7 @@ fn routing_guard_rejects_bypasses() {
                  Command::new(env!(\"CARGO_BIN_EXE_stibbons\")).current_dir(cwd).output().unwrap()\n}",
             ),
             true,
-            "sneaky",
+            "`sneaky` names the stibbons binary",
         ),
         (
             "run_* not calling stibbons_cmd",
@@ -396,7 +398,7 @@ fn routing_guard_rejects_bypasses() {
                  // stibbons_cmd( mentioned only in a comment\n    sneaky(cwd)\n}",
             ),
             true,
-            "run_bar",
+            "`run_bar` does not route through stibbons_cmd",
         ),
         (
             "stibbons_cmd( only in a trailing comment",
@@ -405,7 +407,7 @@ fn routing_guard_rejects_bypasses() {
                  sneaky(cwd) // was stibbons_cmd(\"baz\", cwd)\n}",
             ),
             true,
-            "run_baz",
+            "`run_baz` does not route through stibbons_cmd",
         ),
         (
             "stibbons_cmd( only in a string literal",
@@ -414,7 +416,7 @@ fn routing_guard_rejects_bypasses() {
                  let _ = \"stibbons_cmd(\\\"qux\\\", cwd)\";\n    sneaky(cwd)\n}",
             ),
             true,
-            "run_qux",
+            "`run_qux` does not route through stibbons_cmd",
         ),
         (
             "stibbons_cmd( only in a raw string literal",
@@ -423,7 +425,7 @@ fn routing_guard_rejects_bypasses() {
                  let _ = r#\"stibbons_cmd(\"raw\", cwd)\"#;\n    sneaky(cwd)\n}",
             ),
             true,
-            "run_raw",
+            "`run_raw` does not route through stibbons_cmd",
         ),
         (
             "non-common binary with its own stibbons_bin",
@@ -432,20 +434,28 @@ fn routing_guard_rejects_bypasses() {
              Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}\n"
                 .to_owned(),
             false,
-            "stibbons_bin",
+            "`stibbons_bin` names the stibbons binary",
+        ),
+        (
+            "non-common binary calling a stibbons_bin it imported",
+            "fn run(cwd: &Path) -> Output {\n    \
+             Command::new(stibbons_bin()).current_dir(cwd).output().unwrap()\n}\n"
+                .to_owned(),
+            false,
+            "`run` uses stibbons_bin outside",
         ),
         (
             "non-common binary path nested in a macro",
             "fn bins() -> Vec<&'static str> {\n    vec![env!(\"CARGO_BIN_EXE_stibbons\")]\n}\n"
                 .to_owned(),
             false,
-            "bins",
+            "`bins` names the stibbons binary",
         ),
         (
             "non-common binary path in a const",
             "const BIN: &str = env!(r\"CARGO_BIN_EXE_stibbons\");\n".to_owned(),
             false,
-            FILE_SCOPE,
+            "`<file scope>` names the stibbons binary",
         ),
     ];
     for (label, src, is_common, want) in cases {
