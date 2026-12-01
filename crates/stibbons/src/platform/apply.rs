@@ -414,6 +414,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reprotect_the_host_timed_out_is_retried() {
+        // HTTP 408 is the host's form of the timeout `CliApi` reports locally.
+        let api = gitlab_push_drift();
+        api.fail_send_times("POST", GL_PROTECT, 408, 1);
+        let (r, err) = gitlab_apply(&api);
+        assert_eq!(r, Ok(false));
+        assert!(err.contains("failed (HTTP 408); retrying once"), "{err}");
+        assert_eq!(protect_posts(&api), 2);
+        assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
+    }
+
+    #[test]
     fn a_rate_limited_reprotect_is_retried() {
         let api = gitlab_push_drift();
         api.fail_send_times("POST", GL_PROTECT, 429, 1);
@@ -841,7 +853,7 @@ mod tests {
 
     #[test]
     fn rate_limits_server_errors_and_transient_status_less_failures_are_transient() {
-        for s in [429, 500, 502, 503] {
+        for s in [408, 425, 429, 500, 502, 503] {
             assert!(is_transient(&ApiError::http(s, "")), "{s}");
         }
         for s in [400, 403, 409, 422, 499] {

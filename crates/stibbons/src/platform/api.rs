@@ -27,12 +27,13 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    /// An HTTP error status: transient for a rate limit (429) or a 5xx.
+    /// An HTTP error status: transient when the host says to try again — a
+    /// request timeout (408), too early (425), a rate limit (429) or a 5xx.
     #[must_use]
     pub fn http(status: u16, message: impl Into<String>) -> Self {
         Self {
             status: Some(status),
-            transient: status == 429 || status >= 500,
+            transient: matches!(status, 408 | 425 | 429) || status >= 500,
             message: message.into(),
         }
     }
@@ -245,9 +246,11 @@ mod cli_tests {
 
     #[test]
     fn a_server_error_or_rate_limit_is_transient() {
-        for (stderr, code) in
-            [("gh: Bad Gateway (HTTP 502)", 502), ("glab: 429 Too Many Requests", 429)]
-        {
+        for (stderr, code) in [
+            ("gh: Bad Gateway (HTTP 502)", 502),
+            ("glab: 429 Too Many Requests", 429),
+            ("gh: Request Timeout (HTTP 408)", 408),
+        ] {
             let (_d, api) = stub(&format!("echo '{stderr}' >&2; exit 1"));
             let e = api.send("POST", "x", None).unwrap_err();
             assert_eq!(e.status, Some(code));
@@ -370,6 +373,17 @@ mod tests {
                 assert!(e.message.starts_with("failed to run `gh`: "), "{kind:?}: {e}");
                 assert!(!e.message.contains("not found on PATH"), "{kind:?}: {e}");
             }
+        }
+    }
+
+    #[test]
+    fn http_errors_are_transient_only_when_the_host_says_try_again() {
+        for s in [408, 425, 429, 500, 503, 599] {
+            assert!(ApiError::http(s, "").transient, "{s}");
+        }
+        // The neighbours of each transient code stay permanent.
+        for s in [400, 401, 403, 404, 407, 409, 422, 424, 426, 428, 430, 499] {
+            assert!(!ApiError::http(s, "").transient, "{s}");
         }
     }
 
