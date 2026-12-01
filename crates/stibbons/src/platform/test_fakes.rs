@@ -26,7 +26,8 @@ struct FailSend {
     /// For a `None` status: a timeout (retryable) rather than a CLI error.
     timed_out: bool,
     left: usize,
-    /// Apply the write, then report the failure (a timeout after the fact).
+    /// Apply the write, then report the failure (the response was lost).
+    /// Whether that failure is retryable is `status`/`timed_out`'s call.
     landed: bool,
     /// Report success without applying the write (`status` is ignored).
     dropped: bool,
@@ -155,7 +156,8 @@ impl FakeApi {
 
     /// Like [`Self::fail_send_times`], but each failing send is applied first,
     /// as when a write lands and the response is lost. A `None` status is a
-    /// CLI failure that reported none.
+    /// permanent CLI failure that reported none; for a landed timeout use
+    /// [`Self::fail_send_timeout`].
     pub fn fail_send_after_landing(
         &self,
         method: &str,
