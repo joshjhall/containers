@@ -18,8 +18,39 @@ use crate::labels::exec::{self, DEFAULT_CLI_TIMEOUT, ExecError};
 pub struct ApiError {
     /// The HTTP status, when the CLI reported one.
     pub status: Option<u16>,
+    /// Whether the same call could succeed if sent again: a rate limit, a
+    /// server error, a timeout. Set where the error is made, because a missing
+    /// status alone cannot tell a timeout from an auth failure.
+    pub transient: bool,
     /// What failed, ready to print.
     pub message: String,
+}
+
+impl ApiError {
+    /// An HTTP error status: transient when the host says to try again — a
+    /// request timeout (408), too early (425), a rate limit (429) or a 5xx.
+    #[must_use]
+    pub fn http(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status: Some(status),
+            transient: matches!(status, 408 | 425 | 429) || status >= 500,
+            message: message.into(),
+        }
+    }
+
+    /// A status-less failure that a retry would not get past (a missing CLI,
+    /// an auth error, unreadable output).
+    #[must_use]
+    pub fn permanent(message: impl Into<String>) -> Self {
+        Self { status: None, transient: false, message: message.into() }
+    }
+
+    /// A status-less failure that a retry may get past (a timeout, a
+    /// transient spawn error).
+    #[must_use]
+    pub fn transient(message: impl Into<String>) -> Self {
+        Self { status: None, transient: true, message: message.into() }
+    }
 }
 
 impl fmt::Display for ApiError {
@@ -42,7 +73,8 @@ pub trait HostApi {
     /// Any other failure (missing CLI, auth, non-404 HTTP error, bad JSON).
     fn get(&self, path: &str) -> Result<Option<Value>, ApiError>;
 
-    /// `method path` with an optional JSON body.
+    /// `method path` with an optional JSON body. A success whose body is not
+    /// JSON is `Ok(Value::Null)`: the write landed, only its echo is unreadable.
     ///
     /// # Errors
     ///
@@ -72,26 +104,21 @@ impl CliApi {
         Self { program: "glab", timeout: DEFAULT_CLI_TIMEOUT }
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
+    /// Run the call; `Ok` is the stdout of a successful (2xx) exit.
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Vec<u8>, ApiError> {
         let mut cmd = Command::new(self.program);
         cmd.args(["api", "-X", method, path]);
         let input = body.map(|b| b.to_string().into_bytes());
         if input.is_some() {
             cmd.args(["-H", "Content-Type: application/json", "--input", "-"]);
         }
-        let output = exec::run_with_input(cmd, input, self.timeout).map_err(|e| {
-            let message = match e {
-                ExecError::Spawn(io) if io.kind() == std::io::ErrorKind::NotFound => {
-                    format!("`{}` not found on PATH — install it, or pass --ci", self.program)
-                }
-                ExecError::Spawn(io) => format!("failed to run `{}`: {io}", self.program),
-                ExecError::Timeout(d) => format!(
-                    "`{} api -X {method} {path}` timed out after {}s",
-                    self.program,
-                    d.as_secs()
-                ),
-            };
-            ApiError { status: None, message }
+        let output = exec::run_with_input(cmd, input, self.timeout).map_err(|e| match e {
+            ExecError::Spawn(io) => spawn_error(self.program, &io),
+            ExecError::Timeout(d) => ApiError::transient(format!(
+                "`{} api -X {method} {path}` timed out after {}s",
+                self.program,
+                d.as_secs()
+            )),
         })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -100,14 +127,20 @@ impl CliApi {
             if status == Some(401) || stderr.contains("auth login") {
                 let _ = write!(message, " (check `{} auth status`)", self.program);
             }
-            return Err(ApiError { status, message });
+            // No status: the CLI failed on its own (not logged in, bad flags).
+            return Err(status
+                .map_or_else(|| ApiError::permanent(&message), |s| ApiError::http(s, &message)));
         }
-        if output.stdout.iter().all(u8::is_ascii_whitespace) {
+        Ok(output.stdout)
+    }
+
+    /// Parse a successful call's stdout; blank output is `Null`.
+    fn parse(&self, path: &str, stdout: &[u8]) -> Result<Value, ApiError> {
+        if stdout.iter().all(u8::is_ascii_whitespace) {
             return Ok(Value::Null);
         }
-        serde_json::from_slice(&output.stdout).map_err(|e| ApiError {
-            status: None,
-            message: format!("`{} api {path}` returned invalid JSON: {e}", self.program),
+        serde_json::from_slice(stdout).map_err(|e| {
+            ApiError::permanent(format!("`{} api {path}` returned invalid JSON: {e}", self.program))
         })
     }
 }
@@ -119,14 +152,35 @@ impl HostApi for CliApi {
 
     fn get(&self, path: &str) -> Result<Option<Value>, ApiError> {
         match self.call("GET", path, None) {
-            Ok(v) => Ok(Some(v)),
+            Ok(out) => self.parse(path, &out).map(Some),
             Err(e) if e.status == Some(404) => Ok(None),
             Err(e) => Err(e),
         }
     }
 
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
-        self.call(method, path, body)
+        let out = self.call(method, path, body)?;
+        // The host accepted the write; an unreadable echo does not undo it.
+        Ok(self.parse(path, &out).unwrap_or(Value::Null))
+    }
+}
+
+/// A failure to start `program`. A missing, non-executable or malformed
+/// program fails the same way on every attempt; anything else (out of
+/// processes, file descriptors, a busy executable) may clear. The default is
+/// transient because EMFILE/ENFILE have no stable `ErrorKind` to match.
+fn spawn_error(program: &str, io: &std::io::Error) -> ApiError {
+    use std::io::ErrorKind as K;
+    match io.kind() {
+        K::NotFound => {
+            ApiError::permanent(format!("`{program}` not found on PATH — install it, or pass --ci"))
+        }
+        K::PermissionDenied
+        | K::InvalidInput
+        | K::ArgumentListTooLong
+        | K::NotADirectory
+        | K::Unsupported => ApiError::permanent(format!("failed to run `{program}`: {io}")),
+        _ => ApiError::transient(format!("failed to run `{program}`: {io}")),
     }
 }
 
@@ -186,7 +240,22 @@ mod cli_tests {
         let (_d, api) = stub("echo 'gh: Forbidden (HTTP 403)' >&2; exit 1");
         let e = api.get("x").unwrap_err();
         assert_eq!(e.status, Some(403));
+        assert!(!e.transient, "a 403 fails the same way again");
         assert!(e.message.contains("Forbidden"), "{e}");
+    }
+
+    #[test]
+    fn a_server_error_or_rate_limit_is_transient() {
+        for (stderr, code) in [
+            ("gh: Bad Gateway (HTTP 502)", 502),
+            ("glab: 429 Too Many Requests", 429),
+            ("gh: Request Timeout (HTTP 408)", 408),
+        ] {
+            let (_d, api) = stub(&format!("echo '{stderr}' >&2; exit 1"));
+            let e = api.send("POST", "x", None).unwrap_err();
+            assert_eq!(e.status, Some(code));
+            assert!(e.transient, "{e}");
+        }
     }
 
     #[test]
@@ -194,9 +263,13 @@ mod cli_tests {
         let (_d, api) = stub("echo 'please run:  gh auth login' >&2; exit 4");
         let e = api.get("x").unwrap_err();
         assert!(e.message.contains("auth status"), "{e}");
+        // Status-less, yet permanent: a retry would hit the same login wall.
+        assert_eq!(e.status, None);
+        assert!(!e.transient, "{e}");
         let (_d, api) = stub("echo 'glab: 401 Unauthorized' >&2; exit 1");
         let e = api.get("x").unwrap_err();
         assert_eq!(e.status, Some(401));
+        assert!(!e.transient, "{e}");
         assert!(e.message.contains("auth status"), "{e}");
     }
 
@@ -206,6 +279,7 @@ mod cli_tests {
         let e = api.get("x").unwrap_err();
         assert!(e.message.contains("not found on PATH"), "{e}");
         assert_eq!(e.status, None);
+        assert!(!e.transient, "{e}");
     }
 
     #[test]
@@ -226,6 +300,7 @@ mod cli_tests {
         assert!(e.message.starts_with(&format!("failed to run `{}`: ", api.program)), "{e}");
         assert!(!e.message.contains("not found on PATH"), "{e}");
         assert_eq!(e.status, None);
+        assert!(!e.transient, "a permission error recurs on every attempt: {e}");
     }
 
     #[test]
@@ -237,12 +312,17 @@ mod cli_tests {
         let e = api.send("GET", "x", None).unwrap_err();
         assert_eq!(e.message, format!("`{} api -X GET x` timed out after 1s", api.program));
         assert_eq!(e.status, None);
+        assert!(e.transient, "a timeout may clear on a retry: {e}");
     }
 
     #[test]
-    fn invalid_json_is_an_error_and_empty_output_is_null() {
+    fn invalid_json_fails_a_get_but_not_a_landed_send_and_empty_output_is_null() {
         let (_d, api) = stub("echo 'not json'");
-        assert!(api.get("x").unwrap_err().message.contains("invalid JSON"));
+        let e = api.get("x").unwrap_err();
+        assert!(e.message.contains("invalid JSON"), "{e}");
+        assert!(!e.transient, "{e}");
+        // The CLI exited 0: the write landed, only its echo is unreadable.
+        assert_eq!(api.send("POST", "x", Some(&json!({}))).unwrap(), Value::Null);
         let (_d, api) = stub("true");
         assert_eq!(api.send("DELETE", "x", None).unwrap(), Value::Null);
     }
@@ -261,6 +341,51 @@ mod cli_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spawn_error_is_transient_unless_the_cli_cannot_ever_start() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::OutOfMemory,
+            ErrorKind::ExecutableFileBusy,
+            ErrorKind::Other,
+        ] {
+            let e = spawn_error("gh", &Error::from(kind));
+            assert!(e.transient, "{kind:?}: {e}");
+            assert_eq!(e.status, None);
+            assert!(e.message.starts_with("failed to run `gh`: "), "{e}");
+        }
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+            ErrorKind::ArgumentListTooLong,
+            ErrorKind::NotADirectory,
+            ErrorKind::Unsupported,
+        ] {
+            let e = spawn_error("gh", &Error::from(kind));
+            assert!(!e.transient, "{kind:?}: {e}");
+            assert_eq!(e.status, None);
+            if kind == ErrorKind::NotFound {
+                assert!(e.message.contains("not found on PATH"), "{e}");
+            } else {
+                assert!(e.message.starts_with("failed to run `gh`: "), "{kind:?}: {e}");
+                assert!(!e.message.contains("not found on PATH"), "{kind:?}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn http_errors_are_transient_only_when_the_host_says_try_again() {
+        for s in [408, 425, 429, 500, 503, 599] {
+            assert!(ApiError::http(s, "").transient, "{s}");
+        }
+        // The neighbours of each transient code stay permanent.
+        for s in [400, 401, 403, 404, 407, 409, 422, 424, 426, 428, 430, 499] {
+            assert!(!ApiError::http(s, "").transient, "{s}");
+        }
+    }
 
     #[test]
     fn http_status_from_gh_and_glab_errors() {

@@ -23,8 +23,11 @@ const RULESET_LIST: &str = "repos/{owner}/{repo}/rulesets?per_page=100";
 struct FailSend {
     /// `None` is a CLI failure that reported no HTTP status.
     status: Option<u16>,
+    /// For a `None` status: a timeout (retryable) rather than a CLI error.
+    timed_out: bool,
     left: usize,
-    /// Apply the write, then report the failure (a timeout after the fact).
+    /// Apply the write, then report the failure (the response was lost).
+    /// Whether that failure is retryable is `status`/`timed_out`'s call.
     landed: bool,
     /// Report success without applying the write (`status` is ignored).
     dropped: bool,
@@ -141,13 +144,20 @@ impl FakeApi {
 
     /// Make the next `times` sends of `method path` fail with HTTP `status`.
     pub fn fail_send_times(&self, method: &str, path: &str, status: u16, times: usize) {
-        let f = FailSend { status: Some(status), left: times, landed: false, dropped: false };
+        let f = FailSend {
+            status: Some(status),
+            timed_out: false,
+            left: times,
+            landed: false,
+            dropped: false,
+        };
         self.queue(method, path, f);
     }
 
     /// Like [`Self::fail_send_times`], but each failing send is applied first,
     /// as when a write lands and the response is lost. A `None` status is a
-    /// CLI failure that reported none.
+    /// permanent CLI failure that reported none; for a landed timeout use
+    /// [`Self::fail_send_timeout`].
     pub fn fail_send_after_landing(
         &self,
         method: &str,
@@ -155,21 +165,31 @@ impl FakeApi {
         status: Option<u16>,
         times: usize,
     ) {
-        let f = FailSend { status, left: times, landed: true, dropped: false };
+        let f = FailSend { status, timed_out: false, left: times, landed: true, dropped: false };
         self.queue(method, path, f);
     }
 
     /// Make the next `times` sends of `method path` fail with no HTTP status,
     /// as when the CLI itself errors (not logged in, unparsable output).
     pub fn fail_send_statusless(&self, method: &str, path: &str, times: usize) {
-        let f = FailSend { status: None, left: times, landed: false, dropped: false };
+        let f =
+            FailSend { status: None, timed_out: false, left: times, landed: false, dropped: false };
+        self.queue(method, path, f);
+    }
+
+    /// Make the next `times` sends of `method path` time out with no HTTP
+    /// status; `landed` applies each write first, as when only the response
+    /// was lost.
+    pub fn fail_send_timeout(&self, method: &str, path: &str, landed: bool, times: usize) {
+        let f = FailSend { status: None, timed_out: true, left: times, landed, dropped: false };
         self.queue(method, path, f);
     }
 
     /// Make the next `times` sends of `method path` report success without
     /// applying anything, as when a host accepts a write that never lands.
     pub fn succeed_without_landing(&self, method: &str, path: &str, times: usize) {
-        let f = FailSend { status: None, left: times, landed: false, dropped: true };
+        let f =
+            FailSend { status: None, timed_out: false, left: times, landed: false, dropped: true };
         self.queue(method, path, f);
     }
 
@@ -194,7 +214,7 @@ impl HostApi for FakeApi {
 
     fn get(&self, path: &str) -> Result<Option<Value>, ApiError> {
         if let Some(status) = self.fail_gets.borrow().get(path) {
-            return Err(ApiError { status: Some(*status), message: format!("HTTP {status}") });
+            return Err(ApiError::http(*status, format!("HTTP {status}")));
         }
         Ok(self.state.borrow().get(path).cloned())
     }
@@ -202,7 +222,7 @@ impl HostApi for FakeApi {
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
         self.writes.borrow_mut().push((method.to_string(), path.to_string()));
         if let Some(status) = *self.fail_writes.borrow() {
-            return Err(ApiError { status: Some(status), message: format!("HTTP {status}") });
+            return Err(ApiError::http(status, format!("HTTP {status}")));
         }
         let key = (method.to_string(), path.to_string());
         let fail = self.fail_sends.borrow_mut().get_mut(&key).and_then(|q| {
@@ -221,8 +241,11 @@ impl HostApi for FakeApi {
             if f.landed {
                 self.write(method, path, body)?;
             }
-            let message = f.status.map_or_else(|| "glab failed".into(), |s| format!("HTTP {s}"));
-            return Err(ApiError { status: f.status, message });
+            return Err(match f.status {
+                Some(s) => ApiError::http(s, format!("HTTP {s}")),
+                None if f.timed_out => ApiError::transient("glab timed out"),
+                None => ApiError::permanent("glab failed"),
+            });
         }
         self.write(method, path, body)
     }
@@ -250,7 +273,7 @@ impl FakeApi {
                 let at = format!("projects/:id/protected_branches/{}", encode_segment(&name));
                 // GitLab refuses to protect a branch twice.
                 if state.contains_key(&at) {
-                    return Err(ApiError { status: Some(409), message: "HTTP 409".into() });
+                    return Err(ApiError::http(409, "HTTP 409"));
                 }
                 let mut branch = json!({
                     "name": name,
