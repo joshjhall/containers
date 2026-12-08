@@ -60,6 +60,8 @@ log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
 # Install uv (fast Python package manager)
 # ============================================================================
 UV_VERSION="${UV_VERSION:-0.13.10}"
+# umask 0022 for the same reason as the pipx step above: a pip --user install
+# must not leave ~/.local dirs group-writable, whatever order the steps run in.
 log_command "Installing uv ${UV_VERSION}" \
-    su - "${USERNAME}" -c "export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && \
+    su - "${USERNAME}" -c "umask 0022 && export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && \
     /usr/local/bin/python -m pip install --no-warn-script-location uv==${UV_VERSION}"

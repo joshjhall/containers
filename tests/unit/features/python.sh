@@ -139,6 +139,32 @@ test_uv_installation() {
     fi
 }
 
+# Test: every `su - $USERNAME -c` install step sets umask 0022 before it installs.
+# su's login shell gives the user Debian's USERGROUPS_ENAB umask 002, and pipx
+# >= 1.19.3 refuses a PIPX_HOME (or ~/.local/share) with a group-writable
+# directory on its path (pypa/pipx#2714) — the build and every runtime
+# `pipx install` then fail. Checked per su block, not as one grep over the
+# file, so dropping the umask from any single step fails this test.
+test_su_install_steps_set_umask() {
+    local file="$PROJECT_ROOT/lib/features/lib/python/install-tools.sh"
+    # One "<line> <ok>" row per su block: ok=1 when `umask 0022` appears in the
+    # block at or before the first line that runs `pip install`/`pipx install`.
+    local rows
+    rows=$(command awk '
+        /su - "\$\{USERNAME\}" -c/ { inblk = 1; start = NR; seen = 0 }
+        inblk && /umask 0022/ { seen = 1 }
+        inblk && /(pip|pipx) install/ { print start, seen; inblk = 0 }
+    ' "$file")
+
+    local blocks missing
+    blocks=$(printf '%s\n' "$rows" | command awk 'NF { n++ } END { print n + 0 }')
+    missing=$(printf '%s\n' "$rows" | command awk '$2 == 0 { printf "%s%s", sep, $1; sep = "," }')
+
+    # pipx, Poetry and uv: guard against the scan silently matching nothing.
+    assert_equals "3" "$blocks" "install-tools.sh has 3 su install steps (pipx, Poetry, uv)"
+    assert_equals "" "$missing" "every su install step sets umask 0022 first (missing at line(s): ${missing:-none})"
+}
+
 # Test: Cache directory configuration
 test_cache_directories() {
     # Test pip cache path
@@ -273,6 +299,7 @@ run_test test_configure_options "Python configure options"
 run_test test_poetry_installation "Poetry installation logic"
 run_test test_uv_version_format "uv version format validation"
 run_test test_uv_installation "uv installation in python.sh"
+run_test test_su_install_steps_set_umask "su install steps set umask 0022 (pipx 1.19.3)"
 run_test test_cache_directories "Cache directory configuration"
 run_test test_python_paths "Python executable paths"
 run_test test_environment_variables "Environment variables setup"
