@@ -11,9 +11,13 @@
 # ============================================================================
 log_message "Installing pipx and Poetry..."
 
-# Install pipx as the user
+# Install pipx as the user. umask 0022: su's login shell gives the user
+# Debian's USERGROUPS_ENAB umask 002, and this pip --user install creates
+# ~/.local/share (pipx's man page). Left group-writable, pipx >= 1.19.3 then
+# refuses every runtime `pipx install` under the default ~/.local/share/pipx
+# home (pypa/pipx#2714).
 log_command "Installing pipx" \
-    su - "${USERNAME}" -c "export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && /usr/local/bin/python3 -m pip install --no-cache-dir pipx"
+    su - "${USERNAME}" -c "umask 0022 && export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && /usr/local/bin/python3 -m pip install --no-cache-dir pipx"
 
 # Ensure pipx bin directory is in PATH for build-time use (with security validation)
 safe_add_to_path "${PIPX_BIN_DIR}" || export PATH="${PIPX_BIN_DIR}:$PATH"
@@ -22,6 +26,13 @@ safe_add_to_path "${PIPX_BIN_DIR}" || export PATH="${PIPX_BIN_DIR}:$PATH"
 POETRY_VERSION="${POETRY_VERSION:-2.5.2}"
 log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
     su - "${USERNAME}" -c "
+    # pipx >= 1.19.3 refuses to write into a PIPX_HOME whose path holds a
+    # group/world-writable, non-sticky directory (pypa/pipx#2714). su's login
+    # shell gives the user Debian's USERGROUPS_ENAB umask 002, so the venvs/
+    # dirs pipx creates are group-writable and the install aborts. Nothing
+    # here needs group write, so create them owner-only.
+    umask 0022
+
     # Source path utilities for secure PATH management
     if [ -f /tmp/build-scripts/base/path-utils.sh ]; then
         source /tmp/build-scripts/base/path-utils.sh
@@ -49,6 +60,8 @@ log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
 # Install uv (fast Python package manager)
 # ============================================================================
 UV_VERSION="${UV_VERSION:-0.13.10}"
+# umask 0022 for the same reason as the pipx step above: a pip --user install
+# must not leave ~/.local dirs group-writable, whatever order the steps run in.
 log_command "Installing uv ${UV_VERSION}" \
-    su - "${USERNAME}" -c "export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && \
+    su - "${USERNAME}" -c "umask 0022 && export PIP_CACHE_DIR='${PIP_CACHE_DIR}' && \
     /usr/local/bin/python -m pip install --no-warn-script-location uv==${UV_VERSION}"
