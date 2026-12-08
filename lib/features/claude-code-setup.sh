@@ -453,7 +453,7 @@ log_message "Staging build-bound skill templates for runtime installation..."
 
 if [ -d /tmp/build-scripts/features/templates/claude ]; then
     mkdir -p /etc/container/config/claude-templates
-    cp -r /tmp/build-scripts/features/templates/claude/* /etc/container/config/claude-templates/
+    cp -R /tmp/build-scripts/features/templates/claude/* /etc/container/config/claude-templates/
     chmod -R 644 /etc/container/config/claude-templates/
     command find /etc/container/config/claude-templates -type d -exec chmod 755 {} \;
     log_message "Build-bound skill templates staged"
@@ -463,7 +463,7 @@ if [ -d /tmp/build-scripts/features/templates/claude ]; then
     # host-reporting hook at all. When true, claude-setup installs it and wires it
     # into settings.json every boot (gated on the flag persisted to
     # enabled-features.conf). Removing the staged file — rather than gating the
-    # copy — keeps the staging cp -r simple and still makes the arg meaningful.
+    # copy — keeps the staging cp -R simple and still makes the arg meaningful.
     if [ "${INCLUDE_HOST_EVENTS:-false}" != "true" ]; then
         command rm -f /etc/container/config/claude-templates/hooks/claude-host-event.sh
         command rmdir /etc/container/config/claude-templates/hooks 2>/dev/null || true

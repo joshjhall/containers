@@ -160,7 +160,7 @@ jobs:
           # minor Rust release no longer needs a review hold. Guard that
           # contract: an auto-patch that touched them is a bug, not a release.
           if ! git diff --quiet -- Cargo.toml clippy.toml; then
-            if git diff -- Cargo.toml clippy.toml | grep -qE '^[-+](rust-version|msrv) = '; then
+            if grep -qE '^[-+](rust-version|msrv) = ' < <(git diff -- Cargo.toml clippy.toml); then
               echo "::error::auto-patch changed the MSRV (Cargo.toml rust-version / clippy.toml msrv); that is a deliberate PR, not an auto-patch (#1111)"
               exit 1
             fi
@@ -486,7 +486,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           # Detect GPG key changes from commit message
-          if echo "$COMMIT_MSG" | grep -q "GPG Key Changes Detected"; then
+          if grep -q "GPG Key Changes Detected" <<<"$COMMIT_MSG"; then
             echo "gpg_keys_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "gpg_keys_changed=false" >> "$GITHUB_OUTPUT"
@@ -499,7 +499,7 @@ jobs:
           # tell a tool that was rewritten from one that stalled. So a PR can
           # bullet a bump that never happened. Hold it for review rather than
           # auto-merging an unreviewed partial update (issue #783).
-          if echo "$COMMIT_MSG" | grep -q "Some version updates were skipped"; then
+          if grep -q "Some version updates were skipped" <<<"$COMMIT_MSG"; then
             echo "updates_skipped=true" >> "$GITHUB_OUTPUT"
           else
             echo "updates_skipped=false" >> "$GITHUB_OUTPUT"
