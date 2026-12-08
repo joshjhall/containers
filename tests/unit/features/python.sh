@@ -147,12 +147,16 @@ test_uv_installation() {
 # file, so dropping the umask from any single step fails this test.
 test_su_install_steps_set_umask() {
     local file="$PROJECT_ROOT/lib/features/lib/python/install-tools.sh"
-    # One "<line> <ok>" row per su block: ok=1 when `umask 0022` appears in the
-    # block at or before the first line that runs `pip install`/`pipx install`.
+    # One "<line> <ok>" row per su block: ok=1 when the block runs `umask 0022`
+    # as a statement at or before the first line that runs `pip install`/`pipx
+    # install`. A statement is the first command of the `-c "` string
+    # (`-c "umask 0022 && ...`) or a line of its own; a comment mentioning it,
+    # or a guarded form such as `true || umask 0022`, does not count.
     local rows
     rows=$(command awk '
         /su - "\$\{USERNAME\}" -c/ { inblk = 1; start = NR; seen = 0 }
-        inblk && /umask 0022/ { seen = 1 }
+        inblk && /-c "umask 0022 &&/ { seen = 1 }
+        inblk && /^[[:space:]]*umask 0022[[:space:]]*$/ { seen = 1 }
         inblk && /(pip|pipx) install/ { print start, seen; inblk = 0 }
     ' "$file")
 
