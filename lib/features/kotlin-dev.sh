@@ -70,7 +70,7 @@ source /tmp/build-scripts/features/lib/install-jdtls.sh
 # Version Configuration
 # ============================================================================
 # These versions are fetched dynamically from GitHub releases
-KTLINT_VERSION="${KTLINT_VERSION:-1.8.0}"
+KTLINT_VERSION="${KTLINT_VERSION:-2.0.0}"
 DETEKT_VERSION="${DETEKT_VERSION:-1.23.8}"
 KLS_VERSION="${KLS_VERSION:-1.3.13}"
 

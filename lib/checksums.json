@@ -157,6 +157,11 @@
           "sha256": "7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd",
           "url": "https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip",
           "added": "2026-10-12"
+        },
+        "2.5.0": {
+          "sha256": "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27",
+          "url": "https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip",
+          "added": "2026-12-08"
         }
       }
     },
@@ -166,6 +171,11 @@
           "sha256": "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
           "url": "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint",
           "added": "2026-03-23"
+        },
+        "2.0.0": {
+          "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
+          "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+          "added": "2026-12-08"
         }
       }
     },
@@ -262,6 +272,11 @@
           "sha256": "1388fcc2258e2bdcd277c68a5aad5a9d7c1dc8b57ef06165a45da02c2ed9775b",
           "url": "https://github.com/jbangdev/jbang/releases/download/v0.143.0/jbang-0.143.0.tar",
           "added": "2026-11-09"
+        },
+        "0.145.0": {
+          "sha256": "0675d9a45b3848eeb56deaba6e762fd51ea23c1c3f3e84e68f7b429a55f2ad0b",
+          "url": "https://github.com/jbangdev/jbang/releases/download/v0.145.0/jbang-0.145.0.tar",
+          "added": "2026-12-08"
         }
       }
     },
@@ -759,6 +774,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "2.6.10": {
+          "checksums": {
+            "amd64": {
+              "sha256": "9a81ccc455f1705939cd3220f8b5bc77cd726e2ab81cb7e9e60ecf1b1421bfc6",
+              "url": "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.10/biome-linux-x64"
+            },
+            "arm64": {
+              "sha256": "3ffda97c1aaaf5bb7a5feb769a5ecd33abacc6bba2fd0ee78eefc97f73fdb823",
+              "url": "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.10/biome-linux-arm64"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -957,6 +985,19 @@
             }
           },
           "added": "2026-11-29"
+        },
+        "2.3.2": {
+          "checksums": {
+            "amd64": {
+              "sha256": "19fe5263ed5f1139f68c43b7d36427e087f2284f8cec5ae7860acce9cbf0e64f",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_x86_64.gz"
+            },
+            "arm64": {
+              "sha256": "41dc054445228747dacbac5f49ff37348e393a8cedfb75b293f3dc42d6d76765",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_aarch64.gz"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1095,6 +1136,19 @@
             }
           },
           "added": "2026-11-25"
+        },
+        "0.66.3": {
+          "checksums": {
+            "amd64": {
+              "sha256": "37f4cbae7c51762ab373f0bf9629fa24238d163423640af8fbf9be9ef1c57ae0",
+              "url": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-x86_64-unknown-linux-gnu.zip"
+            },
+            "arm64": {
+              "sha256": "434c0da674ecd9202e7cafc3058c19d31d60703eece6a25def5f57e6c6a0a4e8",
+              "url": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-aarch64-unknown-linux-gnu.zip"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1233,6 +1287,19 @@
             }
           },
           "added": "2026-11-09"
+        },
+        "0.12.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
+              "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz"
+            },
+            "arm64": {
+              "sha256": "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491",
+              "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.xz"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1353,6 +1420,19 @@
             }
           },
           "added": "2026-11-29"
+        },
+        "0.4.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "1ed1fdab8cfa4fc46f40721504d3ffb752ace08f3ae6a79bb7d2cc3bf5cde1c0",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.0/rumdl-v0.4.0-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "6f6897f7e2323e66e9b76279dd1bc05dd6dc0011241d992a0f62bff515279cb9",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.0/rumdl-v0.4.0-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1370,6 +1450,19 @@
             }
           },
           "added": "2026-11-09"
+        },
+        "3.15.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41",
+              "url": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64"
+            },
+            "arm64": {
+              "sha256": "80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a",
+              "url": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_arm64"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1616,6 +1709,19 @@
             }
           },
           "added": "2026-11-29"
+        },
+        "1.6.7": {
+          "checksums": {
+            "amd64": {
+              "sha256": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
+              "url": "https://github.com/colbymchenry/codegraph/releases/download/v1.6.7/codegraph-linux-x64.tar.gz"
+            },
+            "arm64": {
+              "sha256": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec",
+              "url": "https://github.com/colbymchenry/codegraph/releases/download/v1.6.7/codegraph-linux-arm64.tar.gz"
+            }
+          },
+          "added": "2026-12-08"
         }
       }
     },
@@ -1742,7 +1848,7 @@
     }
   },
   "metadata": {
-    "generated": "2026-11-29T09:45:31Z",
+    "generated": "2026-12-08T21:37:02Z",
     "description": "Pinned checksums for language runtime downloads",
     "note": "This file is automatically updated by check-versions.sh and should grow over time. Old checksums are never deleted to strengthen security for older versions and enable reproducible builds."
   }

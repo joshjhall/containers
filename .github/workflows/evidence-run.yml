@@ -577,9 +577,9 @@ jobs:
         id: ccache-bin
         if: ${{ matrix.source_build }}
         env:
-          CCACHE_VERSION: 4.14.3
-          CCACHE_SHA256_X86_64: d553fac006ed93a37342cee9228cf4e13dd66690fa1a8075c54c7bace9b72ae6
-          CCACHE_SHA256_AARCH64: f13e56bdb02f62b6f08f54ac527a0a7674dff22ea607167f33621fe2f2ded37b
+          CCACHE_VERSION: 4.14.4
+          CCACHE_SHA256_X86_64: fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+          CCACHE_SHA256_AARCH64: d8b20d0a43eba8c22b83c6a22ab5f752493f9daf510fc5c1439231ec622b36fb
         run: |
           set -uo pipefail
           case "$ARCH" in

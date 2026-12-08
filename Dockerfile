@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Universal Container Build System
-# Version: 4.23.2
+# Version: 4.23.3
 # Supports multiple contexts: devcontainer, agents, CI/CD, production
 
 # ============================================================================
@@ -271,7 +271,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Go + Go development tools
 ARG INCLUDE_GOLANG=false
 ARG INCLUDE_GOLANG_DEV=false
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_GOLANG}" = "true" ] || [ "${INCLUDE_GOLANG_DEV}" = "true" ]; then \
@@ -281,7 +281,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 ARG INCLUDE_MOJO=false
 ARG INCLUDE_MOJO_DEV=false
 ARG MOJO_VERSION=25.4
-ARG PIXI_VERSION=0.85.0
+ARG PIXI_VERSION=0.86.0
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_MOJO}" = "true" ] || [ "${INCLUDE_MOJO_DEV}" = "true" ]; then \
@@ -305,7 +305,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fi
 
 # Kotlin (Java auto-triggered above)
-ARG KOTLIN_VERSION=2.4.21
+ARG KOTLIN_VERSION=2.5.0
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_KOTLIN}" = "true" ] || [ "${INCLUDE_KOTLIN_DEV}" = "true" ]; then \
@@ -315,7 +315,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Android SDK (Java auto-triggered above)
 ARG ANDROID_CMDLINE_TOOLS_VERSION=15859902
 ARG ANDROID_API_LEVELS=34,35
-ARG ANDROID_NDK_VERSION=30.0.14904198
+ARG ANDROID_NDK_VERSION=31.0.16996043
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_ANDROID}" = "true" ] || [ "${INCLUDE_ANDROID_DEV}" = "true" ]; then \
@@ -345,7 +345,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fi
 # Mise polyglot runtime version manager
 ARG INCLUDE_MISE=false
-ARG MISE_VERSION=2026.11.14
+ARG MISE_VERSION=2026.12.5
 RUN if [ "${INCLUDE_MISE}" = "true" ]; then \
     MISE_VERSION=${MISE_VERSION} /tmp/build-scripts/features/mise.sh; \
     fi
@@ -392,9 +392,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Kubernetes tools
 ARG INCLUDE_KUBERNETES=false
 ARG KUBECTL_VERSION=1.37.3
-ARG K9S_VERSION=0.51.0
+ARG K9S_VERSION=0.60.0
 ARG KREW_VERSION=0.5.0
-ARG HELM_VERSION=4.3.2
+ARG HELM_VERSION=4.3.3
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_KUBERNETES}" = "true" ]; then \
@@ -410,7 +410,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fi
 # Terraform
 ARG INCLUDE_TERRAFORM=false
-ARG TERRAGRUNT_VERSION=1.2.3
+ARG TERRAGRUNT_VERSION=1.2.4
 ARG TFDOCS_VERSION=0.25.1
 ARG TFLINT_VERSION=0.66.0
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -548,7 +548,7 @@ ARG CLAUDE_CHANNEL=latest
 # Librarian plugin marketplace pin (version contract; tracked by check-versions).
 # Must be a *signed release tag* (v0.4.0+): the build fetches the signed release
 # tarball and verifies it with cosign before install (fail-closed, #671).
-ARG LIBRARIAN_REF=v0.18.0
+ARG LIBRARIAN_REF=v0.20.0
 # Librarian plugins to install from the local marketplace (comma-separated).
 # When unset, all defaults install. Set to empty "" to install none.
 ARG CLAUDE_LIBRARIAN_PLUGINS

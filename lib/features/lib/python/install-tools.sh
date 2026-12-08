@@ -23,7 +23,7 @@ log_command "Installing pipx" \
 safe_add_to_path "${PIPX_BIN_DIR}" || export PATH="${PIPX_BIN_DIR}:$PATH"
 
 # Use pipx to install Poetry with pinned version
-POETRY_VERSION="${POETRY_VERSION:-2.5.2}"
+POETRY_VERSION="${POETRY_VERSION:-2.5.3}"
 log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
     su - "${USERNAME}" -c "
     # pipx >= 1.19.3 refuses to write into a PIPX_HOME whose path holds a
@@ -59,7 +59,7 @@ log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
 # ============================================================================
 # Install uv (fast Python package manager)
 # ============================================================================
-UV_VERSION="${UV_VERSION:-0.13.10}"
+UV_VERSION="${UV_VERSION:-0.13.13}"
 # umask 0022 for the same reason as the pipx step above: a pip --user install
 # must not leave ~/.local dirs group-writable, whatever order the steps run in.
 log_command "Installing uv ${UV_VERSION}" \

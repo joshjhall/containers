@@ -5,6 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.23.3] - 2026-12-08
+
+### Added
+
+- Support the ide= manifest condition and move the repo-baseline pin (#1801)
+- Forward dev-tool *_VERSION build args so consumers can pin from compose (#1802)
+- Add setup platform to apply and check the platform settings spec (#1827)
+- Add `stibbons new` to bootstrap a repo's baseline and platform (#1841)
+- Restore GitLab branch protection when re-protect fails (#1842)
+- Hand `stibbons new` off to Claude Code with librarian's repo-setup skill (#1849)
+
+### Build
+
+- Cache-mount /usr/local/cargo/git in the luggage-builder stage (#1812)
+
+### CI/CD
+
+- Ignore RUSTSEC-2026-0620 (curve25519-dalek 4.1.3) (#1803)
+
+### Changed
+
+- Split source-build launcher tests into a sibling module (#1809)
+- Share rc-snippet removal reporting between setup-gh and setup-glab (#1810)
+- Split cran-checks unit tests out of r.sh tests (#1862)
+- Split the platform apply path into platform/apply.rs (#1861)
+
+### Documentation
+
+- Record BASH_ENV leaks, cross-repo review rule and solo pr-attempt naming
+
+### Fixed
+
+- Pin R to CRAN builds only, never Debian main (#1833)
+- Pin r-recommended's r-cran-* deps to the CRAN origin (#1850)
+- Fail closed when r-base-dev/r-recommended lack r-base-core's version (#1856)
+- Purge r-base-dev deliberately in r.sh production cleanup (#1860)
+- Tighten the GitLab protection-restore edge cases (#1865)
+- Tell transient status-less ApiErrors from permanent ones (#1866)
+- Clear shellcheck 0.12.0 findings blocking auto-patch (#1875)
+- Install pipx tools under umask 022 for pipx 1.19.3 (#1878)
+
+### Miscellaneous
+
+- Update compatibility matrix for v4.23.2 (#1797)
+- Drop the stale GHSA-qwgh-2vcv-g2f7 suppression (#1816)
+- Migrate .osv-scanner.toml ignoreUntil to effectiveUntil (#1818)
+
+### Testing
+
+- Bound the re-exec child wait in launcher and streaming tests (#1805)
+- Keep git signing off after fs-health fixture env clear (#1804)
+- Isolate fuse-cleanup suite from the host-wide sweep lock (#1811)
+- Cover base-URL ref and op-absent cases of the claude op gate (#1813)
+- Widen spawn-hermeticity guard beyond tests/common (#1817)
+- Pin multi-aside cleanup in scripts-dir install (#1821)
+- Extend floating-tag gate mutation coverage (#1822)
+- Catch byte- and C-string spawn shapes in the routing guard (#1825)
+- Unit-test r.sh keyring and pin-availability fail-closed paths (#1823)
+- Move the token-scan routing guard into its own test binary (#1826)
+- Split the op-gate tests out of startup-scripts.sh (#1829)
+- Reap fuse-cleanup lock holders when a lock case aborts (#1828)
+- Run fuse-cleanup lock probes without a shell (#1847)
+- Harden fuse-cleanup holder reap and split lock cases (#1855)
+- Cover CliApi send-404, spawn and timeout error mapping (#1858)
+- Skip dpkg-dependent cran-checks tests on hosts without dpkg (#1863)
+- Close the new-project wizard's test gaps (#1864)
+
 ## [4.23.2] - 2026-11-29
 
 ### Build
@@ -22,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Miscellaneous
 
 - Update compatibility matrix for v4.23.1 (#1777)
+- Automated version updates to v4.23.2
 
 ### Testing
 
@@ -3028,6 +3096,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix prettier and markdownlint formatting in README
 - Format TLS documentation files
 
+[4.23.3]: https://github.com/joshjhall/containers/compare/v4.23.2...v4.23.3
 [4.23.2]: https://github.com/joshjhall/containers/compare/v4.23.1...v4.23.2
 [4.23.1]: https://github.com/joshjhall/containers/compare/v4.23.0...v4.23.1
 [4.23.0]: https://github.com/joshjhall/containers/compare/v4.22.2...v4.23.0

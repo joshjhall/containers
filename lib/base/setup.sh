@@ -83,10 +83,10 @@ echo "$TZ" >/etc/timezone
 # ============================================================================
 echo "=== Installing zoxide ==="
 ARCH=$(dpkg --print-architecture)
-ZOXIDE_VERSION="${ZOXIDE_VERSION:-0.10.0}"
+ZOXIDE_VERSION="${ZOXIDE_VERSION:-0.11.0}"
 # Tier 2 pinned SHA256 checksums from official release tarballs
-ZOXIDE_SHA256_AMD64="2d93385b99f3e82cf2701609a1bffcad863fbeb75aa3fe7eb6be4d29be68b1ae"
-ZOXIDE_SHA256_ARM64="f1f16c5d6298d63dee467eedea1cdcd8490e43e493bea43acd416dc9033ef641"
+ZOXIDE_SHA256_AMD64="566b8401ac2bf1bb8e3c7f823fc7061624b86ad330862ba99bcebd478dce19b0"
+ZOXIDE_SHA256_ARM64="e45793bd38b9ef8aedfda080180a8e34a34ff09a66b0c01f4c610d7ef0ee1bf5"
 if [ "$ARCH" = "amd64" ]; then
     ZOXIDE_URL="https://github.com/ajeetdsouza/zoxide/releases/download/v${ZOXIDE_VERSION}/zoxide-${ZOXIDE_VERSION}-x86_64-unknown-linux-musl.tar.gz"
     ZOXIDE_SHA256="$ZOXIDE_SHA256_AMD64"

@@ -65,7 +65,7 @@ NODE_VERSION="${NODE_VERSION:-22}"
 
 # corepack is installed from npm only when the Node tarball does not bundle it
 # (25+). Pinned so a corepack release can't silently change the build.
-COREPACK_VERSION="${COREPACK_VERSION:-0.36.0}"
+COREPACK_VERSION="${COREPACK_VERSION:-0.37.0}"
 
 # Validate Node.js version format to prevent shell injection
 validate_node_version "$NODE_VERSION" || {
