@@ -184,7 +184,7 @@ test_drift_fixtures_are_rejected() {
 
         staged="$TEST_TEMP_DIR/staged-$(basename "$fixture" .json)"
         command mkdir -p "$staged"
-        command cp -r "$VENDORED"/. "$staged/"
+        command cp -R "$VENDORED"/. "$staged/"
         command cp "$fixture" "$staged/$target"
         if output="$(command bash "$DRIFT_SCRIPT" --vendored "$staged" \
             --upstream "$UPSTREAM_DB" --dockerfile "$PROJECT_ROOT/Dockerfile" \
@@ -596,7 +596,7 @@ test_drift_reads_real_dockerfile_pin() {
         return 0
     fi
     command mkdir -p "$up"
-    command cp -r "$VENDORED"/. "$up/"
+    command cp -R "$VENDORED"/. "$up/"
     command rm "$up/tools/rust/versions/$pin.json"
 
     output="$(command bash "$DRIFT_SCRIPT" --vendored "$VENDORED" --upstream "$up" \

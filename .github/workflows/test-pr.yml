@@ -163,7 +163,7 @@ jobs:
           # now fits the PR-tier cap.
           SKIP_LIST='^(rust-dev|java-dev|golang-dev)$'
 
-          if printf '%s\n' "${OUT}" | grep -Fxq "ALL"; then
+          if grep -Fxq "ALL" <<<"${OUT}"; then
             # Foundational change (Dockerfile, lib/base, lib/runtime,
             # crates/*, etc.) — fall back to the merge-tier cluster so a
             # PR that breaks the base image fails fast on its own PR. The

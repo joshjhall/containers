@@ -160,7 +160,7 @@ test_restore() {
         fi
     else
         # Local filesystem restore (simulate with copy)
-        if cp -r "$BACKUP_PATH"/* "$RESTORE_PATH/" 2>/dev/null; then
+        if cp -R "$BACKUP_PATH"/* "$RESTORE_PATH/" 2>/dev/null; then
             restore_status=0
         else
             restore_status=1

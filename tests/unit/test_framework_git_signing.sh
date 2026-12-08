@@ -295,7 +295,7 @@ test_mutation_without_override_commit_fails() {
     mut_dir="$TEST_TEMP_DIR/mutant"
     command mkdir -p "$mut_dir"
     command cp "$src_dir/framework.sh" "$mut_dir/framework.sh"
-    command cp -r "$src_dir/framework" "$mut_dir/framework"
+    command cp -R "$src_dir/framework" "$mut_dir/framework"
     command sed -i 's/^tf_disable_git_signing$/:/; s/^    tf_disable_git_signing$/    :/' \
         "$mut_dir/framework.sh"
     # The mutation must actually have removed both call sites.
