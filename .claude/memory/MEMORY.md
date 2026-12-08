@@ -12,11 +12,11 @@
 - [Auto-merge needs explicit consent](feedback_auto_merge_consent.md) — user rule: merge when review clean + CI green; classifier may still need in-turn OK — park + one-line ask
 - [Golem autonomy contract](feedback_golem_autonomy_contract.md) — auto-approve push/PR-create, broker golem keystrokes, auto-merge green PRs; force-push needs per-branch OK (never merge-main: conform fails)
 - [Skip all-files lint](feedback_local_lint_scope.md) — `just lint` scans the whole repo
-- [Full review before merge](feedback-full-review-before-merge.md) — a cap-stop on a narrow clean cycle isn't mergeable
+- [Full review before merge](feedback-full-review-before-merge.md) — a cap-stop on a narrow clean cycle or an ad-hoc review (incl. cross-repo PRs) isn't mergeable
 - [Assertions must discriminate](assertions-must-discriminate.md) — exit codes and substring fragments pass for the wrong reason
 - [Mutation checks on scratch copies](mutation-checks-on-scratch-copies.md) — prove a guard by mutating a mktemp copy, never sed -i/cp over a tracked file +…
 - [Rebase before blaming your own change](rebase-before-blaming-your-change.md) — a CI failure in files your branch never touched usually means main
-- [BASH_ENV breaks PATH stubs](bash-env-breaks-path-stubs.md) — /etc/bash_env rebuilds PATH on non-interactive bash
+- [BASH_ENV breaks PATH stubs](bash-env-breaks-path-stubs.md) — /etc/bash_env rebuilds PATH, resets GIT_CONFIG_COUNT and leaks log_message (masks CI-only lib-load failures), `flock -c` leaks locks to orphans; "drumknott locked" is usually a failed ping
 - [FUSE scratch breaks write-then-read](fuse-scratch-breaks-write-then-read.md) — test scratch AND cargo target/ on the FUSE-mounted repo lose coherency
 - [git env leak breaks worktree tests](git-env-leak-breaks-worktree-tests.md) — GIT_DIR leaks into pre-push hook
 - [Shellcheck policy + bash deprecation](shellcheck-policy-and-bash-deprecation.md) — Enforced at --severity=warning

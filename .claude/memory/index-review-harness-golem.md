@@ -18,7 +18,7 @@ Sub-index of [MEMORY.md](MEMORY.md): open when driving golems, the ship-issue/ne
 - [Ship review harness provider error](ship-review-harness-provider-error.md) — harness/code-reviewer 400 on Sonnet provider
 - [Ship review reads whole files](ship-review-whole-file-scope.md) — ship review flags pre-existing main code
 - [prComments need real id](pr-comments-need-real-id.md) — id-less PR comment forces harness clean:false despite 0 findings; convergence may still say stop
-- [Post-PR review is pr-attempt*.json](post-pr-review-artifact-is-pr-attempt.md) — glob *attempt*.json before holding a merge for a missing post-PR review
+- [Post-PR review is pr-attempt*.json](post-pr-review-artifact-is-pr-attempt.md) — glob *attempt*.json before holding a merge; solo runs: name PR cycles pr-attempt<N>.json and use scratch `path`, not `init` (init wipes pre-PR evidence)
 - [Solo review result is not on disk](solo-review-result-not-on-disk.md) — a non-golem ship-issue run writes no attempt<N>.json; read the verdict from the task-notification, never synthesize the file
 - [File follow-ups before teardown](file-followups-before-teardown.md) — subagent spawned in a golem worktree is stranded when Phase D removes it
 - [workflow.js must be readable in-worktree](workflow-js-must-be-readable-in-worktree.md) — stage via harness-stage.sh (librarian v0.15.0+)

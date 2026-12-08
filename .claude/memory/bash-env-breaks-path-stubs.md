@@ -1,10 +1,11 @@
 ---
 name: bash-env-breaks-path-stubs
-description: This container sets BASH_ENV=/etc/bash_env which rebuilds PATH on every non-interactive bash; PATH-stub tests must clear BASH_ENV
+description: This container sets BASH_ENV=/etc/bash_env which rebuilds PATH, re-exports drumknott's GIT_CONFIG_COUNT and defines log_message on every non-interactive bash; PATH-stub tests must clear BASH_ENV, git overrides must use GIT_CONFIG_PARAMETERS, feature-lib tests must stub logging (CI has none); `flock -c` leaks the lock to orphaned bash_env children
 metadata:
   node_type: memory
   type: project
   originSessionId: 93eb7efa-ab86-4b09-a924-c7947d3845d6
+  modified: 2026-11-26T17:42:45.323Z
 ---
 
 In this dev container, `BASH_ENV=/etc/bash_env` is set, so **every
@@ -25,4 +26,39 @@ child script still hits the real one.
 bare `BASH_ENV=` bash-assignment prefix — shellcheck SC1007 flags the latter), or
 `/usr/bin/env -i BASH_ENV= PATH="$stub" <script>` when you also need a pristine
 environment. Verified while writing `tests/unit/bin/golem-gate-watch.sh` (#618).
+
+**Same trap for git config (#1789):** `/etc/bash_env` also runs
+`/etc/bashrc.d/90-drumknott.sh`, which re-exports `GIT_CONFIG_COUNT=8`
+(`commit.gpgsign=true` + the drumknott `gpg.ssh.program`) in every
+non-interactive bash. So an override appended as `GIT_CONFIG_KEY_8=…` /
+`GIT_CONFIG_COUNT=9` is silently dropped in any child bash (lefthook hooks, test
+suites) and signing comes back on. Put git overrides in `GIT_CONFIG_PARAMETERS`
+instead (drumknott doesn't touch it; git reads it after the COUNT entries) — that
+is how `tests/framework.sh` disables test-commit signing. Corollary: when a test
+"fails" with `drumknott: profile github-personal is locked on the host`, check
+the holder (`/run/drumknott/github-personal/holder.log`, ping `token.sock`)
+before believing it — drumknott prints that for ANY failed ping, not just a real
+lock. Suites that `unset GIT_CONFIG_PARAMETERS` lose the override (#1794).
 Related: [[golem-supervised-auto-mode]].
+
+**It also leaks shell FUNCTIONS (#1798).** `/etc/bash_env` defines
+`log_message` (and friends) in every non-interactive bash, so a unit test that
+sources a feature library guarded by `declare -f log_message || return 1`
+(e.g. `lib/features/lib/install-github-release.sh`) loads fine locally and is
+refused on the CI runner. With a `source ... || true`, that surfaced in CI only
+as `install_github_release: command not found`. **How to apply:** stub the
+logging API *before* sourcing a feature lib, never `|| true` the source, and
+reproduce CI with `env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin bash
+--noprofile --norc <test>`.
+
+**It also turns `flock -c` into a lock leak (#1831).** `flock FILE -c CMD` runs
+`$SHELL -c`, which sources `/etc/bash_env` and forks about 46 helpers that all
+inherit the locked fd. One comsub subshell exits about 1ms *after* flock does,
+so a "successful" probe leaves its own lock held, and the next `flock -n` gets
+EAGAIN. `fuser` and `/proc/locks` find nothing, because the orphan is gone
+before they look. In a repro that was 126/640 failures, and 0 with BASH_ENV
+unset. **How to apply:** in tests, never use `flock -c`. Exec the command
+directly with `-o` (`flock -n -o "$lock" true`, `flock -o "$lock" sleep 30`).
+When a lock shows as "held" with no holder, strace the probe
+(`strace -f -tt -e trace=clone,exit_group`) and look for a child that exits
+after its parent.
