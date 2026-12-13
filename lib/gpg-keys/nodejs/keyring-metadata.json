@@ -1,12 +1,12 @@
 {
   "source": {
     "repository": "https://github.com/nodejs/release-keys",
-    "commit": "481637f813e912c4aa3622d7964ab426c97b8e8d",
-    "commit_date": "2026-09-01T14:41:09+00:00",
-    "commit_message": "keyring: update expiry for RafaelGSS key (#59)"
+    "commit": "55afc97b126f104b8d265b4501f0b945230a33f0",
+    "commit_date": "2026-12-09T20:16:19+00:00",
+    "commit_message": "keyring: retire key for marco-ippolito (#60)"
   },
   "fetched": {
-    "date": "2026-11-29",
+    "date": "2026-12-13",
     "by": "automated"
   },
   "keyring": {
