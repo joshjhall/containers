@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-11-29T10:25:35Z",
+  "last_updated": "2026-12-13T15:23:38Z",
   "base_images": [
     {
       "name": "debian:12-slim",
@@ -14,7 +14,7 @@
   ],
   "language_versions": {
     "python": {
-      "current": "3.15.2",
+      "current": "3.15.3",
       "supported": [
         "3.12.0",
         "3.13.0",
@@ -72,7 +72,7 @@
       "deprecated": []
     },
     "go": {
-      "current": "1.27.4",
+      "current": "1.27.5",
       "supported": [
         "1.23.0",
         "1.24.0",
