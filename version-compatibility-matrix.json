@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-13T15:23:38Z",
+  "last_updated": "2026-12-13T16:02:34Z",
   "base_images": [
     {
       "name": "debian:12-slim",
@@ -30,7 +30,8 @@
         "3.14.6",
         "3.14.7",
         "3.15.0",
-        "3.15.2"
+        "3.15.2",
+        "3.15.3"
       ],
       "deprecated": []
     },
@@ -92,7 +93,8 @@
         "1.27.1",
         "1.27.2",
         "1.27.3",
-        "1.27.4"
+        "1.27.4",
+        "1.27.5"
       ],
       "deprecated": []
     },
@@ -164,17 +166,17 @@
       "base_image": "debian:13-slim",
       "versions": {},
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z",
+      "tested_at": "2026-12-13T16:02:34Z",
       "notes": "Base system only, no language runtimes"
     },
     {
       "variant": "python-dev",
       "base_image": "debian:13-slim",
       "versions": {
-        "python": "3.15.2"
+        "python": "3.15.3"
       },
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z"
+      "tested_at": "2026-12-13T16:02:34Z"
     },
     {
       "variant": "node-dev",
@@ -183,37 +185,37 @@
         "node": "22"
       },
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z"
+      "tested_at": "2026-12-13T16:02:34Z"
     },
     {
       "variant": "rust-golang",
       "base_image": "debian:13-slim",
       "versions": {
         "rust": "1.100.1",
-        "go": "1.27.4"
+        "go": "1.27.5"
       },
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z"
+      "tested_at": "2026-12-13T16:02:34Z"
     },
     {
       "variant": "cloud-ops",
       "base_image": "debian:13-slim",
       "versions": {},
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z",
+      "tested_at": "2026-12-13T16:02:34Z",
       "notes": "Docker, Kubernetes, Terraform, AWS CLI"
     },
     {
       "variant": "polyglot",
       "base_image": "debian:13-slim",
       "versions": {
-        "python": "3.15.2",
+        "python": "3.15.3",
         "node": "22",
         "rust": "1.100.1",
-        "go": "1.27.4"
+        "go": "1.27.5"
       },
       "status": "passing",
-      "tested_at": "2026-11-29T10:25:35Z"
+      "tested_at": "2026-12-13T16:02:34Z"
     }
   ]
 }
