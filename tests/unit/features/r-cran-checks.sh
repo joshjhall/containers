@@ -611,6 +611,12 @@ ii |r-cran-mass|7.3-65-1~trixiecran.0+b1+b2")" \
     assert_equals "fail" \
         "$(_all_cran 'tri.ie' "ii |r-base-core|4.5.3-1~trixiecran.0")" \
         "a codename with regex metacharacters fails closed"
+    assert_equals "fail" \
+        "$(_all_cran 'trixie|bookworm' "ii |r-base-core|4.5.3-1~trixiecran.0")" \
+        "a codename with regex alternation fails closed"
+    assert_equals "fail" \
+        "$(_all_cran 'Trixie' "ii |r-base-core|4.5.3-1~Trixiecran.0")" \
+        "a codename with uppercase letters fails closed"
 }
 
 test_all_cran_requires_r_base_core() {
