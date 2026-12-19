@@ -32,9 +32,10 @@ for f in "$@"; do
         # mktemp creates the file 0600; give it the original's mode only
         # now, after the write, so a read-only original can't block it.
         # GNU `stat -c` first, BSD/macOS `stat -f` as the fallback (GNU-only
-        # `chmod --reference` would silently no-op on the host).
-        command chmod "$(command stat -c '%a' "$f" 2>/dev/null ||
-            command stat -f '%Lp' "$f")" "$tmpfile"
+        # `chmod --reference` would silently no-op on the host). `-L` reads
+        # a symlink's target, not the link's own 0777.
+        command chmod "$(command stat -L -c '%a' "$f" 2>/dev/null ||
+            command stat -L -f '%Lp' "$f")" "$tmpfile"
         # Atomic rename: the original stays intact until the fixed copy
         # replaces it, and a symlink is replaced rather than written through.
         command mv "$tmpfile" "$f"

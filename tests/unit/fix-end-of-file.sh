@@ -161,6 +161,7 @@ test_symlink_target_untouched() {
     local d rc=0 kind=regular
     d=$(new_dir symlink)
     printf 'a' >"$d/target.txt"
+    command chmod 640 "$d/target.txt"
     command ln -s target.txt "$d/link.txt"
     bash "$HOOK" "$d/link.txt" >/dev/null 2>&1 || rc=$?
     assert_equals "1" "$rc" "the link path must be reported as fixed"
@@ -170,6 +171,36 @@ test_symlink_target_untouched() {
     assert_equals "regular" "$kind" "the link must be replaced, not written through"
     assert_equals "$(printf 'a\nx')" "$(content_of "$d/link.txt")" \
         "the replacement must hold the fixed content"
+    assert_equals "640" "$(mode_of "$d/link.txt")" \
+        "the replacement must take the target's mode, not the link's 0777"
+}
+
+# The macOS host has BSD stat, which rejects `-c`. A PATH stub that refuses
+# `-c` and logs every other call forces the fallback branch, which the GNU
+# container would otherwise never reach.
+test_bsd_stat_fallback() {
+    local d stub rc=0
+    d=$(new_dir bsdstat)
+    stub=$(new_dir bsdstat-stub)
+    command cat >"$stub/stat" <<STUB
+#!/bin/sh
+for a in "\$@"; do
+    [ "\$a" = "-c" ] && exit 1
+    last=\$a
+done
+printf '%s\n' "\$*" >>"$stub/calls"
+exec $(command -v stat) -L -c '%a' "\$last"
+STUB
+    command chmod +x "$stub/stat"
+    printf 'a' >"$d/bsd.txt"
+    command chmod 640 "$d/bsd.txt"
+    command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/bsd.txt" \
+        >/dev/null 2>&1 || rc=$?
+    assert_equals "1" "$rc" "the file must be fixed via the BSD branch"
+    assert_equals "-L -f %Lp $d/bsd.txt" "$(command cat "$stub/calls" 2>/dev/null)" \
+        "the hook must fall back to BSD \`stat -L -f\` exactly once"
+    assert_equals "640" "$(mode_of "$d/bsd.txt")" "the BSD branch must keep the mode"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # The root cause: absolute coreutils paths that don't exist on macOS.
@@ -190,6 +221,7 @@ run_test test_readonly_clean_file_passes "read-only clean file exits 0"
 run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays 0444"
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
 run_test test_symlink_target_untouched "symlink target is not written through"
+run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
 generate_report
