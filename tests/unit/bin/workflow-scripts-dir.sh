@@ -596,12 +596,71 @@ test_symlink_to_writable_target_refused() {
     err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d" 2>&1 >/dev/null || true)"
     assert_contains "$err" "refusing $d" "stderr names the dir refused for its symlinked writable config.sh"
 
-    # ...while a link to a SAFE (0644, ours) target leaves the dir trusted —
-    # judging the target must not mean refusing every symlink.
-    command chmod 0644 "$target"
+    # ...while a link to a SAFE (0644, ours) IN-TREE target leaves the dir
+    # trusted — judging the target must not mean refusing every symlink.
+    command rm -f "$d/config.sh"
+    command mkdir -p "$d/lib"
+    command chmod 0755 "$d/lib"
+    command touch "$d/lib/real-config.sh"
+    command chmod 0644 "$d/lib/real-config.sh"
+    command ln -s lib/real-config.sh "$d/config.sh"
     local got
     got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
-    assert_equals "$d" "$got" "config.sh symlinked to a safe file is still trusted"
+    assert_equals "$d" "$got" "config.sh symlinked to a safe in-tree file is still trusted"
+    teardown
+}
+
+# #1045: a symlink judged only by its target's owner/mode leaves the target's
+# PARENT dirs unvetted. Our own 0644 file inside a world-writable dir passes the
+# mode check, yet any principal can delete and re-plant it — so a link whose
+# resolved target lies outside the candidate is refused, whatever its mode.
+test_symlink_escaping_dir_refused() {
+    setup
+    local d="$TEST_DIR/escaping" shared="$TEST_DIR/shared-tmp" rc
+    make_scripts_dir "$d"
+    command mkdir -p "$shared"
+    command chmod 1777 "$shared"
+    command touch "$shared/golem-status.sh"
+    command chmod 0644 "$shared/golem-status.sh"
+    command ln -s "$shared/golem-status.sh" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to a 0644 file in a world-writable dir is refused"
+    assert_refusing "$d" "link into a world-writable dir"
+
+    # Containment, not mode: an out-of-tree target in a SAFE dir is refused too,
+    # and so is a relative link that climbs out via `..`.
+    command chmod 0755 "$shared"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to a file outside the dir is refused even in a 0755 dir"
+    assert_refusing "$d" "out-of-tree absolute link"
+
+    command rm -f "$d/golem-status.sh"
+    command ln -s ../shared-tmp/golem-status.sh "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a relative link climbing out via .. is refused"
+    assert_refusing "$d" "out-of-tree relative link"
+
+    # A link to an out-of-tree DIRECTORY is refused as well.
+    command rm -f "$d/golem-status.sh"
+    command ln -s "$shared" "$d/lib"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to an out-of-tree directory is refused"
+    assert_refusing "$d" "out-of-tree directory link"
+
+    # Guard against over-refusal: with the escaping link gone, the same dir —
+    # holding a chained in-tree link (a -> b -> real file) — is trusted.
+    command rm -f "$d/lib"
+    command touch "$d/real.sh"
+    command chmod 0644 "$d/real.sh"
+    command ln -s real.sh "$d/b.sh"
+    command ln -s ./b.sh "$d/a.sh"
+    local got
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
+    assert_equals "$d" "$got" "a dir holding only in-tree (chained) links is trusted"
     teardown
 }
 
@@ -782,6 +841,7 @@ run_test test_untrusted_dev_mount_refused
 run_test test_writable_config_refused
 run_test test_writable_sibling_script_refused
 run_test test_symlink_to_writable_target_refused
+run_test test_symlink_escaping_dir_refused
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary

@@ -52,6 +52,13 @@
 # the cache, $CLAUDE_PLUGIN_ROOT, the override, and the dev mount get no such
 # normalization, hence the per-entry check.
 #
+# Judging a symlink by its target's owner/mode says nothing about the dirs that
+# CONTAIN that target (#1045): a link to our own 0644 file in /tmp passes the
+# mode check, yet anyone can delete and re-plant that file. So every symlink
+# beneath the candidate must resolve INSIDE the candidate's physical root — an
+# out-of-tree, unresolvable, or looping link distrusts the whole dir. Real
+# candidates are flat trees with no symlinks, so this costs nothing in practice.
+#
 # Usage: workflow-scripts-dir.sh        # prints the dir, or fails with guidance
 #        scripts="$(workflow-scripts-dir.sh)"
 set -euo pipefail
@@ -70,6 +77,57 @@ is_scripts_dir() {
 # primitives are common to GNU/BSD/busybox. `-perm -0020`/`-perm -0002` match
 # when the group-/other-write bit is set; a match means "writable" ⇒ distrusted.
 # The same rule is then applied to every entry beneath the dir (#1026).
+
+# physical_path PATH — print PATH's fully-resolved physical location (every
+# symlink in the chain followed, `..` resolved against the real tree), or fail.
+# Built from plain `readlink` (no -f: absent on older macOS) and `cd -P`/`pwd -P`,
+# which GNU, BSD and busybox all provide — `realpath` is not universal. The
+# final component is resolved by the loop; its parent dirs by `cd -P`.
+physical_path() {
+    local p="${1:-}" target parent hops=0
+    while [ -L "$p" ]; do
+        hops=$((hops + 1))
+        [ "$hops" -le 40 ] || return 1 # a link loop: fail closed
+        target="$(command readlink -- "$p")" || return 1
+        case "$target" in
+            /*) p="$target" ;;
+            *) p="${p%/*}/$target" ;;
+        esac
+    done
+    if [ -d "$p" ]; then
+        (cd -P -- "$p" 2>/dev/null && pwd -P)
+        return
+    fi
+    parent="${p%/*}"
+    parent="$(cd -P -- "${parent:-/}" 2>/dev/null && pwd -P)" || return 1
+    [ -e "$p" ] || return 1
+    /usr/bin/printf '%s/%s\n' "${parent%/}" "${p##*/}"
+}
+
+# Does every symlink beneath $1 resolve inside $1's physical root? (#1045)
+# Without -L, `find -type l` lists the links themselves; the depth-4 probe in
+# is_trusted_dir already refuses any physical tree deeper than 3, so depth 3
+# reaches every link. find's status is checked so an unreadable subdir fails
+# closed. A listed path that is not a link under $1 (a newline in a name splits
+# it into fragments) also fails closed rather than going unexamined.
+symlinks_contained() {
+    local dir="$1" root links link resolved
+    root="$(cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
+    # Scan the physical root, not $dir: find does not descend a symlinked
+    # starting point without -L/-H, which would list nothing and fail OPEN.
+    links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -type l -print 2>/dev/null)" || return 1
+    [ -n "$links" ] || return 0
+    while IFS= read -r link; do
+        case "$link" in "$root"/*) ;; *) return 1 ;; esac
+        [ -L "$link" ] || return 1
+        resolved="$(physical_path "$link")" || return 1
+        case "$resolved" in
+            "$root"/*) ;;
+            *) return 1 ;;
+        esac
+    done <<<"$links"
+}
+
 is_trusted_dir() {
     local dir="${1:-}" owner hits
     [ -n "$dir" ] && [ -d "$dir" ] || return 1
@@ -95,7 +153,10 @@ is_trusted_dir() {
     # ...and nothing beyond that depth, so an entry the scan never examined can
     # never be trusted by default: a deeper tree fails closed, not open.
     hits="$(/usr/bin/find -L "$dir" -mindepth 4 -maxdepth 4 -print 2>/dev/null)" || return 1
-    [ -z "$hits" ]
+    [ -z "$hits" ] || return 1
+    # ...and no symlink escapes the tree, whose target's parent dirs the checks
+    # above never vetted (#1045).
+    symlinks_contained "$dir"
 }
 
 # Accept a candidate only when it both holds the bundled scripts AND is trusted.
@@ -105,7 +166,7 @@ accept() {
     local dir="${1:-}"
     is_scripts_dir "$dir" || return 1
     if ! is_trusted_dir "$dir"; then
-        command echo "workflow-scripts-dir: refusing $dir — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels; skipping (#667/#1026)." >&2
+        command echo "workflow-scripts-dir: refusing $dir — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink resolving outside it; skipping (#667/#1026/#1045)." >&2
         return 1
     fi
     return 0
@@ -167,6 +228,6 @@ fi
 command echo "workflow-scripts-dir: could not locate a trusted librarian 'workflow' plugin scripts dir." >&2
 command echo "  Looked in: \$WORKFLOW_SCRIPTS_DIR, \$CLAUDE_PLUGIN_ROOT/scripts, $opt_librarian," >&2
 command echo "  $cache_base/*/scripts, and $dev_mount." >&2
-command echo "  A candidate must contain config.sh AND be owned by root or $(/usr/bin/id -un) and not group/world-writable — the dir and every entry in it, nested at most 3 levels deep (#667/#1026)." >&2
+command echo "  A candidate must contain config.sh AND be owned by root or $(/usr/bin/id -un) and not group/world-writable — the dir and every entry in it, nested at most 3 levels deep, with no symlink resolving outside it (#667/#1026/#1045)." >&2
 command echo "  Install the librarian marketplace (see docs/claude-code/) or set WORKFLOW_SCRIPTS_DIR." >&2
 exit 1
