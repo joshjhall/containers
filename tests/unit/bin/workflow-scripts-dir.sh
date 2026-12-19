@@ -612,8 +612,8 @@ test_symlink_to_writable_target_refused() {
 
 # #1045: a symlink judged only by its target's owner/mode leaves the target's
 # PARENT dirs unvetted. Our own 0644 file inside a world-writable dir passes the
-# mode check, yet any principal can delete and re-plant it — so a link whose
-# resolved target lies outside the candidate is refused, whatever its mode.
+# mode check, yet any principal can delete and re-plant it — so a link that
+# leaves the candidate at ANY hop is refused, whatever its target's mode.
 test_symlink_escaping_dir_refused() {
     setup
     local d="$TEST_DIR/escaping" shared="$TEST_DIR/shared-tmp" rc
