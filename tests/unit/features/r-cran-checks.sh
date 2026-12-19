@@ -600,6 +600,17 @@ ii |r-cran-mass|7.3~trixiecran.0-1")" \
         "$(_all_cran trixie "$core
 ii |r-cran-mass|7.3-65-1~trixiecran.")" \
         "the marker without a build number fails"
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+b" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+b")" \
+        "a binNMU marker without a number fails"
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+b1+b2" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+b1+b2")" \
+        "stacked binNMU suffixes fail"
+    assert_equals "fail" \
+        "$(_all_cran 'tri.ie' "ii |r-base-core|4.5.3-1~trixiecran.0")" \
+        "a codename with regex metacharacters fails closed"
 }
 
 test_all_cran_requires_r_base_core() {
