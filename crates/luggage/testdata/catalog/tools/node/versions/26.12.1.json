@@ -5,6 +5,10 @@
       "dependencies": [
         {
           "tool": "ca_certificates"
+        },
+        {
+          "purpose": "runtime",
+          "tool": "libatomic"
         }
       ],
       "method_kind": "binary-tarball",
