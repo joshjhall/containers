@@ -186,6 +186,25 @@ test_entry_is_stale() {
     else
         pass_test "custom server reusing a registry name is left alone"
     fi
+    # The real migration path: claude-setup passes the REGISTRY args while the
+    # user has their own same-named server configured — it must not be churned.
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: /opt/my-kagi --token-file /x - ✓ Connected"; then
+        fail_test "user's custom same-named server should not be stale against registry args"
+    else
+        pass_test "user's custom same-named server is not stale against registry args"
+    fi
+    local github_args
+    github_args=$(mcp_registry_get_add_args github)
+    if mcp_registry_entry_is_stale "$github_args" "github: npx -y @modelcontextprotocol/server-github - ✓ Connected"; then
+        pass_test "unwrapped registry github config is stale"
+    else
+        fail_test "unwrapped registry github config should be stale"
+    fi
+    if mcp_registry_entry_is_stale "$github_args" "github: https://api.githubcopilot.com/mcp/ (HTTP) - ✓ Connected"; then
+        fail_test "user's HTTP github server should not be stale"
+    else
+        pass_test "user's HTTP github server is left alone"
+    fi
     if mcp_registry_entry_is_stale "$kagi_args" ""; then
         fail_test "empty configured line should not be stale"
     else

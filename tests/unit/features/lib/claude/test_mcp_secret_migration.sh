@@ -95,6 +95,39 @@ test_current_entry_untouched() {
     assert_equals "" \
         "$(_run_add "kagi: /opt/my-kagi - ✓ Connected" "$FUNCS" kagi -t stdio kagi -- /opt/my-kagi)" \
         "Custom server reusing a registry name: untouched"
+    # claude-setup always passes the REGISTRY args; a user's own same-named
+    # server (different command) must survive that call too.
+    assert_equals "" \
+        "$(_run_add "kagi: /opt/my-kagi --token-file /x - ✓ Connected" "$FUNCS" kagi "${add_args_array[@]}")" \
+        "Custom same-named server vs registry args: untouched"
+}
+
+# The github/gitlab auto-detect gate must fire on OP_*_TOKEN_REF alone, since
+# shells no longer export the resolved token (#1870). The two DETECTED_* blocks
+# are extracted verbatim and driven with a stub add_mcp_server.
+_run_gate() {
+    local gate="$TEST_TEMP_DIR/gate.sh"
+    command sed -n '/^    if \[ "\$DETECTED_GITHUB" = "true" \]; then$/,/^    fi$/p;/^    if \[ "\$DETECTED_GITLAB" = "true" \]; then$/,/^    fi$/p' \
+        "$SETUP_SRC" >"$gate"
+    env -i BASH_ENV='' PATH=/usr/bin:/bin "$@" bash -c '
+        . "$1"
+        add_mcp_server() { printf "%s\n" "ADD:$1"; }
+        DETECTED_GITHUB=true DETECTED_GITLAB=true
+        . "$2"' _ "$REGISTRY_SRC" "$gate" 2>/dev/null |
+        command grep '^ADD:' | command paste -sd';' -
+}
+
+test_forge_autodetect_gate() {
+    assert_equals "ADD:github;ADD:gitlab" \
+        "$(_run_gate OP_GITHUB_TOKEN_REF=op://v/gh/token OP_GITLAB_TOKEN_REF=op://v/gl/token)" \
+        "OP_*_TOKEN_REF alone enables github + gitlab MCPs"
+    assert_equals "ADD:github;ADD:gitlab" \
+        "$(_run_gate GITHUB_TOKEN=x GITLAB_TOKEN=y)" \
+        "Plain tokens still enable github + gitlab MCPs"
+    assert_equals "ADD:github" \
+        "$(_run_gate OP_GITHUB_TOKEN_REF=op://v/gh/token)" \
+        "Only the forge with a token/ref is added"
+    assert_equals "" "$(_run_gate)" "Neither token nor ref: no forge MCP added"
 }
 
 test_missing_entry_added() {
@@ -107,5 +140,6 @@ run_test_with_setup test_extraction_applies "add_mcp_server extracted from claud
 run_test_with_setup test_stale_entry_is_readded "Stale credentialed entry is re-added (mutation-checked)"
 run_test_with_setup test_current_entry_untouched "Current / custom entries untouched"
 run_test_with_setup test_missing_entry_added "Missing entry is added"
+run_test_with_setup test_forge_autodetect_gate "Forge MCP auto-detect honours OP_*_TOKEN_REF"
 
 generate_report

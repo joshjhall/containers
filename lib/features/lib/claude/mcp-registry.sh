@@ -218,10 +218,11 @@ mcp_registry_list() {
 #   <wanted-add-args> are the args about to be passed to `claude mcp add`
 #   (space-joined); <configured-line> is the server's line from
 #   `claude mcp list` ("name: command args - status").
-# Returns: 0 when the wanted args use with-op-secrets but the configured
-#          command does not (re-add needed), 1 otherwise. Keyed off the args,
-#          not the name, so a user's custom server that reuses a registry name
-#          is never churned.
+# Returns: 0 only when the wanted args use with-op-secrets AND the configured
+#          line is the registry's own legacy (unwrapped) command — i.e. it
+#          contains the server command that follows the wrapper's final `--`.
+#          1 otherwise. A user's custom server that merely reuses a registry
+#          name runs a different command, so it is never removed.
 mcp_registry_entry_is_stale() {
     local wanted="${1:-}" line="${2:-}"
     case "$wanted" in
@@ -231,5 +232,11 @@ mcp_registry_entry_is_stale() {
     case "$line" in
         '' | *with-op-secrets*) return 1 ;;
     esac
-    return 0
+    # Registry server command = everything after the last " -- " separator.
+    local server_cmd="${wanted##* -- }"
+    [ -n "$server_cmd" ] && [ "$server_cmd" != "$wanted" ] || return 1
+    case "$line" in
+        *"$server_cmd"*) return 0 ;;
+    esac
+    return 1
 }
