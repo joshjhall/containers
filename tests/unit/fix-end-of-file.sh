@@ -102,19 +102,37 @@ test_mode_preserved() {
         "fixing a file must keep its mode"
 }
 
-# If the rewrite fails mid-run, the EXIT trap must still remove the temp file.
-test_failure_does_not_strand_temp_file() {
-    local d rc=0
-    if [ "$(command id -u)" = "0" ]; then
-        skip_test "root ignores read-only file mode"
-        return
-    fi
-    d=$(new_dir readonly)
-    printf 'a' >"$d/ro.txt"
-    command chmod 444 "$d/ro.txt"
-    bash "$HOOK" "$d/ro.txt" >/dev/null 2>&1 || rc=$?
-    assert_not_equals "0" "$rc" "an unwritable dirty file must fail the hook"
+# If the final rename fails, the original must be untouched, the failure
+# must surface as a non-0/1 exit (not read as "fixed"), and the EXIT trap
+# must still remove the temp file. The failing `mv` is a PATH stub, which
+# also proves the hook resolves coreutils through PATH rather than a
+# hardcoded /usr/bin path (#1879). BASH_ENV is dropped because the
+# container's /etc/bash_env rebuilds PATH and would hide the stub.
+test_failed_rename_keeps_original() {
+    local d stub rc=0 out
+    d=$(new_dir failmv)
+    stub=$(new_dir failmv-stub)
+    printf '#!/bin/sh\nexit 7\n' >"$stub/mv"
+    command chmod +x "$stub/mv"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "7" "$rc" "a failed rename must exit with mv's status, not 1"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" \
+        "a failed rename must leave the original untouched"
+    assert_not_contains "$out" "Fixed:" "a failed rename must not report a fix"
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
+}
+
+# A symlink is replaced by the fixed file, never written through to its
+# target (the target may live outside the repo).
+test_symlink_target_untouched() {
+    local d
+    d=$(new_dir symlink)
+    printf 'a' >"$d/target.txt"
+    command ln -s target.txt "$d/link.txt"
+    bash "$HOOK" "$d/link.txt" >/dev/null 2>&1 || true
+    assert_equals "ax" "$(content_of "$d/target.txt")" \
+        "the symlink target must not be modified"
 }
 
 # The root cause: absolute coreutils paths that don't exist on macOS.
@@ -131,7 +149,8 @@ run_test test_missing_newline_is_fixed "missing final newline is added, exit 1"
 run_test test_trailing_blank_lines_collapsed "trailing blank lines collapse"
 run_test test_mixed_batch "mixed batch: dirty wins, empty/binary skipped"
 run_test test_mode_preserved "file mode survives the fix"
-run_test test_failure_does_not_strand_temp_file "failure removes the temp file"
+run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
+run_test test_symlink_target_untouched "symlink target is not written through"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
 generate_report
