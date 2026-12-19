@@ -240,9 +240,10 @@ apt_install \
 # to Debian main's higher-sorting revisions (#1834).
 # dpkg-query exits non-zero when any pattern matches nothing, so its status
 # alone is not a verdict: the helper fails closed on empty output, and on a
-# partial listing that lacks an installed r-base-core row (#1853). With no
-# installed rows at all the log says why — dpkg-query's own stderr when it
-# printed nothing, or the raw rows when every match was not-installed (un/rc).
+# partial listing that lacks an installed r-base-core or r-recommended row
+# (#1853, #1891). With no installed rows at all the log says why —
+# dpkg-query's own stderr when it printed nothing, or the raw rows when every
+# match was not-installed (un/rc).
 _r_pkg_status=$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Version}\n' \
     'r-base*' 'r-cran-*' r-recommended 2>/dev/null) || true
 if ! _r_non_cran=$(r_packages_all_cran "${VERSION_CODENAME}" <<<"$_r_pkg_status"); then
