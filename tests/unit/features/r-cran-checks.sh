@@ -523,7 +523,8 @@ test_all_cran_wrong_codename_fails() {
     assert_equals "fail" "$(_all_cran_verdict bookworm "$DPKG_ALL_CRAN")" \
         "trixie CRAN builds do not satisfy a bookworm check"
     assert_equals "pass" \
-        "$(_all_cran bookworm 'ii |r-cran-mass|7.3-65-1~bookwormcran.0')" \
+        "$(_all_cran bookworm 'ii |r-base-core|4.5.3-1~bookwormcran.0
+ii |r-cran-mass|7.3-65-1~bookwormcran.0')" \
         "bookworm CRAN builds pass a bookworm check"
 }
 
@@ -548,7 +549,8 @@ ${state} |r-cran-class|7.3-23-1")" \
             "a ${state} Debian main row fails"
     done
     assert_equals "pass" \
-        "$(_all_cran trixie 'hi |r-cran-mass|7.3-65-1~trixiecran.0')" \
+        "$(_all_cran trixie 'ii |r-base-core|4.5.3-1~trixiecran.0
+hi |r-cran-mass|7.3-65-1~trixiecran.0')" \
         "a held CRAN build passes"
 }
 
@@ -569,8 +571,32 @@ test_all_cran_suffix_not_substring_of_upstream() {
     # The suffix must include the `~`: a Debian main revision that merely
     # mentions the codename is not a CRAN build
     assert_equals "fail:r-cran-mass 7.3-65-1+trixiecran.0" \
-        "$(_all_cran trixie 'ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
+        "$(_all_cran trixie 'ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
         "a revision without CRAN's ~<codename>cran. suffix fails"
+}
+
+test_all_cran_requires_r_base_core() {
+    # r.sh discards dpkg-query's exit status, so a partial listing whose rows
+    # are all CRAN builds must still fail when r-base-core is not among the
+    # installed rows (#1853)
+    local no_core
+    no_core=$(command grep -v '|r-base-core|' <<<"$DPKG_ALL_CRAN")
+    assert_equals "fail:r-base-core <not installed>" \
+        "$(_all_cran trixie "$no_core")" \
+        "all-CRAN rows without r-base-core fail and name it"
+    assert_equals "fail:r-base-core <not installed>" \
+        "$(_all_cran trixie "$no_core
+rc |r-base-core|4.5.3-1~trixiecran.0")" \
+        "a config-files-only r-base-core row does not count as installed"
+    assert_equals "fail:r-base-core 4.5.3-1" \
+        "$(_all_cran trixie "$no_core
+ii |r-base-core|4.5.3-1")" \
+        "a Debian main r-base-core row is named as a non-CRAN build"
+    assert_equals "fail:r-base-core <not installed>" \
+        "$(_all_cran trixie "$no_core
+ii |r-base-core-dbg|4.5.3-1~trixiecran.0")" \
+        "a package whose name merely starts with r-base-core does not count"
 }
 
 # ============================================================================
@@ -615,6 +641,7 @@ run_test test_all_cran_wrong_codename_fails "CRAN origin: codename must match"
 run_test test_all_cran_ignores_not_installed "CRAN origin: not-installed rows ignored"
 run_test test_all_cran_checks_held_and_half_installed "CRAN origin: held / half-installed rows are checked"
 run_test test_all_cran_empty_fails "CRAN origin: empty input / codename fails closed"
+run_test test_all_cran_requires_r_base_core "CRAN origin: missing r-base-core row fails"
 run_test test_all_cran_suffix_not_substring_of_upstream "CRAN origin: suffix requires the tilde"
 
 generate_report

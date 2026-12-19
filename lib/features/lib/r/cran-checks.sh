@@ -121,15 +121,24 @@ r_version_listed() {
 # deps with a plain `-1` revision, which sorts above CRAN's `-1~trixiecran.0`,
 # so without r.sh's apt origin pin they resolve from Debian main (#1834).
 # Fails closed: no installed rows at all (dpkg-query failed or matched
-# nothing) and an empty CODENAME both fail.
+# nothing) and an empty CODENAME both fail, printing nothing. An installed
+# `r-base-core` row is also required. r.sh discards dpkg-query's exit status,
+# because dpkg-query exits 1 whenever any one pattern matches nothing, so a
+# partial listing of only CRAN rows would otherwise pass without the core
+# package ever being checked. When other installed rows are present but the
+# core row is not, "r-base-core <not installed>" is printed (#1853).
 r_packages_all_cran() {
     [ -n "$1" ] || return 1
     command awk -F'|' -v suffix="~${1}cran." '
         substr($1, 2, 1) !~ /^[nc ]?$/ {
             seen++
+            if ($2 == "r-base-core") core = 1
             if (index($3, suffix) == 0) {print $2 " " $3; bad++}
         }
-        END {exit (seen > 0 && bad == 0) ? 0 : 1}'
+        END {
+            if (seen > 0 && !core) print "r-base-core <not installed>"
+            exit (seen > 0 && core && bad == 0) ? 0 : 1
+        }'
 }
 
 # r_version_line_matches VERSION LINE — succeed when LINE (the first line of
