@@ -189,7 +189,8 @@ for a in "\$@"; do
     last=\$a
 done
 printf '%s\n' "\$*" >>"$stub/calls"
-exec $(command -v stat) -L -c '%a' "\$last"
+$(command -v stat) -L -c '%a' "\$last" 2>/dev/null ||
+    exec $(command -v stat) -L -f '%Lp' "\$last"
 STUB
     command chmod +x "$stub/stat"
     printf 'a' >"$d/bsd.txt"
@@ -219,6 +220,22 @@ test_unreadable_mode_is_an_error() {
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
+# A cmp error (status 2) is not "differs": the hook must exit 2 and leave
+# the original alone rather than overwrite it and report a fix.
+test_cmp_error_is_an_error() {
+    local d stub rc=0 out
+    d=$(new_dir cmperr)
+    stub=$(new_dir cmperr-stub)
+    printf '#!/bin/sh\nexit 2\n' >"$stub/cmp"
+    command chmod +x "$stub/cmp"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "a cmp error must exit 2, not the \"fixed\" 1"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_not_contains "$out" "Fixed:" "a cmp error must not report a fix"
+    assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
+}
+
 # The root cause: absolute coreutils paths that don't exist on macOS.
 test_no_hardcoded_coreutils_paths() {
     local hits
@@ -239,6 +256,7 @@ run_test test_failed_rename_keeps_original "failed rename keeps original, remove
 run_test test_symlink_target_untouched "symlink target is not written through"
 run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
 run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps original"
+run_test test_cmp_error_is_an_error "cmp error exits 2, keeps original"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
 generate_report

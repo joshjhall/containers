@@ -33,7 +33,12 @@ for f in "$@"; do
         for (i = 1; i <= n; i++) print line[i]
     }' "$f" >"$tmpfile"
 
-    if ! command cmp -s "$f" "$tmpfile"; then
+    # cmp: 0 = same, 1 = differ, >1 = error. Branch on the status rather
+    # than `if !`, which would read an error as "differs" (and skip ERR).
+    cmp_rc=0
+    command cmp -s "$f" "$tmpfile" || cmp_rc=$?
+    [ "$cmp_rc" -le 1 ] || exit 2
+    if [ "$cmp_rc" -eq 1 ]; then
         # mktemp creates the file 0600; give it the original's mode only
         # now, after the write, so a read-only original can't block it.
         # GNU `stat -c` first, BSD/macOS `stat -f` as the fallback (GNU-only
