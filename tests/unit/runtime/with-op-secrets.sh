@@ -168,6 +168,39 @@ test_usage_errors() {
     assert_contains "$out" "invalid spec 'BAD-NAME'" "Invalid spec named"
 }
 
+# --- Library-level: op_secrets_cache_get / op_secrets_cache_load -------------
+
+# Source the lib in a clean bash and run $1 (a snippet); stdout+rc printed.
+_lib() {
+    command env -i BASH_ENV= PATH="/usr/bin:/bin" CACHE="$CACHE_FILE" \
+        bash -c '. "$1"; '"$1"'; printf "\n[rc=%s]" "$?"' _ "$LIB_SRC" 2>&1
+}
+
+test_cache_get_returns() {
+    assert_equals "[rc=2]" "$(_lib 'op_secrets_cache_get 1x "$CACHE"' | command tail -n1)" "Leading-digit name rejected (2)"
+    assert_equals "[rc=2]" "$(_lib 'op_secrets_cache_get a-b "$CACHE"' | command tail -n1)" "Non-identifier name rejected (2)"
+    assert_equals "[rc=2]" "$(_lib 'op_secrets_cache_get "" "$CACHE"' | command tail -n1)" "Empty name rejected (2)"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get NOPE "$CACHE"' | command tail -n1)" "Absent entry returns 1"
+    printf 'export EMPTY_ONE=\n' >>"$CACHE_FILE"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get EMPTY_ONE "$CACHE"' | command tail -n1)" "Empty value returns 1"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE.missing"' | command tail -n1)" "Missing cache returns 1"
+    assert_equals "a b 'c' \"d\" \$e;f
+[rc=0]" "$(_lib 'op_secrets_cache_get TRICKY "$CACHE"')" "Quoted value printed verbatim, rc 0"
+}
+
+# Under `bash -x` no secret may reach the xtrace stream, and the caller's
+# xtrace setting must survive the call.
+test_xtrace_no_leak_and_restored() {
+    local out
+    out=$(_lib 'set -x; op_secrets_cache_load "$CACHE"; op_secrets_cache_get KAGI_API_KEY "$CACHE" >/dev/null; set +x; [[ $- == *x* ]] && echo XTRACE_WAS_ON')
+    assert_not_contains "$out" "kagi-from-cache" "Default load + get: secret absent from xtrace"
+    out=$(_lib 'set -x; op_secrets_cache_load "$CACHE"; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
+    assert_contains "$out" "XTRACE_RESTORED" "xtrace restored after load"
+    out=$(_lib 'set -x; OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
+    assert_not_contains "$out" "kagi-from-cache" "Legacy export load: secret absent from xtrace"
+    assert_contains "$out" "XTRACE_RESTORED" "xtrace restored after legacy load"
+}
+
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
 run_test_with_setup test_dest_src_mapping "DEST=SRC maps the cache entry"
 run_test_with_setup test_env_wins_over_cache "Environment beats the cache"
@@ -176,5 +209,7 @@ run_test_with_setup test_only_requested_names_leak "Only requested names reach t
 run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
 run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored"
 run_test_with_setup test_usage_errors "Usage errors exit 2"
+run_test_with_setup test_cache_get_returns "op_secrets_cache_get return codes + verbatim value"
+run_test_with_setup test_xtrace_no_leak_and_restored "No secret in xtrace; xtrace restored (mutation-checked)"
 
 generate_report
