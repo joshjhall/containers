@@ -34,6 +34,11 @@ content_of() {
     printf x
 }
 
+# Octal permission bits, GNU or BSD stat.
+mode_of() {
+    command stat -c '%a' "$1" 2>/dev/null || command stat -f '%Lp' "$1"
+}
+
 # Count leftover temp files the hook may have stranded.
 leftovers() {
     command find "$1" -name '*.eof.*' | command wc -l | command tr -d ' '
@@ -93,13 +98,40 @@ test_mixed_batch() {
 }
 
 test_mode_preserved() {
-    local d
+    local d rc=0
     d=$(new_dir mode)
     printf '#!/bin/sh' >"$d/run.sh"
     command chmod 750 "$d/run.sh"
-    bash "$HOOK" "$d/run.sh" >/dev/null 2>&1 || true
-    assert_equals "750" "$(command stat -c '%a' "$d/run.sh")" \
-        "fixing a file must keep its mode"
+    bash "$HOOK" "$d/run.sh" >/dev/null 2>&1 || rc=$?
+    assert_equals "1" "$rc" "the file must actually be fixed"
+    assert_equals "$(printf '#!/bin/sh\nx')" "$(content_of "$d/run.sh")" \
+        "the fix must land"
+    assert_equals "750" "$(mode_of "$d/run.sh")" "fixing a file must keep its mode"
+}
+
+# A read-only original must not block the temp-file write: a clean one
+# stays exit 0 (not the "fixed" 1), a dirty one is fixed and stays 0444.
+test_readonly_clean_file_passes() {
+    local d rc=0 out
+    d=$(new_dir roclean)
+    printf 'a\n' >"$d/ro.txt"
+    command chmod 444 "$d/ro.txt"
+    out=$(bash "$HOOK" "$d/ro.txt" 2>&1) || rc=$?
+    assert_equals "0" "$rc" "a clean read-only file must exit 0 (output: $out)"
+    assert_equals "" "$out" "a clean read-only file must produce no output"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+test_readonly_dirty_file_is_fixed() {
+    local d rc=0 out
+    d=$(new_dir rodirty)
+    printf 'a' >"$d/ro.txt"
+    command chmod 444 "$d/ro.txt"
+    out=$(bash "$HOOK" "$d/ro.txt" 2>&1) || rc=$?
+    assert_equals "1" "$rc" "a dirty read-only file must be fixed (output: $out)"
+    assert_equals "$(printf 'a\nx')" "$(content_of "$d/ro.txt")" "the fix must land"
+    assert_equals "444" "$(mode_of "$d/ro.txt")" "the read-only mode must survive"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # If the final rename fails, the original must be untouched, the failure
@@ -126,13 +158,18 @@ test_failed_rename_keeps_original() {
 # A symlink is replaced by the fixed file, never written through to its
 # target (the target may live outside the repo).
 test_symlink_target_untouched() {
-    local d
+    local d rc=0 kind=regular
     d=$(new_dir symlink)
     printf 'a' >"$d/target.txt"
     command ln -s target.txt "$d/link.txt"
-    bash "$HOOK" "$d/link.txt" >/dev/null 2>&1 || true
+    bash "$HOOK" "$d/link.txt" >/dev/null 2>&1 || rc=$?
+    assert_equals "1" "$rc" "the link path must be reported as fixed"
     assert_equals "ax" "$(content_of "$d/target.txt")" \
         "the symlink target must not be modified"
+    [ -L "$d/link.txt" ] && kind=symlink
+    assert_equals "regular" "$kind" "the link must be replaced, not written through"
+    assert_equals "$(printf 'a\nx')" "$(content_of "$d/link.txt")" \
+        "the replacement must hold the fixed content"
 }
 
 # The root cause: absolute coreutils paths that don't exist on macOS.
@@ -149,6 +186,8 @@ run_test test_missing_newline_is_fixed "missing final newline is added, exit 1"
 run_test test_trailing_blank_lines_collapsed "trailing blank lines collapse"
 run_test test_mixed_batch "mixed batch: dirty wins, empty/binary skipped"
 run_test test_mode_preserved "file mode survives the fix"
+run_test test_readonly_clean_file_passes "read-only clean file exits 0"
+run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays 0444"
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
 run_test test_symlink_target_untouched "symlink target is not written through"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
