@@ -205,13 +205,17 @@
       "arch": "amd64",
       "os": "alpine",
       "os_version": "3.23",
-      "status": "supported"
+      "reason": "Source build only: this release's sources do not compile with this alpine's GCC 15 (missing <cstdint> includes, or a bundled simdjson older than 3.9.3 failing -Wtemplate-body). nodejs.org publishes no musl tarball.",
+      "status": "unsupported",
+      "tracking_url": "https://github.com/joshjhall/containers/issues/1888"
     },
     {
       "arch": "arm64",
       "os": "alpine",
       "os_version": "3.23",
-      "status": "supported"
+      "reason": "Source build only: this release's sources do not compile with this alpine's GCC 15 (missing <cstdint> includes, or a bundled simdjson older than 3.9.3 failing -Wtemplate-body). nodejs.org publishes no musl tarball.",
+      "status": "unsupported",
+      "tracking_url": "https://github.com/joshjhall/containers/issues/1888"
     },
     {
       "arch": "amd64",
