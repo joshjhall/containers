@@ -1,23 +1,19 @@
-# Source OP secrets cache for non-interactive shells
+# Load the non-secret part of the OP secrets cache into every shell
 # The 45-op-secrets.sh startup script resolves OP_*_REF variables and writes
-# the results to /dev/shm/op-secrets-cache. This script sources that cache
-# in ALL shell contexts so that commands like setup-gh work when invoked
-# from devcontainer.json postStartCommand (non-interactive).
+# the results to /dev/shm/op-secrets-cache. This script runs in ALL shell
+# contexts (via ~/.bashrc and BASH_ENV=/etc/bash_env).
 #
-# Interactive shells also benefit (fast path before 70-1password.sh runs).
+# Resolved secret VALUES are deliberately NOT exported here (#1870): editor env
+# probes (Zed / devcontainers CLI userEnvProbe) copy a shell's env onto the
+# host-visible `docker exec -e NAME=value` argv. Only GIT_USER_NAME/EMAIL and
+# OP_*_FILE_REF paths are exported. Consumers read secrets at point of use:
+# setup-gh/glab/git via _wait-for-op-cache, MCP servers via with-op-secrets.
+# OP_SECRETS_EXPORT=true restores the legacy export-everything behaviour.
 
 set +u
 set +e
 
-_OP_SECRETS_CACHE_FILE="/dev/shm/op-secrets-cache"
-
-# Source cache if it exists and is owned by current user (security check)
-if [ -f "$_OP_SECRETS_CACHE_FILE" ] && [ -O "$_OP_SECRETS_CACHE_FILE" ]; then
-    _old_xtrace=$(set +o | command grep xtrace)
-    set +x
-    . "$_OP_SECRETS_CACHE_FILE"
-    eval "$_old_xtrace"
-    unset _old_xtrace
+if [ -f /opt/container-runtime/lib/op-secrets-cache.sh ]; then
+    . /opt/container-runtime/lib/op-secrets-cache.sh
+    op_secrets_cache_load "/dev/shm/op-secrets-cache"
 fi
-
-unset _OP_SECRETS_CACHE_FILE

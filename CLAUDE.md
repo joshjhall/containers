@@ -284,10 +284,13 @@ Two-tier memory under `.claude/memory/`:
 ### Secrets & Setup Commands
 
 When `INCLUDE_OP=true`, `OP_<NAME>_REF` env vars are read from 1Password via
-`op read` on every container create/start and exported as `<NAME>` (e.g.,
-`OP_GITHUB_TOKEN_REF` → `GITHUB_TOKEN`). `OP_<NAME>_FILE_REF` writes content
-to `/dev/shm/` (in-memory tmpfs) and exports the file path. Secrets never
-touch disk and are re-fetched from the vault each startup. Three setup
+`op read` on every container create/start into a 0600 `/dev/shm` cache as
+`<NAME>` (e.g., `OP_GITHUB_TOKEN_REF` → `GITHUB_TOKEN`). Resolved values are
+**never exported into shells**, because Zed/VS Code env probes copy shell env
+onto host-visible `docker exec` argv (#1870). Consumers use
+`with-op-secrets NAME -- cmd` instead. `OP_<NAME>_FILE_REF` writes content to
+`/dev/shm/` and exports the file path. Secrets never touch disk and are
+re-fetched from the vault each startup. Three setup
 commands: `setup-git`, `setup-gh`, `setup-glab`. See
 `docs/claude-code/secrets-and-setup.md` for the full convention, variable
 tables, caching, docker-compose examples, and git identity fallback.

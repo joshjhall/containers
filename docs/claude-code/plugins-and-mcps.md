@@ -355,6 +355,18 @@ Registered short names:
 | `kagi`                | `kagimcp` (Python/uvx)                             | `KAGI_API_KEY`                          |
 | `codegraph`           | local binary `codegraph serve --mcp`               | (none)                                  |
 
+Credentialed servers do not read their secret from Claude's environment. Each
+server's command is wrapped in `/usr/local/bin/with-op-secrets`, which injects
+the secret into that one server process at startup. The value comes from the
+environment if set, otherwise from the 1Password secrets cache. For example:
+`kagi` runs `with-op-secrets KAGI_API_KEY -- uvx --python 3.13 kagimcp`, and
+`github` maps `GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN`.
+
+Resolved `OP_*_REF` secrets are no longer exported into shells (#1870). On
+startup, `claude-setup` re-adds any of these servers that was configured with
+an `-e 'VAR=${VAR}'` entry before issue #1870. See
+[Secrets & Setup](secrets-and-setup.md#resolved-secrets-are-not-exported-into-shells).
+
 `codegraph` is a **default-on, local-binary** MCP (no npm/uvx install): a
 code knowledge graph served from a per-project index. It is installed by the
 `dev-tools` feature and registered automatically when that binary is present;

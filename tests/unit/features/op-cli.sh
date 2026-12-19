@@ -864,20 +864,25 @@ test_op_secrets_cache_no_interactive_guard() {
     fi
 }
 
-# Static: op-secrets-cache.sh checks file ownership with -O
+# Static: the 66 loader delegates to the shared safe loader (#1870), which
+# checks file ownership with -O. Behaviour is pinned by
+# tests/unit/features/lib/bashrc/op-secrets-cache.sh.
 test_op_secrets_cache_ownership_check() {
-    local source_file="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
-    if command grep -Fq '[ -O ' "$source_file" || command grep -Fq '[ -O "' "$source_file"; then
-        pass_test "op-secrets-cache.sh checks file ownership with -O"
+    local loader="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
+    local lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
+    assert_file_contains "$loader" 'op_secrets_cache_load "/dev/shm/op-secrets-cache"' \
+        "66 loader uses the safe loader instead of sourcing the cache"
+    if command grep -Fq '[ -O "$_cache" ]' "$lib"; then
+        pass_test "op-secrets-cache lib checks file ownership with -O"
     else
-        fail_test "op-secrets-cache.sh should check file ownership with -O"
+        fail_test "op-secrets-cache lib should check file ownership with -O"
     fi
 }
 
-# Static: op-secrets-cache.sh disables xtrace before sourcing
+# Static: the safe loader disables xtrace while a secret may be in flight
 test_op_secrets_cache_disables_xtrace() {
-    local source_file="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
-    assert_file_contains "$source_file" "set +x" "op-secrets-cache.sh disables xtrace before sourcing cache"
+    local lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
+    assert_file_contains "$lib" "set +x" "op-secrets-cache lib disables xtrace before reading the cache"
 }
 
 # Static: op-cli.sh installs 66-op-secrets-cache.sh
