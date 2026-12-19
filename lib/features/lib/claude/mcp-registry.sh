@@ -27,10 +27,15 @@
 # Adding a new MCP server:
 #   Add a case to each of the five functions below. No other files need changes.
 #
-# IMPORTANT: In mcp_registry_get_add_args, -e values MUST be wrapped in single
-# quotes to survive eval array splitting without triggering set -u on unset env
-# vars. The single quotes ensure ${VAR} is passed literally to claude mcp add,
-# which resolves the variable at MCP server startup time.
+# Secrets (#1870): entries that need a credential do NOT use `-e 'VAR=${VAR}'`.
+# Shells no longer export resolved OP_*_REF secrets (an editor env probe would
+# copy them onto host-visible `docker exec -e` argv), so claude's own env may
+# not carry them. Instead the server command is wrapped in
+# /usr/local/bin/with-op-secrets, which injects the named secret into that one
+# process from the env or the 0600 OP secrets cache at server startup:
+#   -- /usr/local/bin/with-op-secrets DEST[=SRC]... -- <server command>
+# Configs written before #1870 are migrated by claude-setup via
+# mcp_registry_entry_is_stale.
 #
 
 # Get the npm package name for an MCP server
@@ -100,14 +105,12 @@ mcp_registry_get_package_type() {
 # Usage: mcp_registry_get_add_args <name>
 # Returns: arguments for claude mcp add on stdout, exit 1 if not registered
 # Note: The server name is included as part of the args
-# IMPORTANT: -e values use single quotes so ${VAR} survives eval array
-# splitting without triggering set -u. The literal ${VAR} is passed to
-# claude mcp add which resolves it from the environment at MCP server startup.
+# Credentialed entries wrap the command in with-op-secrets (see header, #1870).
 mcp_registry_get_add_args() {
     local name="${1:-}"
     case "$name" in
         brave-search)
-            echo "-t stdio brave-search -e 'BRAVE_API_KEY=\${BRAVE_API_KEY}' -- npx -y @modelcontextprotocol/server-brave-search"
+            echo "-t stdio brave-search -- /usr/local/bin/with-op-secrets BRAVE_API_KEY -- npx -y @modelcontextprotocol/server-brave-search"
             ;;
         fetch)
             echo "-t stdio fetch -- npx -y @modelcontextprotocol/server-fetch"
@@ -122,19 +125,19 @@ mcp_registry_get_add_args() {
             echo "-t stdio git -- npx -y @modelcontextprotocol/server-git"
             ;;
         github)
-            echo "-t stdio github -e 'GITHUB_PERSONAL_ACCESS_TOKEN=\${GITHUB_TOKEN}' -- npx -y @modelcontextprotocol/server-github"
+            echo "-t stdio github -- /usr/local/bin/with-op-secrets GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- npx -y @modelcontextprotocol/server-github"
             ;;
         gitlab)
-            echo "-t stdio gitlab -e 'GITLAB_PERSONAL_ACCESS_TOKEN=\${GITLAB_TOKEN}' -- npx -y @modelcontextprotocol/server-gitlab"
+            echo "-t stdio gitlab -- /usr/local/bin/with-op-secrets GITLAB_PERSONAL_ACCESS_TOKEN=GITLAB_TOKEN -- npx -y @modelcontextprotocol/server-gitlab"
             ;;
         sentry)
-            echo "-t stdio sentry -e 'SENTRY_ACCESS_TOKEN=\${SENTRY_ACCESS_TOKEN}' -- npx -y @sentry/mcp-server"
+            echo "-t stdio sentry -- /usr/local/bin/with-op-secrets SENTRY_ACCESS_TOKEN -- npx -y @sentry/mcp-server"
             ;;
         perplexity)
-            echo "-t stdio perplexity -e 'PERPLEXITY_API_KEY=\${PERPLEXITY_API_KEY}' -- npx -y @perplexity-ai/mcp-server"
+            echo "-t stdio perplexity -- /usr/local/bin/with-op-secrets PERPLEXITY_API_KEY -- npx -y @perplexity-ai/mcp-server"
             ;;
         kagi)
-            echo "-t stdio kagi -e 'KAGI_API_KEY=\${KAGI_API_KEY}' -- uvx --python 3.13 kagimcp"
+            echo "-t stdio kagi -- /usr/local/bin/with-op-secrets KAGI_API_KEY -- uvx --python 3.13 kagimcp"
             ;;
         codegraph)
             # Local binary (not npx/uvx). Serves the per-project knowledge graph
@@ -208,4 +211,36 @@ mcp_registry_is_registered() {
 # Returns: space-separated list of registered names
 mcp_registry_list() {
     echo "brave-search fetch memory sequential-thinking git github gitlab sentry perplexity kagi codegraph"
+}
+
+# Whether a configured MCP server predates the with-op-secrets wrapper (#1870)
+# Usage: mcp_registry_entry_is_stale <wanted-add-args> <configured-line>
+#   <wanted-add-args> are the args about to be passed to `claude mcp add`
+#   (space-joined); <configured-line> is the server's line from
+#   `claude mcp list` ("name: command args - status").
+# Returns: 0 only when the wanted args use with-op-secrets AND the configured
+#          line's command is exactly the registry's own legacy (unwrapped)
+#          command — the server command that follows the wrapper's final `--`.
+#          1 otherwise. A user's custom server that merely reuses a registry
+#          name runs a different command, so it is never removed.
+mcp_registry_entry_is_stale() {
+    local wanted="${1:-}" line="${2:-}"
+    case "$wanted" in
+        *with-op-secrets*) ;;
+        *) return 1 ;;
+    esac
+    case "$line" in
+        '' | *with-op-secrets*) return 1 ;;
+    esac
+    # Registry server command = everything after the last " -- " separator.
+    local server_cmd="${wanted##* -- }"
+    [ -n "$server_cmd" ] && [ "$server_cmd" != "$wanted" ] || return 1
+    # Configured command = the line minus its "name: " prefix and its
+    # " - <status>" suffix. Require an EXACT match, so a user's customised
+    # entry (extra flags, other package) is never replaced.
+    local configured="${line#*: }"
+    case "$configured" in
+        "$server_cmd" | "$server_cmd - "*) return 0 ;;
+    esac
+    return 1
 }

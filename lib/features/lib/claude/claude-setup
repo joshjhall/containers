@@ -71,7 +71,7 @@ ANTHROPIC_TOKEN_FILE="/dev/shm/anthropic-auth-token"
 
 # Write token to secure file instead of exporting to environment
 _store_anthropic_token() {
-    printf '%s' "$1" > "$ANTHROPIC_TOKEN_FILE"
+    printf '%s' "$1" >"$ANTHROPIC_TOKEN_FILE"
     chmod 600 "$ANTHROPIC_TOKEN_FILE"
 }
 
@@ -197,7 +197,7 @@ if [ -f "$ENABLED_FEATURES_FILE" ]; then
 fi
 
 # Exit early if Claude Code not available
-if ! command -v claude &> /dev/null; then
+if ! command -v claude &>/dev/null; then
     echo "Claude Code CLI not installed. Skipping setup."
     exit 0
 fi
@@ -288,7 +288,7 @@ install_plugin() {
             if [ $attempt -lt $max_retries ]; then
                 echo "    ⏳ Marketplace not ready, retrying in ${retry_delay}s... (attempt $attempt/$max_retries)"
                 sleep "$retry_delay"
-                retry_delay=$((retry_delay * 2))  # Exponential backoff: 2, 4, 8, 16
+                retry_delay=$((retry_delay * 2)) # Exponential backoff: 2, 4, 8, 16
                 attempt=$((attempt + 1))
                 continue
             fi
@@ -355,8 +355,8 @@ if [ -d "$TEMPLATES_DIR" ]; then
 
     # Extra Skills (from CLAUDE_EXTRA_SKILLS - additive, supports _FILE)
     EXTRA_SKILLS_FILE="${CLAUDE_EXTRA_SKILLS_FILE:-${CLAUDE_EXTRA_SKILLS_FILE_DEFAULT:-}}"
-    if [ -n "$EXTRA_SKILLS_FILE" ] && [ -f "$EXTRA_SKILLS_FILE" ] && \
-       command jq -e 'type == "array"' "$EXTRA_SKILLS_FILE" >/dev/null 2>&1; then
+    if [ -n "$EXTRA_SKILLS_FILE" ] && [ -f "$EXTRA_SKILLS_FILE" ] &&
+        command jq -e 'type == "array"' "$EXTRA_SKILLS_FILE" >/dev/null 2>&1; then
         EXTRA_SKILLS=$(_file_json_to_csv "$(command cat "$EXTRA_SKILLS_FILE")")
     else
         EXTRA_SKILLS="${CLAUDE_EXTRA_SKILLS:-${CLAUDE_EXTRA_SKILLS_DEFAULT:-}}"
@@ -364,7 +364,7 @@ if [ -d "$TEMPLATES_DIR" ]; then
     if [ -n "$EXTRA_SKILLS" ]; then
         echo ""
         echo "Extra skills (CLAUDE_EXTRA_SKILLS):"
-        IFS=',' read -ra EXTRA_SKILL_LIST <<< "$EXTRA_SKILLS"
+        IFS=',' read -ra EXTRA_SKILL_LIST <<<"$EXTRA_SKILLS"
         for skill_name in "${EXTRA_SKILL_LIST[@]}"; do
             skill_name=$(echo "$skill_name" | xargs)
             [ -z "$skill_name" ] && continue
@@ -391,7 +391,7 @@ if [ -d "$TEMPLATES_DIR" ]; then
         mkdir -p "$target_dir"
         # Generate dynamic content from enabled-features.conf
         {
-            command cat << 'SKILL_HEADER'
+            command cat <<'SKILL_HEADER'
 ---
 description: "Container development environment details and available tools"
 ---
@@ -440,14 +440,14 @@ SKILL_HEADER
             echo "- check-build-logs.sh <feature> - View build logs for a feature"
             echo "- check-installed-versions.sh - Show installed tool versions"
             echo "- test-dev-tools - Verify development tool installation"
-        } > "$target_dir/SKILL.md"
+        } >"$target_dir/SKILL.md"
         echo "    ✓ container-environment installed (dynamic)"
     fi
 
     # --- Conditional: docker-development skill ---
     # Requires INCLUDE_DOCKER=true AND (CLAUDE_SKILLS unset OR docker-development in list)
-    if [ "${INCLUDE_DOCKER:-false}" = "true" ] && \
-       { [ $SKILL_LIST_IS_OVERRIDE -ne 0 ] || _is_in_list "docker-development" "$SKILL_LIST"; }; then
+    if [ "${INCLUDE_DOCKER:-false}" = "true" ] &&
+        { [ $SKILL_LIST_IS_OVERRIDE -ne 0 ] || _is_in_list "docker-development" "$SKILL_LIST"; }; then
         target_dir="$CLAUDE_DIR/skills/docker-development"
         if ! _buildbound_needs_install "$target_dir"; then
             echo "    ✓ docker-development (already installed)"
@@ -467,15 +467,15 @@ SKILL_HEADER
     [ "${INCLUDE_CLOUDFLARE:-false}" = "true" ] && HAS_CLOUD=true
 
     # Requires cloud flags AND (CLAUDE_SKILLS unset OR cloud-infrastructure in list)
-    if [ "$HAS_CLOUD" = "true" ] && \
-       { [ $SKILL_LIST_IS_OVERRIDE -ne 0 ] || _is_in_list "cloud-infrastructure" "$SKILL_LIST"; }; then
+    if [ "$HAS_CLOUD" = "true" ] &&
+        { [ $SKILL_LIST_IS_OVERRIDE -ne 0 ] || _is_in_list "cloud-infrastructure" "$SKILL_LIST"; }; then
         target_dir="$CLAUDE_DIR/skills/cloud-infrastructure"
         if ! _buildbound_needs_install "$target_dir"; then
             echo "    ✓ cloud-infrastructure (already installed)"
         else
             mkdir -p "$target_dir"
             {
-                command cat << 'CLOUD_HEADER'
+                command cat <<'CLOUD_HEADER'
 ---
 description: "Cloud infrastructure tools available in this container"
 ---
@@ -495,7 +495,7 @@ CLOUD_HEADER
                 echo "- Use least-privilege IAM roles and service accounts"
                 echo "- Tag resources for cost tracking and ownership"
                 echo "- Use separate environments (dev, staging, production)"
-            } > "$target_dir/SKILL.md"
+            } >"$target_dir/SKILL.md"
             echo "    ✓ cloud-infrastructure installed (dynamic)"
         fi
     fi
@@ -509,8 +509,8 @@ CLOUD_HEADER
 
     # Extra Agents (from CLAUDE_EXTRA_AGENTS - additive, supports _FILE)
     EXTRA_AGENTS_FILE="${CLAUDE_EXTRA_AGENTS_FILE:-${CLAUDE_EXTRA_AGENTS_FILE_DEFAULT:-}}"
-    if [ -n "$EXTRA_AGENTS_FILE" ] && [ -f "$EXTRA_AGENTS_FILE" ] && \
-       command jq -e 'type == "array"' "$EXTRA_AGENTS_FILE" >/dev/null 2>&1; then
+    if [ -n "$EXTRA_AGENTS_FILE" ] && [ -f "$EXTRA_AGENTS_FILE" ] &&
+        command jq -e 'type == "array"' "$EXTRA_AGENTS_FILE" >/dev/null 2>&1; then
         EXTRA_AGENTS=$(_file_json_to_csv "$(command cat "$EXTRA_AGENTS_FILE")")
     else
         EXTRA_AGENTS="${CLAUDE_EXTRA_AGENTS:-${CLAUDE_EXTRA_AGENTS_DEFAULT:-}}"
@@ -518,7 +518,7 @@ CLOUD_HEADER
     if [ -n "$EXTRA_AGENTS" ]; then
         echo ""
         echo "Extra agents (CLAUDE_EXTRA_AGENTS):"
-        IFS=',' read -ra EXTRA_AGENT_LIST <<< "$EXTRA_AGENTS"
+        IFS=',' read -ra EXTRA_AGENT_LIST <<<"$EXTRA_AGENTS"
         for agent_name in "${EXTRA_AGENT_LIST[@]}"; do
             agent_name=$(echo "$agent_name" | xargs)
             [ -z "$agent_name" ] && continue
@@ -793,7 +793,7 @@ elif is_claude_authenticated; then
 
     echo "Core plugins:"
     if [ -n "$PLUGIN_LIST" ]; then
-        IFS=',' read -ra CORE_PLUGINS <<< "$PLUGIN_LIST"
+        IFS=',' read -ra CORE_PLUGINS <<<"$PLUGIN_LIST"
         for plugin in "${CORE_PLUGINS[@]}"; do
             plugin=$(echo "$plugin" | xargs)
             [ -n "$plugin" ] && { install_plugin "$plugin" || true; }
@@ -818,8 +818,8 @@ elif is_claude_authenticated; then
     # Extra Plugins (From Environment Variable, supports _FILE)
     # CLAUDE_EXTRA_PLUGINS can be set at build time or runtime
     EXTRA_PLUGINS_FILE="${CLAUDE_EXTRA_PLUGINS_FILE:-${CLAUDE_EXTRA_PLUGINS_FILE_DEFAULT:-}}"
-    if [ -n "$EXTRA_PLUGINS_FILE" ] && [ -f "$EXTRA_PLUGINS_FILE" ] && \
-       command jq -e 'type == "array"' "$EXTRA_PLUGINS_FILE" >/dev/null 2>&1; then
+    if [ -n "$EXTRA_PLUGINS_FILE" ] && [ -f "$EXTRA_PLUGINS_FILE" ] &&
+        command jq -e 'type == "array"' "$EXTRA_PLUGINS_FILE" >/dev/null 2>&1; then
         EXTRA_PLUGINS_TO_INSTALL=$(_file_json_to_csv "$(command cat "$EXTRA_PLUGINS_FILE")")
     else
         EXTRA_PLUGINS_TO_INSTALL="${CLAUDE_EXTRA_PLUGINS:-${CLAUDE_EXTRA_PLUGINS_DEFAULT:-}}"
@@ -827,9 +827,9 @@ elif is_claude_authenticated; then
     if [ -n "$EXTRA_PLUGINS_TO_INSTALL" ]; then
         echo ""
         echo "Extra plugins (CLAUDE_EXTRA_PLUGINS):"
-        IFS=',' read -ra EXTRA_PLUGINS <<< "$EXTRA_PLUGINS_TO_INSTALL"
+        IFS=',' read -ra EXTRA_PLUGINS <<<"$EXTRA_PLUGINS_TO_INSTALL"
         for plugin in "${EXTRA_PLUGINS[@]}"; do
-            plugin=$(echo "$plugin" | xargs)  # Trim whitespace
+            plugin=$(echo "$plugin" | xargs) # Trim whitespace
             [ -n "$plugin" ] && { install_plugin "$plugin" || true; }
         done
     fi
@@ -896,9 +896,21 @@ add_mcp_server() {
     shift
     local args=("$@")
 
-    if has_mcp_server "$server_name"; then
-        echo "    ✓ $server_name (already configured)"
-        return 0
+    local list_output migrated=false
+    list_output=$(claude mcp list 2>/dev/null) || list_output=""
+    if _match_mcp_server_in_list "$server_name" "$list_output"; then
+        # #1870: re-add a credentialed server configured before it was wrapped
+        # in with-op-secrets (its `${VAR}` would now resolve to empty).
+        if declare -f mcp_registry_entry_is_stale >/dev/null &&
+            mcp_registry_entry_is_stale "${args[*]}" \
+                "$(echo "$list_output" | command grep -E "^${server_name}:" | command head -n1)" &&
+            claude mcp remove -s user "$server_name" >/dev/null 2>&1; then
+            echo "  - Migrating $server_name to point-of-use secrets (#1870)..."
+            migrated=true
+        else
+            echo "    ✓ $server_name (already configured)"
+            return 0
+        fi
     fi
 
     echo "  - Adding $server_name..."
@@ -913,6 +925,13 @@ add_mcp_server() {
             return 0
         fi
         echo "    ⚠ Failed to add $server_name"
+        if [ "$migrated" = "true" ]; then
+            # The legacy entry is already removed (`claude mcp add` refuses an
+            # existing name, so it cannot be added first); it was unusable
+            # anyway once shells stopped exporting its secret. Say so loudly.
+            echo "    ⚠ $server_name: legacy entry was removed for migration and the re-add failed;"
+            echo "      it is now NOT configured — re-run claude-setup to restore it"
+        fi
         echo "$output" | command sed 's/^/      /' | command head -3
         return 1
     fi
@@ -930,13 +949,13 @@ inject_mcp_headers() {
 
     # Ensure config file exists with valid JSON
     if [ ! -f "$config_file" ]; then
-        echo '{}' > "$config_file"
+        echo '{}' >"$config_file"
     fi
 
     # Parse pipe-delimited headers and inject via jq
-    IFS='|' read -ra HEADER_PAIRS <<< "$headers_str"
+    IFS='|' read -ra HEADER_PAIRS <<<"$headers_str"
     for header_pair in "${HEADER_PAIRS[@]}"; do
-        header_pair=$(echo "$header_pair" | xargs)  # Trim whitespace
+        header_pair=$(echo "$header_pair" | xargs) # Trim whitespace
         [ -z "$header_pair" ] && continue
 
         # Split on first colon only (value may contain colons)
@@ -951,7 +970,7 @@ inject_mcp_headers() {
         tmp_file=$(mktemp)
         if jq --arg name "$server_name" --arg key "$header_key" --arg val "$header_value" \
             '.mcpServers[$name].headers[$key] = $val' \
-            "$config_file" > "$tmp_file" 2>/dev/null; then
+            "$config_file" >"$tmp_file" 2>/dev/null; then
             mv "$tmp_file" "$config_file"
         else
             rm -f "$tmp_file"
@@ -969,7 +988,7 @@ inject_mcp_auth_header() {
 
     # Ensure config file exists with valid JSON
     if [ ! -f "$config_file" ]; then
-        echo '{}' > "$config_file"
+        echo '{}' >"$config_file"
     fi
 
     # Skip if Authorization header already exists
@@ -984,7 +1003,7 @@ inject_mcp_auth_header() {
     tmp_file=$(mktemp)
     if jq --arg name "$server_name" \
         '.mcpServers[$name].headers.Authorization = "Bearer ${ANTHROPIC_AUTH_TOKEN}"' \
-        "$config_file" > "$tmp_file" 2>/dev/null; then
+        "$config_file" >"$tmp_file" 2>/dev/null; then
         mv "$tmp_file" "$config_file"
         echo "    ✓ Auto-injected Authorization header for $server_name"
     else
@@ -1050,7 +1069,7 @@ configure_mcp_from_json_object() {
                 tmp_file=$(mktemp)
                 if command jq --arg name "$name" --arg key "$key" --arg val "$val" \
                     '.mcpServers[$name].headers[$key] = $val' \
-                    ~/.claude.json > "$tmp_file" 2>/dev/null; then
+                    ~/.claude.json >"$tmp_file" 2>/dev/null; then
                     mv "$tmp_file" ~/.claude.json
                 else
                     rm -f "$tmp_file"
@@ -1058,15 +1077,15 @@ configure_mcp_from_json_object() {
                 [[ "${key,,}" == "authorization" ]] && has_auth=true
             done < <(echo "$headers_json" | command jq -r 'to_entries[] | [.key, .value] | @tsv')
 
-            if [ "$has_auth" = "false" ] && \
-               [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] && \
-               { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+            if [ "$has_auth" = "false" ] &&
+                [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
+                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
                 inject_mcp_auth_header "$name"
             fi
         else
             # No explicit headers — auto-inject auth if available
-            if [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] && \
-               { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+            if [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
+                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
                 inject_mcp_auth_header "$name"
             fi
         fi
@@ -1130,9 +1149,9 @@ configure_mcp_list() {
     fi
 
     local required_env_vars=""
-    IFS=',' read -ra MCP_ITEMS <<< "$mcp_list"
+    IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
-        mcp_entry=$(echo "$mcp_entry" | xargs)  # Trim whitespace
+        mcp_entry=$(echo "$mcp_entry" | xargs) # Trim whitespace
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
@@ -1180,9 +1199,9 @@ configure_mcp_list() {
             # - No explicit Authorization header was provided
             # - CLAUDE_MCP_AUTO_AUTH is not disabled (default: true)
             # - ANTHROPIC_AUTH_TOKEN is available (env or secure file)
-            if [ "$has_explicit_auth" = "false" ] && \
-               [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] && \
-               { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+            if [ "$has_explicit_auth" = "false" ] &&
+                [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
+                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
                 inject_mcp_auth_header "$http_name"
             fi
             continue
@@ -1271,7 +1290,7 @@ if [ "$RESOLVED_FROM" = "file" ]; then
 else
     MCP_LIST="$MCP_RESULT"
     if [ -n "$MCP_LIST" ]; then
-        IFS=',' read -ra DEFAULT_MCP_ITEMS <<< "$MCP_LIST"
+        IFS=',' read -ra DEFAULT_MCP_ITEMS <<<"$MCP_LIST"
         for mcp_item in "${DEFAULT_MCP_ITEMS[@]}"; do
             mcp_item=$(echo "$mcp_item" | xargs)
             [ -n "$mcp_item" ] && _install_default_mcp "$mcp_item"
@@ -1290,14 +1309,13 @@ echo ""
 # Unknown names are passed through as npx -y <package>.
 # Supports _FILE for JSON config
 EXTRA_MCPS_FILE="${CLAUDE_EXTRA_MCPS_FILE:-${CLAUDE_EXTRA_MCPS_FILE_DEFAULT:-}}"
-if [ -n "$EXTRA_MCPS_FILE" ] && [ -f "$EXTRA_MCPS_FILE" ] && \
-   command jq -e 'type == "array"' "$EXTRA_MCPS_FILE" >/dev/null 2>&1; then
+if [ -n "$EXTRA_MCPS_FILE" ] && [ -f "$EXTRA_MCPS_FILE" ] &&
+    command jq -e 'type == "array"' "$EXTRA_MCPS_FILE" >/dev/null 2>&1; then
     EXTRA_MCPS_TO_CONFIGURE=$(command cat "$EXTRA_MCPS_FILE")
 else
     EXTRA_MCPS_TO_CONFIGURE="${CLAUDE_EXTRA_MCPS:-${CLAUDE_EXTRA_MCPS_DEFAULT:-}}"
 fi
 configure_mcp_list "$EXTRA_MCPS_TO_CONFIGURE" "Extra MCP servers (CLAUDE_EXTRA_MCPS)"
-
 
 # ============================================================================
 # Auto-detect GitHub/GitLab MCP from git remotes
@@ -1330,7 +1348,9 @@ if [ "${CLAUDE_AUTO_DETECT_MCPS:-true}" != "false" ] && [ -f "$MCP_REGISTRY" ]; 
     done < <(find /workspace -maxdepth 4 -name .git -type d 2>/dev/null)
 
     if [ "$DETECTED_GITHUB" = "true" ]; then
-        if [ -n "${GITHUB_TOKEN:-}" ]; then
+        # OP_GITHUB_TOKEN_REF counts too: shells no longer export the resolved
+        # value (#1870); the github MCP fetches it via with-op-secrets.
+        if [ -n "${GITHUB_TOKEN:-}" ] || [ -n "${OP_GITHUB_TOKEN_REF:-}" ]; then
             echo "Auto-detected GitHub remote with GITHUB_TOKEN set"
             add_args=$(mcp_registry_get_add_args "github")
             eval "add_args_array=($add_args)"
@@ -1341,7 +1361,7 @@ if [ "${CLAUDE_AUTO_DETECT_MCPS:-true}" != "false" ] && [ -f "$MCP_REGISTRY" ]; 
     fi
 
     if [ "$DETECTED_GITLAB" = "true" ]; then
-        if [ -n "${GITLAB_TOKEN:-}" ]; then
+        if [ -n "${GITLAB_TOKEN:-}" ] || [ -n "${OP_GITLAB_TOKEN_REF:-}" ]; then
             echo "Auto-detected GitLab remote with GITLAB_TOKEN set"
             add_args=$(mcp_registry_get_add_args "gitlab")
             eval "add_args_array=($add_args)"

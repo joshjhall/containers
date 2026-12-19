@@ -5,8 +5,13 @@
 # secrets are available for background processes and non-interactive shells.
 #
 # Convention:
-#   OP_<NAME>_REF=op://vault/item/field       →  exports <NAME>=<secret_value>
-#   OP_<NAME>_FILE_REF=op://vault/item/file   →  writes to /dev/shm, exports <NAME>=<path>
+#   OP_<NAME>_REF=op://vault/item/field       →  <NAME>=<secret_value> in the cache
+#   OP_<NAME>_FILE_REF=op://vault/item/file   →  writes to /dev/shm, <NAME>=<path>
+#
+# Results land in the 0600 cache /dev/shm/op-secrets-cache (this script runs as
+# a child of the entrypoint, so its own exports go nowhere). Shells load only
+# the cache's non-secret entries (#1870); consumers read secret values at the
+# point of use via with-op-secrets or _wait-for-op-cache.
 #
 # Environment Variables:
 #   OP_SERVICE_ACCOUNT_TOKEN  - 1Password service account token. Optional since

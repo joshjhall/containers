@@ -121,28 +121,105 @@ test_add_args() {
     done
 }
 
-# Test: Servers requiring env vars have them documented in add_args
+# Test: Credentialed servers inject their secret at point of use (#1870):
+# the command is wrapped in with-op-secrets and no `-e 'VAR=${VAR}'` remains
+# (that form needed the secret exported in claude's env — the leak).
 test_env_vars_in_args() {
     source "$REGISTRY_FILE"
 
-    local args
-    args=$(mcp_registry_get_add_args "brave-search")
-    assert_contains "$args" "BRAVE_API_KEY" "brave-search args include env var"
+    local W="/usr/local/bin/with-op-secrets" server spec args
+    for pair in brave-search:BRAVE_API_KEY sentry:SENTRY_ACCESS_TOKEN \
+        perplexity:PERPLEXITY_API_KEY kagi:KAGI_API_KEY \
+        github:GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN \
+        gitlab:GITLAB_PERSONAL_ACCESS_TOKEN=GITLAB_TOKEN; do
+        server="${pair%%:*}"
+        spec="${pair#*:}"
+        args=$(mcp_registry_get_add_args "$server")
+        assert_contains "$args" "-t stdio $server -- $W $spec -- " \
+            "$server wraps its command with with-op-secrets $spec"
+        assert_not_contains "$args" "-e " "$server no longer passes -e \${VAR}"
+        assert_not_contains "$args" '${' "$server has no env-var expansion left"
+    done
+}
 
-    args=$(mcp_registry_get_add_args "sentry")
-    assert_contains "$args" "SENTRY_ACCESS_TOKEN" "sentry args include env var"
+# Test: the args split into the exact argv claude-setup hands to
+# `claude mcp add` (it evals them into an array).
+test_wrapped_args_split() {
+    source "$REGISTRY_FILE"
 
-    args=$(mcp_registry_get_add_args "perplexity")
-    assert_contains "$args" "PERPLEXITY_API_KEY" "perplexity args include env var"
-
+    local args add_args_array
     args=$(mcp_registry_get_add_args "kagi")
-    assert_contains "$args" "KAGI_API_KEY" "kagi args include env var"
+    eval "add_args_array=($args)"
+    assert_equals "-t|stdio|kagi|--|/usr/local/bin/with-op-secrets|KAGI_API_KEY|--|uvx|--python|3.13|kagimcp" \
+        "$(
+            IFS='|'
+            printf '%s' "${add_args_array[*]}"
+        )" \
+        "kagi args split into the expected argv"
+}
 
-    args=$(mcp_registry_get_add_args "github")
-    assert_contains "$args" "GITHUB_PERSONAL_ACCESS_TOKEN" "github args include env var"
+# Test: pre-#1870 configs are detected for migration; current ones, and
+# servers whose wanted args don't use the wrapper (custom/uncredentialed), are not.
+test_entry_is_stale() {
+    source "$REGISTRY_FILE"
 
-    args=$(mcp_registry_get_add_args "gitlab")
-    assert_contains "$args" "GITLAB_PERSONAL_ACCESS_TOKEN" "gitlab args include env var"
+    local kagi_args fetch_args
+    kagi_args=$(mcp_registry_get_add_args kagi)
+    fetch_args=$(mcp_registry_get_add_args fetch)
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: uvx --python 3.13 kagimcp - ✓ Connected"; then
+        pass_test "unwrapped kagi config is stale"
+    else
+        fail_test "unwrapped kagi config should be stale"
+    fi
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: /usr/local/bin/with-op-secrets KAGI_API_KEY -- uvx --python 3.13 kagimcp - ✓ Connected"; then
+        fail_test "wrapped kagi config should not be stale"
+    else
+        pass_test "wrapped kagi config is current"
+    fi
+    if mcp_registry_entry_is_stale "$fetch_args" "fetch: npx -y @modelcontextprotocol/server-fetch - ✓ Connected"; then
+        fail_test "uncredentialed entry should never be stale"
+    else
+        pass_test "uncredentialed entry is never stale"
+    fi
+    if mcp_registry_entry_is_stale "-t stdio kagi -- /opt/my-kagi" "kagi: /opt/my-kagi - ✓ Connected"; then
+        fail_test "custom server reusing a registry name should not be stale"
+    else
+        pass_test "custom server reusing a registry name is left alone"
+    fi
+    # The real migration path: claude-setup passes the REGISTRY args while the
+    # user has their own same-named server configured — it must not be churned.
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: /opt/my-kagi --token-file /x - ✓ Connected"; then
+        fail_test "user's custom same-named server should not be stale against registry args"
+    else
+        pass_test "user's custom same-named server is not stale against registry args"
+    fi
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: uvx --python 3.13 kagimcp --my-flag - ✓ Connected"; then
+        fail_test "customised registry command (extra flag) should not be stale"
+    else
+        pass_test "customised registry command (extra flag) is left alone"
+    fi
+    local github_args
+    github_args=$(mcp_registry_get_add_args github)
+    if mcp_registry_entry_is_stale "$github_args" "github: npx -y @modelcontextprotocol/server-github - ✓ Connected"; then
+        pass_test "unwrapped registry github config is stale"
+    else
+        fail_test "unwrapped registry github config should be stale"
+    fi
+    if mcp_registry_entry_is_stale "$github_args" "github: https://api.githubcopilot.com/mcp/ (HTTP) - ✓ Connected"; then
+        fail_test "user's HTTP github server should not be stale"
+    else
+        pass_test "user's HTTP github server is left alone"
+    fi
+    if mcp_registry_entry_is_stale "with-op-secrets X" "x: some-cmd - ✓ Connected"; then
+        fail_test "wrapped args without a -- separator should not be stale"
+    else
+        pass_test "wrapped args without a -- separator are not stale"
+    fi
+    if mcp_registry_entry_is_stale "$kagi_args" ""; then
+        fail_test "empty configured line should not be stale"
+    else
+        pass_test "empty configured line is not stale"
+    fi
 }
 
 # Test: Servers without required env vars have clean args
@@ -315,7 +392,9 @@ run_test test_registry_file_exists "Registry file exists and is executable"
 run_test test_npm_packages "All registered servers return npm packages"
 run_test test_npm_package_values "Specific npm package mappings are correct"
 run_test test_add_args "All registered servers return add args with correct structure"
-run_test test_env_vars_in_args "Servers with env vars include them in args"
+run_test test_env_vars_in_args "Credentialed servers wrap their command with with-op-secrets (#1870)"
+run_test test_wrapped_args_split "Wrapped args split into the expected argv"
+run_test test_entry_is_stale "Pre-#1870 configs are detected as stale"
 run_test test_no_env_vars_when_not_needed "Servers without env vars have clean args"
 run_test test_env_docs "Environment docs return correct values"
 run_test test_unknown_server_rejected "Unknown server names are rejected"

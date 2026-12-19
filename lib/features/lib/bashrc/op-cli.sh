@@ -17,14 +17,14 @@ export OP_BIOMETRIC_UNLOCK_ENABLED=true
 # ----------------------------------------------------------------------------
 # Automatic Secret Loading from 1Password (OP_*_REF / OP_*_FILE_REF)
 # ----------------------------------------------------------------------------
-# Scans the environment for variables matching OP_<NAME>_REF and populates
-# <NAME> from 1Password. Also handles OP_<NAME>_FILE_REF for file-based
+# Scans the environment for variables matching OP_<NAME>_REF and resolves
+# <NAME> from 1Password into the secrets cache. Also handles OP_<NAME>_FILE_REF for file-based
 # secrets (content written to /dev/shm, env var set to the file path).
 # Requires an authenticated op: OP_SERVICE_ACCOUNT_TOKEN, Connect, or an
 # external credential provider (#1711; see op-usable.sh).
 #
 # Convention:
-#   OP_<NAME>_REF=op://vault/item/field       →  exports <NAME>=<secret_value>
+#   OP_<NAME>_REF=op://vault/item/field       →  <NAME>=<secret_value> (cache only)
 #   OP_<NAME>_FILE_REF=op://vault/item/file   →  writes to /dev/shm, exports <NAME>=<path>
 #
 # Examples:
@@ -36,6 +36,11 @@ export OP_BIOMETRIC_UNLOCK_ENABLED=true
 #
 # - Direct env var always wins (if <NAME> is already set, OP ref is skipped)
 # - Fails silently if OP is unavailable or unauthenticated
+# - Resolved OP_*_REF secret VALUES are written to the 0600 cache but NOT
+#   exported into the shell (#1870): editor env probes (Zed / devcontainers CLI
+#   userEnvProbe) copy the shell's env onto host-visible `docker exec -e`
+#   argv. Consumers read them at point of use (with-op-secrets). Set
+#   OP_SECRETS_EXPORT=true to restore the legacy export.
 # ----------------------------------------------------------------------------
 _OP_SECRETS_CACHE="/dev/shm/op-secrets-cache"
 
@@ -45,6 +50,18 @@ if [ -f /opt/container-runtime/lib/op-usable.sh ]; then
     . /opt/container-runtime/lib/op-usable.sh
     credential_env_load
 fi
+
+# Safe cache loader: exports only the non-secret entries (#1870).
+if [ -f /opt/container-runtime/lib/op-secrets-cache.sh ]; then
+    . /opt/container-runtime/lib/op-secrets-cache.sh
+fi
+
+# Load the cache into this shell without exporting secret values.
+_op_load_cache() {
+    if declare -f op_secrets_cache_load >/dev/null 2>&1; then
+        op_secrets_cache_load "$_OP_SECRETS_CACHE"
+    fi
+}
 
 # True when op can read secrets: service account token (fast path), Connect,
 # or an externally authenticated op (bounded `op whoami`, see op-usable.sh).
@@ -66,7 +83,7 @@ _op_load_secrets() {
     # never pays an `op whoami` probe when 45-op-secrets already resolved
     # everything; the cache only exists if an authenticated op wrote it.
     if [ -f "$_OP_SECRETS_CACHE" ] && [ -O "$_OP_SECRETS_CACHE" ]; then
-        . "$_OP_SECRETS_CACHE"
+        _op_load_cache
         eval "$_old_xtrace"
         return 0
     fi
@@ -131,7 +148,7 @@ _op_load_secrets() {
         [ -z "$_ref_value" ] && continue
         _result_file="${_op_tmp_dir}/fileref_${_target_var}_${_ref_value##*/}"
         if [ -s "$_result_file" ]; then
-            _file_name=$(echo "$_target_var" | tr '[:upper:]_' '[:lower:]-')
+            _file_name=$(echo "$_target_var" | command tr '[:upper:]_' '[:lower:]-')
             _uri_field="${_ref_value##*/}"
             case "$_uri_field" in
                 *.*) _file_ext=".${_uri_field##*.}" ;;
@@ -250,11 +267,16 @@ fi
 # ----------------------------------------------------------------------------
 # Interactive shell: load secrets synchronously, define aliases & helpers
 # ----------------------------------------------------------------------------
-_op_load_secrets
-_op_resolve_git_identity
-if [ ! -f "$_OP_SECRETS_CACHE" ]; then
-    _op_write_cache
-fi
+# Resolution runs in a subshell so resolved values never land in this shell's
+# environment; only the cache's non-secret entries are loaded afterwards (#1870).
+(
+    _op_load_secrets
+    _op_resolve_git_identity
+    if [ ! -f "$_OP_SECRETS_CACHE" ]; then
+        _op_write_cache
+    fi
+)
+_op_load_cache
 
 # ----------------------------------------------------------------------------
 # 1Password Aliases
