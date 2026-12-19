@@ -223,8 +223,9 @@ test_cache_get_returns() {
 # xtrace setting must survive the call.
 test_xtrace_no_leak_and_restored() {
     local out
-    out=$(_lib 'set -x; op_secrets_cache_load "$CACHE"; op_secrets_cache_get KAGI_API_KEY "$CACHE" >/dev/null; set +x; [[ $- == *x* ]] && echo XTRACE_WAS_ON')
+    out=$(_lib 'set -x; op_secrets_cache_load "$CACHE"; op_secrets_cache_get KAGI_API_KEY "$CACHE" >/dev/null; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
     assert_not_contains "$out" "kagi-from-cache" "Default load + get: secret absent from xtrace"
+    assert_contains "$out" "XTRACE_RESTORED" "xtrace still on after load + get"
     out=$(_lib 'set -x; op_secrets_cache_load "$CACHE"; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
     assert_contains "$out" "XTRACE_RESTORED" "xtrace restored after load"
     out=$(_lib 'set -x; OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
