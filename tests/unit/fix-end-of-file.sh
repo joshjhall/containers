@@ -111,7 +111,13 @@ test_mode_preserved() {
 
 # A read-only original must not block the temp-file write: a clean one
 # stays exit 0 (not the "fixed" 1), a dirty one is fixed and stays 0444.
+# Root ignores permission bits, so these can't catch a chmod-before-write
+# regression there; skip rather than pass for the wrong reason.
 test_readonly_clean_file_passes() {
+    if [ "$(command id -u)" = "0" ]; then
+        skip_test "root ignores 0444; read-only behaviour is untestable"
+        return 0
+    fi
     local d rc=0 out
     d=$(new_dir roclean)
     printf 'a\n' >"$d/ro.txt"
@@ -123,6 +129,10 @@ test_readonly_clean_file_passes() {
 }
 
 test_readonly_dirty_file_is_fixed() {
+    if [ "$(command id -u)" = "0" ]; then
+        skip_test "root ignores 0444; read-only behaviour is untestable"
+        return 0
+    fi
     local d rc=0 out
     d=$(new_dir rodirty)
     printf 'a' >"$d/ro.txt"
