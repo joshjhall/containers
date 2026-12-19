@@ -62,14 +62,16 @@ op_secrets_cache_load() {
         return 0
     fi
 
-    # Allowlist: git identity plus every FILE_REF target (a /dev/shm path, not
-    # the secret itself). FILE_REF names come from the caller's env, so an
-    # OP_<NAME>_REF secret can never be promoted by naming collisions.
-    local _names="GIT_USER_NAME GIT_USER_EMAIL" _ref_var _n _pair
+    # Allowlist: git identity plus every FILE_REF target. A FILE_REF target's
+    # cached value is a /dev/shm path, not the secret itself — but if a user
+    # sets both OP_FOO_REF and OP_FOO_FILE_REF, the cache's FOO may hold the
+    # string secret. So a FILE_REF-derived name is exported ONLY when its value
+    # is a /dev/shm/ path; anything else is treated as a secret and withheld.
+    local _names="GIT_USER_NAME GIT_USER_EMAIL" _file_names="" _ref_var _n _pair
     for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
         _n="${_ref_var#OP_}"
         _n="${_n%_FILE_REF}"
-        [ -n "$_n" ] && _names="$_names $_n"
+        [ -n "$_n" ] && _file_names="$_file_names $_n"
     done
 
     while IFS= read -r -d '' _pair; do
@@ -81,6 +83,11 @@ op_secrets_cache_load() {
         . "$_cache" 2>/dev/null
         for _n in $_names; do
             [ -n "${!_n:-}" ] && printf '%s=%s\0' "$_n" "${!_n}"
+        done
+        for _n in $_file_names; do
+            case "${!_n:-}" in
+                /dev/shm/*) printf '%s=%s\0' "$_n" "${!_n}" ;;
+            esac
         done
     )
 

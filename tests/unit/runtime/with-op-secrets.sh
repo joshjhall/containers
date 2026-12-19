@@ -150,11 +150,18 @@ test_foreign_cache_ignored() {
         skip_test "running as root: every file passes -O"
         return
     fi
-    command rm -f "$CACHE_FILE"
-    command ln -s /etc/passwd "$CACHE_FILE"
-    assert_equals "root=<unset>|" \
-        "$(_run "$LAUNCHER_SRC" -- root -- bash -c "$_PRINT" _ root)" \
-        "Cache not owned by the user is never sourced"
+    # /etc/os-release is root-owned AND shell-sourceable (it sets ID=...), so
+    # without the -O guard the launcher WOULD inject ID — the assertion
+    # discriminates (mutation-checked against a copy without `[ -O ]`).
+    if [ ! -O /etc/os-release ] && command grep -q '^ID=' /etc/os-release 2>/dev/null; then
+        command rm -f "$CACHE_FILE"
+        command ln -s /etc/os-release "$CACHE_FILE"
+        assert_equals "ID=<unset>|" \
+            "$(_run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "Cache not owned by the user is never sourced"
+    else
+        skip_test "no foreign-owned sourceable /etc/os-release on this host"
+    fi
 }
 
 test_usage_errors() {
@@ -166,6 +173,30 @@ test_usage_errors() {
     out=$(_run "$LAUNCHER_SRC" -- 'BAD-NAME' -- true) || rc=$?
     assert_equals "2" "$rc" "Invalid name → exit 2"
     assert_contains "$out" "invalid spec 'BAD-NAME'" "Invalid spec named"
+    local spec
+    for spec in 'FOO=' '=BAR' '1X'; do
+        rc=0
+        out=$(_run "$LAUNCHER_SRC" -- "$spec" -- true) || rc=$?
+        assert_equals "2" "$rc" "Malformed spec '$spec' → exit 2"
+        assert_contains "$out" "invalid spec '$spec'" "Malformed spec '$spec' named"
+    done
+    rc=0
+    out=$(_run "$LAUNCHER_SRC" -- --help) || rc=$?
+    assert_equals "2" "$rc" "--help → exit 2"
+    assert_contains "$out" "Usage: with-op-secrets" "--help prints usage"
+}
+
+# The launcher execs the command, so its exit status must pass through, and
+# running the launcher itself under `bash -x` must not trace a secret.
+test_exit_status_and_xtrace() {
+    local rc=0
+    _run "$LAUNCHER_SRC" -- KAGI_API_KEY -- bash -c 'exit 7' >/dev/null || rc=$?
+    assert_equals "7" "$rc" "Command exit status passes through"
+    local trace
+    trace=$(command env -i BASH_ENV= PATH="/usr/bin:/bin" \
+        OP_SECRETS_CACHE_FILE="$CACHE_FILE" OP_SECRETS_CACHE_LIB="$LIB_SRC" \
+        bash -x "$LAUNCHER_SRC" KAGI_API_KEY -- true 2>&1)
+    assert_not_contains "$trace" "kagi-from-cache" "bash -x launcher: secret absent from trace"
 }
 
 # --- Library-level: op_secrets_cache_get / op_secrets_cache_load -------------
@@ -209,6 +240,7 @@ run_test_with_setup test_only_requested_names_leak "Only requested names reach t
 run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
 run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored"
 run_test_with_setup test_usage_errors "Usage errors exit 2"
+run_test_with_setup test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
 run_test_with_setup test_cache_get_returns "op_secrets_cache_get return codes + verbatim value"
 run_test_with_setup test_xtrace_no_leak_and_restored "No secret in xtrace; xtrace restored (mutation-checked)"
 
