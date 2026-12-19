@@ -135,7 +135,7 @@ test_readonly_dirty_file_is_fixed() {
 }
 
 # If the final rename fails, the original must be untouched, the failure
-# must surface as a non-0/1 exit (not read as "fixed"), and the EXIT trap
+# must surface as exit 2 (never the "fixed" 1), and the EXIT trap
 # must still remove the temp file. The failing `mv` is a PATH stub, which
 # also proves the hook resolves coreutils through PATH rather than a
 # hardcoded /usr/bin path (#1879). BASH_ENV is dropped because the
@@ -144,11 +144,11 @@ test_failed_rename_keeps_original() {
     local d stub rc=0 out
     d=$(new_dir failmv)
     stub=$(new_dir failmv-stub)
-    printf '#!/bin/sh\nexit 7\n' >"$stub/mv"
+    printf '#!/bin/sh\nexit 1\n' >"$stub/mv"
     command chmod +x "$stub/mv"
     printf 'a' >"$d/keep.txt"
     out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
-    assert_equals "7" "$rc" "a failed rename must exit with mv's status, not 1"
+    assert_equals "2" "$rc" "a failed rename (mv exit 1) must exit 2, not the \"fixed\" 1"
     assert_equals "ax" "$(content_of "$d/keep.txt")" \
         "a failed rename must leave the original untouched"
     assert_not_contains "$out" "Fixed:" "a failed rename must not report a fix"
@@ -203,6 +203,22 @@ STUB
     assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
+# If no stat form can read the mode, chmod gets an empty mode and fails.
+# That must be exit 2 with the original untouched and no temp file left.
+test_unreadable_mode_is_an_error() {
+    local d stub rc=0 out
+    d=$(new_dir nostat)
+    stub=$(new_dir nostat-stub)
+    printf '#!/bin/sh\nexit 1\n' >"$stub/stat"
+    command chmod +x "$stub/stat"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "an unreadable mode must exit 2, not the \"fixed\" 1"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_not_contains "$out" "Fixed:" "a failed mode copy must not report a fix"
+    assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
+}
+
 # The root cause: absolute coreutils paths that don't exist on macOS.
 test_no_hardcoded_coreutils_paths() {
     local hits
@@ -222,6 +238,7 @@ run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
 run_test test_symlink_target_untouched "symlink target is not written through"
 run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
+run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps original"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
 generate_report

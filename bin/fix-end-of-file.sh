@@ -10,7 +10,12 @@
 # (#1879).
 set -euo pipefail
 
+# Exit contract (lefthook and auto-patch.yml): 0 = clean, 1 = fixed, any
+# other status = error. A failing command under `set -e` usually exits 1,
+# which would read as "fixed", so map every internal failure to 2. The
+# EXIT trap still runs afterwards and removes a half-made temp file.
 tmpfile=""
+trap 'exit 2' ERR
 trap '[ -n "$tmpfile" ] && command rm -f "$tmpfile"' EXIT
 
 fixed=0
