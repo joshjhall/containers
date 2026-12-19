@@ -582,28 +582,25 @@ test_writable_sibling_script_refused() {
 }
 
 # A symlink inode is always 0777 on Linux, so the gate must judge the TARGET:
-# a link to a world-writable file outside the dir is refused.
+# a link to a world-writable file is refused. The link is relative and in-tree
+# so it passes the #1045 containment rule — only the owner/mode scan can refuse
+# it (an out-of-tree target would be refused on its link text alone).
 test_symlink_to_writable_target_refused() {
     setup
-    local d="$TEST_DIR/symlinked" target="$TEST_DIR/outside-config.sh" rc=0 err
-    command mkdir -p "$d"
-    command chmod 0755 "$d"
-    command touch "$target"
-    command chmod 0666 "$target"
-    command ln -s "$target" "$d/config.sh"
+    local d="$TEST_DIR/symlinked" rc=0 err
+    command mkdir -p "$d/lib"
+    command chmod 0755 "$d" "$d/lib"
+    command touch "$d/lib/real-config.sh"
+    command chmod 0666 "$d/lib/real-config.sh"
+    command ln -s lib/real-config.sh "$d/config.sh"
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
     assert_not_equals "0" "$rc" "config.sh symlinked to a writable file is refused"
     err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d" 2>&1 >/dev/null || true)"
     assert_contains "$err" "refusing $d" "stderr names the dir refused for its symlinked writable config.sh"
 
-    # ...while a link to a SAFE (0644, ours) IN-TREE target leaves the dir
+    # ...while the same link to a SAFE (0644, ours) target leaves the dir
     # trusted — judging the target must not mean refusing every symlink.
-    command rm -f "$d/config.sh"
-    command mkdir -p "$d/lib"
-    command chmod 0755 "$d/lib"
-    command touch "$d/lib/real-config.sh"
     command chmod 0644 "$d/lib/real-config.sh"
-    command ln -s lib/real-config.sh "$d/config.sh"
     local got
     got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
     assert_equals "$d" "$got" "config.sh symlinked to a safe in-tree file is still trusted"
@@ -697,7 +694,10 @@ test_symlink_escaping_dir_refused() {
     assert_not_equals "0" "$rc" "an escaping link at depth 3 is refused"
     assert_refusing "$d" "escaping link at depth 3"
 
-    # A link loop fails closed rather than hanging or passing.
+    # A link loop fails closed rather than hanging or passing. Both links pass
+    # the lexical rule (relative, no `..`), and symlinks_contained never
+    # resolves a link so it cannot spin — the refusal comes from the `find -L`
+    # entry scan erroring on the loop.
     command rm -rf "$d/sub"
     command ln -s loop-b.sh "$d/loop-a.sh"
     command ln -s loop-a.sh "$d/loop-b.sh"
@@ -718,12 +718,13 @@ test_symlink_escaping_dir_refused() {
 }
 
 # A dangling link can't be judged by its target, so `find -L` reports the link
-# inode itself (0777) and the dir is refused: the gate fails closed.
+# inode itself (0777) and the dir is refused: the gate fails closed. The link is
+# relative so the #1045 containment rule passes it — only the -L scan refuses.
 test_dangling_symlink_refused() {
     setup
     local d="$TEST_DIR/dangling" rc=0
     make_scripts_dir "$d"
-    command ln -s "$TEST_DIR/does-not-exist" "$d/golem-status.sh"
+    command ln -s does-not-exist "$d/golem-status.sh"
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
     assert_not_equals "0" "$rc" "a dangling symlink inside the dir fails closed"
     assert_refusing "$d" "dangling symlink"
