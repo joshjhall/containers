@@ -576,6 +576,49 @@ ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
         "a revision without CRAN's ~<codename>cran. suffix fails"
 }
 
+test_all_cran_suffix_must_end_version() {
+    # ~<codename>cran.<N> must end the version, optionally followed by a
+    # binNMU +b<N>; any other trailing text is not a CRAN-published form (#1854)
+    local core='ii |r-base-core|4.5.3-1~trixiecran.0'
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+local1" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+local1")" \
+        "trailing text after ~trixiecran.N fails"
+    assert_equals "pass" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+b1")" \
+        "a binNMU +bN after ~trixiecran.N passes"
+    assert_equals "pass" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.12")" \
+        "a multi-digit CRAN build number passes"
+    assert_equals "fail:r-cran-mass 7.3~trixiecran.0-1" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3~trixiecran.0-1")" \
+        "the marker mid-version, not ending it, fails"
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran." \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.")" \
+        "the marker without a build number fails"
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+b" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+b")" \
+        "a binNMU marker without a number fails"
+    assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+b1+b2" \
+        "$(_all_cran trixie "$core
+ii |r-cran-mass|7.3-65-1~trixiecran.0+b1+b2")" \
+        "stacked binNMU suffixes fail"
+    assert_equals "fail" \
+        "$(_all_cran 'tri.ie' "ii |r-base-core|4.5.3-1~trixiecran.0")" \
+        "a codename with regex metacharacters fails closed"
+    assert_equals "fail" \
+        "$(_all_cran 'trixie|bookworm' "ii |r-base-core|4.5.3-1~trixiecran.0")" \
+        "a codename with regex alternation fails closed"
+    assert_equals "fail" \
+        "$(_all_cran 'Trixie' "ii |r-base-core|4.5.3-1~Trixiecran.0")" \
+        "a codename with uppercase letters fails closed"
+}
+
 test_all_cran_requires_r_base_core() {
     # r.sh discards dpkg-query's exit status, so a partial listing whose rows
     # are all CRAN builds must still fail when r-base-core is not among the
@@ -643,5 +686,6 @@ run_test test_all_cran_checks_held_and_half_installed "CRAN origin: held / half-
 run_test test_all_cran_empty_fails "CRAN origin: empty input / codename fails closed"
 run_test test_all_cran_requires_r_base_core "CRAN origin: missing r-base-core row fails"
 run_test test_all_cran_suffix_not_substring_of_upstream "CRAN origin: suffix requires the tilde"
+run_test test_all_cran_suffix_must_end_version "CRAN origin: suffix must end the version (binNMU allowed)"
 
 generate_report

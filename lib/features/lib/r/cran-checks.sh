@@ -112,7 +112,11 @@ r_version_listed() {
 # r_packages_all_cran CODENAME — read `dpkg-query -W -f='${db:Status-Abbrev}|
 # ${Package}|${Version}\n'` on stdin and succeed only when every row whose
 # package files are on disk carries CRAN's Debian revision suffix
-# `~<CODENAME>cran.`, e.g. 1.3-32-1~trixiecran.0. That is any row whose second
+# `~<CODENAME>cran.<N>`, e.g. 1.3-32-1~trixiecran.0. The suffix must END the
+# version, optionally followed only by a binNMU `+b<N>`
+# (1.3-32-1~trixiecran.0+b1): CRAN publishes no other form, so trailing text
+# such as `~trixiecran.0+local1` (a local rebuild) or the marker appearing
+# mid-version fails closed (#1854). That is any row whose second
 # status letter (the actual state) is not `n` (not-installed) or `c`
 # (config-files only) — so held (`hi`) and half-installed or unconfigured
 # (`iH`, `iU`, `iF`) rows are checked, not skipped. Each offending row is
@@ -121,19 +125,23 @@ r_version_listed() {
 # deps with a plain `-1` revision, which sorts above CRAN's `-1~trixiecran.0`,
 # so without r.sh's apt origin pin they resolve from Debian main (#1834).
 # Fails closed: no installed rows at all (dpkg-query failed or matched
-# nothing) and an empty CODENAME both fail, printing nothing. An installed
-# `r-base-core` row is also required. r.sh discards dpkg-query's exit status,
+# nothing) and an empty CODENAME, or one that is not plain lowercase letters,
+# all fail, printing nothing. An installed `r-base-core` row is also
+# required. r.sh discards dpkg-query's exit status,
 # because dpkg-query exits 1 whenever any one pattern matches nothing, so a
 # partial listing of only CRAN rows would otherwise pass without the core
 # package ever being checked. When other installed rows are present but the
 # core row is not, "r-base-core <not installed>" is printed (#1853).
 r_packages_all_cran() {
     [ -n "$1" ] || return 1
-    command awk -F'|' -v suffix="~${1}cran." '
+    # CODENAME is spliced into an awk regex: anything but plain lowercase
+    # letters (every Debian codename) could widen the match, so fail closed.
+    case "$1" in *[!a-z]*) return 1 ;; esac
+    command awk -F'|' -v suffix="~${1}cran[.][0-9]+([+]b[0-9]+)?$" '
         substr($1, 2, 1) !~ /^[nc ]?$/ {
             seen++
             if ($2 == "r-base-core") core = 1
-            if (index($3, suffix) == 0) {print $2 " " $3; bad++}
+            if ($3 !~ suffix) {print $2 " " $3; bad++}
         }
         END {
             if (seen > 0 && !core) print "r-base-core <not installed>"
