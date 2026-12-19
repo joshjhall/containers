@@ -651,11 +651,64 @@ test_symlink_escaping_dir_refused() {
     assert_not_equals "0" "$rc" "a link to an out-of-tree directory is refused"
     assert_refusing "$d" "out-of-tree directory link"
 
-    # Guard against over-refusal: with the escaping link gone, the same dir —
-    # holding a chained in-tree link (a -> b -> real file) — is trusted.
+    # Containment is checked at EVERY hop, not just where the chain lands: a
+    # chain that leaves through a swappable link in a world-writable dir and
+    # comes back in-tree is refused...
     command rm -f "$d/lib"
+    command chmod 0777 "$shared"
     command touch "$d/real.sh"
     command chmod 0644 "$d/real.sh"
+    command ln -s "$d/real.sh" "$shared/hop"
+    command ln -s "$shared/hop" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a chain through an out-of-tree hop that lands in-tree is refused"
+    assert_refusing "$d" "chain through an out-of-tree hop"
+
+    # ...as is a target that detours through an out-of-tree dir link and `..`s
+    # back in (repointing that dir link changes where `..` lands)...
+    command rm -f "$d/golem-status.sh"
+    command mkdir -p "$d/sub"
+    command chmod 0755 "$d/sub"
+    command ln -s "$d/sub" "$shared/evil"
+    command ln -s "$shared/evil/../real.sh" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a target detouring out through a dir link and back via .. is refused"
+    assert_refusing "$d" "out-and-back .. detour"
+
+    # ...and an in-tree `..` link, deliberately: the rule is lexical (relative,
+    # no `..`) so that it holds hop by hop without resolving anything.
+    command rm -f "$d/golem-status.sh"
+    command ln -s ../real.sh "$d/sub/up.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "an in-tree link spelled with .. is refused"
+    assert_refusing "$d" "in-tree .. link"
+
+    # The scan reaches the deepest level examined (3): an escaping link there is
+    # refused too.
+    command rm -f "$d/sub/up.sh"
+    command mkdir -p "$d/sub/deeper"
+    command chmod 0755 "$d/sub/deeper"
+    command ln -s "$shared/hop" "$d/sub/deeper/escape.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "an escaping link at depth 3 is refused"
+    assert_refusing "$d" "escaping link at depth 3"
+
+    # A link loop fails closed rather than hanging or passing.
+    command rm -rf "$d/sub"
+    command ln -s loop-b.sh "$d/loop-a.sh"
+    command ln -s loop-a.sh "$d/loop-b.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a symlink loop fails closed"
+    assert_refusing "$d" "symlink loop"
+
+    # Guard against over-refusal: with the escaping links gone, the same dir —
+    # holding a chained in-tree link (a -> b -> real file) — is trusted.
+    command rm -f "$d/loop-a.sh" "$d/loop-b.sh"
     command ln -s real.sh "$d/b.sh"
     command ln -s ./b.sh "$d/a.sh"
     local got
