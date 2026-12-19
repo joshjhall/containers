@@ -193,6 +193,11 @@ test_entry_is_stale() {
     else
         pass_test "user's custom same-named server is not stale against registry args"
     fi
+    if mcp_registry_entry_is_stale "$kagi_args" "kagi: uvx --python 3.13 kagimcp --my-flag - ✓ Connected"; then
+        fail_test "customised registry command (extra flag) should not be stale"
+    else
+        pass_test "customised registry command (extra flag) is left alone"
+    fi
     local github_args
     github_args=$(mcp_registry_get_add_args github)
     if mcp_registry_entry_is_stale "$github_args" "github: npx -y @modelcontextprotocol/server-github - ✓ Connected"; then

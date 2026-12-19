@@ -219,8 +219,8 @@ mcp_registry_list() {
 #   (space-joined); <configured-line> is the server's line from
 #   `claude mcp list` ("name: command args - status").
 # Returns: 0 only when the wanted args use with-op-secrets AND the configured
-#          line is the registry's own legacy (unwrapped) command — i.e. it
-#          contains the server command that follows the wrapper's final `--`.
+#          line's command is exactly the registry's own legacy (unwrapped)
+#          command — the server command that follows the wrapper's final `--`.
 #          1 otherwise. A user's custom server that merely reuses a registry
 #          name runs a different command, so it is never removed.
 mcp_registry_entry_is_stale() {
@@ -235,8 +235,12 @@ mcp_registry_entry_is_stale() {
     # Registry server command = everything after the last " -- " separator.
     local server_cmd="${wanted##* -- }"
     [ -n "$server_cmd" ] && [ "$server_cmd" != "$wanted" ] || return 1
-    case "$line" in
-        *"$server_cmd"*) return 0 ;;
+    # Configured command = the line minus its "name: " prefix and its
+    # " - <status>" suffix. Require an EXACT match, so a user's customised
+    # entry (extra flags, other package) is never replaced.
+    local configured="${line#*: }"
+    case "$configured" in
+        "$server_cmd" | "$server_cmd - "*) return 0 ;;
     esac
     return 1
 }
