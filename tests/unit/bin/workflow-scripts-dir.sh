@@ -581,10 +581,12 @@ test_writable_sibling_script_refused() {
     teardown
 }
 
-# A symlink inode is always 0777 on Linux, so the gate must judge the TARGET:
-# a link to a world-writable file is refused. The link is relative and in-tree
-# so it passes the #1045 containment rule — only the owner/mode scan can refuse
-# it (an out-of-tree target would be refused on its link text alone).
+# A symlink inode is always 0777 on Linux, so the gate must judge the TARGET.
+# Since #1045 every allowed target is in-tree, so the writable file is also
+# reached directly by the entry scan; the refused half pins the user-visible
+# outcome (a link to a writable file never wins). The SAFE half is what
+# discriminates `find -L`: without it the 0777 link inode itself would be
+# refused, so dropping -L fails this test.
 test_symlink_to_writable_target_refused() {
     setup
     local d="$TEST_DIR/symlinked" rc=0 err
@@ -683,11 +685,28 @@ test_symlink_escaping_dir_refused() {
     assert_not_equals "0" "$rc" "an in-tree link spelled with .. is refused"
     assert_refusing "$d" "in-tree .. link"
 
-    # The scan reaches the deepest level examined (3): an escaping link there is
-    # refused too.
+    # A RELATIVE link whose `..` is not leading is refused too — each `..` arm
+    # of the lexical rule is pinned on its own: inner (`sub/../../x`, a real
+    # escape) and trailing (`sub/deeper/..`, in-tree and loop-free, so nothing
+    # but the trailing-`..` arm can refuse it).
     command rm -f "$d/sub/up.sh"
     command mkdir -p "$d/sub/deeper"
     command chmod 0755 "$d/sub/deeper"
+    command ln -s sub/../../shared-tmp/golem-status.sh "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a relative link escaping via an inner .. is refused"
+    assert_refusing "$d" "inner .. escape"
+    command rm -f "$d/golem-status.sh"
+    command ln -s sub/deeper/.. "$d/up"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link whose text ends in .. is refused"
+    assert_refusing "$d" "trailing .. link"
+    command rm -f "$d/up"
+
+    # The scan reaches the deepest level examined (3): an escaping link there is
+    # refused too.
     command ln -s "$shared/hop" "$d/sub/deeper/escape.sh"
     rc=0
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
