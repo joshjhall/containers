@@ -205,6 +205,11 @@ test_entry_is_stale() {
     else
         pass_test "user's HTTP github server is left alone"
     fi
+    if mcp_registry_entry_is_stale "with-op-secrets X" "x: some-cmd - ✓ Connected"; then
+        fail_test "wrapped args without a -- separator should not be stale"
+    else
+        pass_test "wrapped args without a -- separator are not stale"
+    fi
     if mcp_registry_entry_is_stale "$kagi_args" ""; then
         fail_test "empty configured line should not be stale"
     else

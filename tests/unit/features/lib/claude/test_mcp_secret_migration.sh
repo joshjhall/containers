@@ -30,6 +30,7 @@ setup() {
         printf '#!/bin/bash\n'
         printf 'echo "$*" >>"%s/claude.calls"\n' "$TEST_TEMP_DIR"
         printf '[ "$1 $2" = "mcp list" ] && command cat "%s/list"\n' "$TEST_TEMP_DIR"
+        printf '[ "$1 $2" = "mcp add" ] && [ -f "%s/add_fails" ] && { echo boom; exit 1; }\n' "$TEST_TEMP_DIR"
         printf 'exit 0\n'
     } >"$TEST_TEMP_DIR/bin/claude"
     command chmod +x "$TEST_TEMP_DIR/bin/claude"
@@ -130,6 +131,26 @@ test_forge_autodetect_gate() {
     assert_equals "" "$(_run_gate)" "Neither token nor ref: no forge MCP added"
 }
 
+# A migration whose re-add fails must say the server is now unconfigured,
+# not just "Failed to add" (the legacy entry is already gone).
+test_failed_readd_warns() {
+    local args add_args_array out
+    args=$(BASH_ENV='' bash -c '. "$1"; mcp_registry_get_add_args kagi' _ "$REGISTRY_SRC")
+    eval "add_args_array=($args)"
+    : >"$TEST_TEMP_DIR/add_fails"
+    printf '%s\n' "kagi: uvx --python 3.13 kagimcp - ✓ Connected" >"$TEST_TEMP_DIR/list"
+    out=$(BASH_ENV='' PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" bash -c '
+        . "$1"; . "$2"; shift 2
+        add_mcp_server "$@"' _ "$REGISTRY_SRC" "$FUNCS" kagi "${add_args_array[@]}" 2>&1 || true)
+    assert_contains "$out" "is now NOT configured" "Failed migration re-add is reported as unconfigured"
+    # A plain (non-migration) add failure must not claim a removal happened.
+    out=$(BASH_ENV='' PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" bash -c '
+        printf "" >"$3/list"; . "$1"; . "$2"; shift 3
+        add_mcp_server "$@"' _ "$REGISTRY_SRC" "$FUNCS" "$TEST_TEMP_DIR" fetch -t stdio fetch -- npx -y x 2>&1 || true)
+    assert_contains "$out" "Failed to add fetch" "Plain add failure still reported"
+    assert_not_contains "$out" "NOT configured" "Plain add failure does not claim a migration removal"
+}
+
 test_missing_entry_added() {
     assert_equals "mcp add -s user -t stdio fetch -- npx -y @modelcontextprotocol/server-fetch" \
         "$(_run_add "" "$FUNCS" fetch -t stdio fetch -- npx -y @modelcontextprotocol/server-fetch)" \
@@ -140,6 +161,7 @@ run_test_with_setup test_extraction_applies "add_mcp_server extracted from claud
 run_test_with_setup test_stale_entry_is_readded "Stale credentialed entry is re-added (mutation-checked)"
 run_test_with_setup test_current_entry_untouched "Current / custom entries untouched"
 run_test_with_setup test_missing_entry_added "Missing entry is added"
+run_test_with_setup test_failed_readd_warns "Failed migration re-add warns loudly"
 run_test_with_setup test_forge_autodetect_gate "Forge MCP auto-detect honours OP_*_TOKEN_REF"
 
 generate_report

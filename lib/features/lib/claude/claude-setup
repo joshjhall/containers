@@ -896,7 +896,7 @@ add_mcp_server() {
     shift
     local args=("$@")
 
-    local list_output
+    local list_output migrated=false
     list_output=$(claude mcp list 2>/dev/null) || list_output=""
     if _match_mcp_server_in_list "$server_name" "$list_output"; then
         # #1870: re-add a credentialed server configured before it was wrapped
@@ -906,6 +906,7 @@ add_mcp_server() {
                 "$(echo "$list_output" | command grep -E "^${server_name}:" | command head -n1)" &&
             claude mcp remove -s user "$server_name" >/dev/null 2>&1; then
             echo "  - Migrating $server_name to point-of-use secrets (#1870)..."
+            migrated=true
         else
             echo "    ✓ $server_name (already configured)"
             return 0
@@ -924,6 +925,13 @@ add_mcp_server() {
             return 0
         fi
         echo "    ⚠ Failed to add $server_name"
+        if [ "$migrated" = "true" ]; then
+            # The legacy entry is already removed (`claude mcp add` refuses an
+            # existing name, so it cannot be added first); it was unusable
+            # anyway once shells stopped exporting its secret. Say so loudly.
+            echo "    ⚠ $server_name: legacy entry was removed for migration and the re-add failed;"
+            echo "      it is now NOT configured — re-run claude-setup to restore it"
+        fi
         echo "$output" | command sed 's/^/      /' | command head -3
         return 1
     fi
