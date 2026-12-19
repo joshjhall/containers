@@ -159,6 +159,19 @@ test_foreign_cache_ignored() {
         assert_equals "ID=<unset>|" \
             "$(_run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
             "Cache not owned by the user is never sourced"
+        local m="$TEST_TEMP_DIR/lib-no-owner.sh" err
+        err=$(_mutant "$m" 's/ \&\& \[ -O "\$_cache" \]//' "$LIB_SRC") || {
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
+        local host_id
+        host_id=$(
+            . /etc/os-release 2>/dev/null
+            printf '%s' "${ID:-}"
+        )
+        assert_equals "ID=${host_id}|" \
+            "$(LIB_SRC="$m" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "Mutant (no -O guard) is caught: foreign cache sourced"
     else
         skip_test "no foreign-owned sourceable /etc/os-release on this host"
     fi
@@ -197,6 +210,16 @@ test_exit_status_and_xtrace() {
         OP_SECRETS_CACHE_FILE="$CACHE_FILE" OP_SECRETS_CACHE_LIB="$LIB_SRC" \
         bash -x "$LAUNCHER_SRC" KAGI_API_KEY -- true 2>&1)
     assert_not_contains "$trace" "kagi-from-cache" "bash -x launcher: secret absent from trace"
+    # Positive control: without the launcher's `set +x` the trace DOES carry it.
+    local m="$TEST_TEMP_DIR/launcher-xtrace.sh" err
+    err=$(_mutant "$m" '/^set +x$/d') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    trace=$(command env -i BASH_ENV= PATH="/usr/bin:/bin" \
+        OP_SECRETS_CACHE_FILE="$CACHE_FILE" OP_SECRETS_CACHE_LIB="$LIB_SRC" \
+        bash -x "$m" KAGI_API_KEY -- true 2>&1)
+    assert_contains "$trace" "kagi-from-cache" "Mutant (launcher keeps xtrace) is caught: secret traced"
 }
 
 # --- Library-level: op_secrets_cache_get / op_secrets_cache_load -------------
@@ -231,6 +254,14 @@ test_xtrace_no_leak_and_restored() {
     out=$(_lib 'set -x; OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; s=$-; set +x; case $s in *x*) echo XTRACE_RESTORED;; esac')
     assert_not_contains "$out" "kagi-from-cache" "Legacy export load: secret absent from xtrace"
     assert_contains "$out" "XTRACE_RESTORED" "xtrace restored after legacy load"
+    # Positive control: a lib without its `set +x` guards traces the secret.
+    local m="$TEST_TEMP_DIR/lib-xtrace.sh" err
+    err=$(_mutant "$m" '/^ *set +x$/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    out=$(LIB_SRC="$m" _lib 'set -x; OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; set +x')
+    assert_contains "$out" "kagi-from-cache" "Mutant (lib keeps xtrace) is caught: secret traced"
 }
 
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
