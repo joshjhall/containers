@@ -535,6 +535,12 @@ ii |r-cran-class|7.3-23-1")
     assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-cran-class 7.3-23-1
 rc=1" "$out" "the guard exits 1 naming the Debian main package"
 
+    # A partial listing — every row a CRAN build, but no r-base-core row —
+    # must fail even though dpkg-query's exit status is discarded (#1853)
+    out=$(_run_guard "$(command grep -v '|r-base-core|' <<<"$DPKG_ALL_CRAN")" 1)
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-base-core <not installed>
+rc=1" "$out" "the guard exits 1 when the r-base-core row is missing"
+
     # The stderr line keeps a trailing space (tr turns its newline into one),
     # spelled as ${sp} so no source line ends in whitespace
     local sp=' '
