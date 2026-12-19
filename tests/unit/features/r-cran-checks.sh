@@ -524,6 +524,7 @@ test_all_cran_wrong_codename_fails() {
         "trixie CRAN builds do not satisfy a bookworm check"
     assert_equals "pass" \
         "$(_all_cran bookworm 'ii |r-base-core|4.5.3-1~bookwormcran.0
+ii |r-recommended|4.5.3-1~bookwormcran.0
 ii |r-cran-mass|7.3-65-1~bookwormcran.0')" \
         "bookworm CRAN builds pass a bookworm check"
 }
@@ -550,6 +551,7 @@ ${state} |r-cran-class|7.3-23-1")" \
     done
     assert_equals "pass" \
         "$(_all_cran trixie 'ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-recommended|4.5.3-1~trixiecran.0
 hi |r-cran-mass|7.3-65-1~trixiecran.0')" \
         "a held CRAN build passes"
 }
@@ -572,6 +574,7 @@ test_all_cran_suffix_not_substring_of_upstream() {
     # mentions the codename is not a CRAN build
     assert_equals "fail:r-cran-mass 7.3-65-1+trixiecran.0" \
         "$(_all_cran trixie 'ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-recommended|4.5.3-1~trixiecran.0
 ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
         "a revision without CRAN's ~<codename>cran. suffix fails"
 }
@@ -579,7 +582,8 @@ ii |r-cran-mass|7.3-65-1+trixiecran.0')" \
 test_all_cran_suffix_must_end_version() {
     # ~<codename>cran.<N> must end the version, optionally followed by a
     # binNMU +b<N>; any other trailing text is not a CRAN-published form (#1854)
-    local core='ii |r-base-core|4.5.3-1~trixiecran.0'
+    local core='ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-recommended|4.5.3-1~trixiecran.0'
     assert_equals "fail:r-cran-mass 7.3-65-1~trixiecran.0+local1" \
         "$(_all_cran trixie "$core
 ii |r-cran-mass|7.3-65-1~trixiecran.0+local1")" \
@@ -642,6 +646,37 @@ ii |r-base-core-dbg|4.5.3-1~trixiecran.0")" \
         "a package whose name merely starts with r-base-core does not count"
 }
 
+test_all_cran_requires_r_recommended() {
+    # r-recommended pulls in the r-cran-* deps #1834 is about: a partial
+    # listing that keeps a CRAN r-base-core row but drops r-recommended (and
+    # so every r-cran-* row it would have brought) must still fail (#1891)
+    local no_rec
+    no_rec=$(command grep -v '|r-recommended|' <<<"$DPKG_ALL_CRAN")
+    assert_equals "fail:r-recommended <not installed>" \
+        "$(_all_cran trixie "$no_rec")" \
+        "all-CRAN rows without r-recommended fail and name it"
+    assert_equals "fail:r-recommended <not installed>" \
+        "$(_all_cran trixie 'ii |r-base-core|4.5.3-1~trixiecran.0
+ii |r-base-dev|4.5.3-1~trixiecran.0')" \
+        "a CRAN r-base-core with no r-recommended or r-cran-* rows fails"
+    assert_equals "fail:r-recommended <not installed>" \
+        "$(_all_cran trixie "$no_rec
+rc |r-recommended|4.5.3-1~trixiecran.0")" \
+        "a config-files-only r-recommended row does not count as installed"
+    assert_equals "fail:r-recommended 4.5.3-1" \
+        "$(_all_cran trixie "$no_rec
+ii |r-recommended|4.5.3-1")" \
+        "a Debian main r-recommended row is named as a non-CRAN build"
+    assert_equals "fail:r-recommended <not installed>" \
+        "$(_all_cran trixie "$no_rec
+ii |r-recommended-extra|4.5.3-1~trixiecran.0")" \
+        "a package whose name merely starts with r-recommended does not count"
+    assert_equals "fail:r-base-core <not installed>
+r-recommended <not installed>" \
+        "$(_all_cran trixie 'ii |r-cran-mass|7.3-65-1~trixiecran.0')" \
+        "with both rows missing, both are named, r-base-core first"
+}
+
 # ============================================================================
 # Run tests
 # ============================================================================
@@ -685,6 +720,7 @@ run_test test_all_cran_ignores_not_installed "CRAN origin: not-installed rows ig
 run_test test_all_cran_checks_held_and_half_installed "CRAN origin: held / half-installed rows are checked"
 run_test test_all_cran_empty_fails "CRAN origin: empty input / codename fails closed"
 run_test test_all_cran_requires_r_base_core "CRAN origin: missing r-base-core row fails"
+run_test test_all_cran_requires_r_recommended "CRAN origin: missing r-recommended row fails"
 run_test test_all_cran_suffix_not_substring_of_upstream "CRAN origin: suffix requires the tilde"
 run_test test_all_cran_suffix_must_end_version "CRAN origin: suffix must end the version (binNMU allowed)"
 

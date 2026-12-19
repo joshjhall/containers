@@ -541,6 +541,11 @@ rc=1" "$out" "the guard exits 1 naming the Debian main package"
     assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-base-core <not installed>
 rc=1" "$out" "the guard exits 1 when the r-base-core row is missing"
 
+    # Same for a listing that keeps r-base-core but lacks r-recommended (#1891)
+    out=$(_run_guard "$(command grep -v '|r-recommended|' <<<"$DPKG_ALL_CRAN")" 1)
+    assert_equals "ERR: R packages not installed from CRAN (trixie-cran40): r-recommended <not installed>
+rc=1" "$out" "the guard exits 1 when the r-recommended row is missing"
+
     # The stderr line keeps a trailing space (tr turns its newline into one),
     # spelled as ${sp} so no source line ends in whitespace
     local sp=' '

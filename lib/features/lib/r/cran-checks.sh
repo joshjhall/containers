@@ -126,12 +126,14 @@ r_version_listed() {
 # so without r.sh's apt origin pin they resolve from Debian main (#1834).
 # Fails closed: no installed rows at all (dpkg-query failed or matched
 # nothing) and an empty CODENAME, or one that is not plain lowercase letters,
-# all fail, printing nothing. An installed `r-base-core` row is also
-# required. r.sh discards dpkg-query's exit status,
+# all fail, printing nothing. Installed `r-base-core` and `r-recommended`
+# rows are also required. r.sh discards dpkg-query's exit status,
 # because dpkg-query exits 1 whenever any one pattern matches nothing, so a
 # partial listing of only CRAN rows would otherwise pass without the core
-# package ever being checked. When other installed rows are present but the
-# core row is not, "r-base-core <not installed>" is printed (#1853).
+# package — or r-recommended, which pulls in the r-cran-* deps #1834 is
+# about — ever being checked. When other installed rows are present but one
+# of those rows is not, "<pkg> <not installed>" is printed for each missing
+# one (#1853, #1891).
 r_packages_all_cran() {
     [ -n "$1" ] || return 1
     # CODENAME is spliced into an awk regex: anything but plain lowercase
@@ -141,11 +143,13 @@ r_packages_all_cran() {
         substr($1, 2, 1) !~ /^[nc ]?$/ {
             seen++
             if ($2 == "r-base-core") core = 1
+            if ($2 == "r-recommended") rec = 1
             if ($3 !~ suffix) {print $2 " " $3; bad++}
         }
         END {
             if (seen > 0 && !core) print "r-base-core <not installed>"
-            exit (seen > 0 && core && bad == 0) ? 0 : 1
+            if (seen > 0 && !rec) print "r-recommended <not installed>"
+            exit (seen > 0 && core && rec && bad == 0) ? 0 : 1
         }'
 }
 
