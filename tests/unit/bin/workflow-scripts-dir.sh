@@ -753,6 +753,66 @@ test_cdpath_does_not_redirect_containment() {
     teardown
 }
 
+# A newline in an entry name refuses the dir outright: the link list is
+# newline-delimited, and `$(...)` strips a TRAILING newline, so an escaping
+# `n<NL>` listed after a valid sibling `n` would otherwise read as `n` and go
+# unexamined (order-dependent — so the name is refused, not the split detected).
+test_newline_in_entry_name_refused() {
+    setup
+    local d="$TEST_DIR/newline" rc=0 nl=$'\n'
+    make_scripts_dir "$d"
+    command touch "$d/real.sh"
+    command chmod 0644 "$d/real.sh"
+    command ln -s real.sh "$d/n"
+    command ln -s "$TEST_DIR/outside.sh" "$d/n${nl}"
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link whose name ends in a newline refuses the dir"
+    assert_refusing "$d" "newline-named link"
+
+    # The link case above is order-dependent without the name guard (it only
+    # fails open when listed last), so pin the guard deterministically: a plain
+    # FILE with a newline in its name is invisible to `-type l` and safe by
+    # mode, so nothing but the name guard refuses it.
+    command rm -f "$d/n" "$d/n${nl}"
+    command touch "$d/notes${nl}"
+    command chmod 0644 "$d/notes${nl}"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "any entry whose name holds a newline refuses the dir"
+    assert_refusing "$d" "newline in an entry name"
+    teardown
+}
+
+# A candidate reached through a symlink is scanned at its PHYSICAL root: find
+# does not descend a symlinked starting point without -L/-H, so scanning the
+# unresolved path would list no links and fail open. On Linux the link inode is
+# 0777, so the top-level mode check refuses a bare symlinked candidate first;
+# the trailing-slash spelling (which resolves through the link) gets past that
+# check, so the escaping link inside must be what refuses it. On BSD/macOS the
+# link mode follows umask and the bare spelling reaches the scan as well.
+test_symlinked_candidate_escaping_link_refused() {
+    setup
+    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got
+    make_scripts_dir "$real"
+    command ln -s "$real" "$link"
+    command touch "$real/real.sh"
+    command chmod 0644 "$real/real.sh"
+    command ln -s real.sh "$real/ok.sh"
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$link/")"
+    assert_equals "$link/" "$got" "a symlinked candidate holding only in-tree links is trusted"
+
+    command ln -s "$TEST_DIR/outside.sh" "$real/golem-status.sh"
+    command touch "$TEST_DIR/outside.sh"
+    command chmod 0644 "$TEST_DIR/outside.sh"
+    for cand in "$link" "$link/"; do
+        rc=0
+        run_resolver "WORKFLOW_SCRIPTS_DIR=$cand" >/dev/null 2>&1 || rc=$?
+        assert_not_equals "0" "$rc" "a symlinked candidate ($cand) holding an escaping link is refused"
+        assert_refusing "$cand" "escaping link behind a symlinked candidate"
+    done
+    teardown
+}
+
 # A dangling link can't be judged by its target, so `find -L` reports the link
 # inode itself (0777) and the dir is refused: the gate fails closed. The link is
 # relative so the #1045 containment rule passes it — only the -L scan refuses.
@@ -933,6 +993,8 @@ run_test test_writable_sibling_script_refused
 run_test test_symlink_to_writable_target_refused
 run_test test_symlink_escaping_dir_refused
 run_test test_cdpath_does_not_redirect_containment
+run_test test_newline_in_entry_name_refused
+run_test test_symlinked_candidate_escaping_link_refused
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary

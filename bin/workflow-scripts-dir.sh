@@ -93,14 +93,21 @@ is_scripts_dir() {
 # is_trusted_dir already refuses any physical tree deeper than 3, so depth 3
 # reaches every link. It scans the PHYSICAL root: find does not descend a
 # symlinked starting point without -L/-H, which would list nothing and fail
-# OPEN. find's status is checked so an unreadable subdir fails closed, and a
-# listed path that is not a link under the root (a newline in a name splits it
-# into fragments) fails closed rather than going unexamined.
+# OPEN. find's status is checked so an unreadable subdir fails closed.
+#
+# The link list is newline-delimited, so ANY entry whose name contains a newline
+# refuses the dir outright, before the list is read: a split name could hide a
+# link (and `$(...)` strips a TRAILING newline, so `n<NL>` listed last would read
+# as a sibling `n` and go unexamined). `-name` with a literal newline is plain
+# fnmatch, common to GNU/BSD/busybox find. The per-line rooted/`-L` checks below
+# stay as defense in depth.
 symlinks_contained() {
-    local dir="$1" root links link target
+    local dir="$1" root links link target nl=$'\n'
     # CDPATH= : an inherited CDPATH would redirect a relative $dir (and make cd
     # echo the new dir, corrupting $root) — a false refusal of a trusted dir.
     root="$(CDPATH='' cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
+    links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -name "*${nl}*" -print 2>/dev/null)" || return 1
+    [ -z "$links" ] || return 1
     links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -type l -print 2>/dev/null)" || return 1
     [ -n "$links" ] || return 0
     while IFS= read -r link; do
