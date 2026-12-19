@@ -98,13 +98,17 @@ is_scripts_dir() {
 # into fragments) fails closed rather than going unexamined.
 symlinks_contained() {
     local dir="$1" root links link target
-    root="$(cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
+    # CDPATH= : an inherited CDPATH would redirect a relative $dir (and make cd
+    # echo the new dir, corrupting $root) — a false refusal of a trusted dir.
+    root="$(CDPATH='' cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
     links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -type l -print 2>/dev/null)" || return 1
     [ -n "$links" ] || return 0
     while IFS= read -r link; do
         case "$link" in "$root"/*) ;; *) return 1 ;; esac
         [ -L "$link" ] || return 1
         target="$(command readlink -- "$link")" || return 1
+        # A bare `..` always names an ancestor, so the `find -L` scan already
+        # refuses it as a loop; its arm here is defense in depth.
         case "$target" in
             "" | /* | .. | ../* | */.. | */../*) return 1 ;;
         esac

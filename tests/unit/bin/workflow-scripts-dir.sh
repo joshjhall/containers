@@ -736,6 +736,23 @@ test_symlink_escaping_dir_refused() {
     teardown
 }
 
+# An inherited CDPATH must not redirect the containment check's `cd`: with a
+# relative candidate and a CDPATH entry holding a same-named dir, a bare `cd`
+# would land elsewhere and echo it, corrupting the root and refusing a trusted
+# dir. (run_resolver's `env -i` would hide this, so CDPATH is passed in.)
+test_cdpath_does_not_redirect_containment() {
+    setup
+    local work="$TEST_DIR/work" got
+    make_scripts_dir "$work/rel"
+    command touch "$work/rel/real.sh"
+    command chmod 0644 "$work/rel/real.sh"
+    command ln -s real.sh "$work/rel/link.sh"
+    command mkdir -p "$TEST_DIR/cdpath/rel"
+    got="$(cd "$work" && run_resolver "CDPATH=$TEST_DIR/cdpath" "WORKFLOW_SCRIPTS_DIR=rel")"
+    assert_equals "rel" "$got" "a relative candidate is judged in place despite an inherited CDPATH"
+    teardown
+}
+
 # A dangling link can't be judged by its target, so `find -L` reports the link
 # inode itself (0777) and the dir is refused: the gate fails closed. The link is
 # relative so the #1045 containment rule passes it — only the -L scan refuses.
@@ -915,6 +932,7 @@ run_test test_writable_config_refused
 run_test test_writable_sibling_script_refused
 run_test test_symlink_to_writable_target_refused
 run_test test_symlink_escaping_dir_refused
+run_test test_cdpath_does_not_redirect_containment
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary
