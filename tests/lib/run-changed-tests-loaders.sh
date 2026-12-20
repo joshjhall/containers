@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared loaders for the changed-test runner suites (#1480):
-# tests/unit/run-changed-tests.sh and tests/unit/run-changed-tests-evidence.sh.
+# tests/unit/run-changed-tests.sh and its run-changed-tests-*.sh siblings.
 # Sourced only — it lives outside tests/unit/ so the unit runner does not
 # execute it as a suite. Callers source tests/framework.sh first: RUNNER is
 # built from its PROJECT_ROOT.

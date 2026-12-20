@@ -164,6 +164,17 @@ map_to_test() {
             return
             ;;
 
+        # The workflow-scripts-dir suite's root-gated ownership fragment
+        # (#1913) → the one suite that sources it. Outside tests/unit/ like the
+        # fixtures above, so without this arm an edit to it runs nothing.
+        tests/lib/workflow-scripts-dir-ownership.sh)
+            local test_path="${TESTS_DIR}/unit/bin/workflow-scripts-dir.sh"
+            if [ -f "$test_path" ]; then
+                echo "$test_path"
+            fi
+            return
+            ;;
+
         # Test files themselves — run directly
         tests/unit/*.sh)
             if [ -f "${PROJECT_ROOT}/${file}" ]; then
