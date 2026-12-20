@@ -711,7 +711,7 @@ repair_linked_worktrees() {
     local project_root="$1"
     local root_prefix="${2:-}"
     local pinned_git_dir="$3"
-    local main_toplevel wt wt_listed wt_git_dir rel label saved_state
+    local main_toplevel wt wt_listed wt_git_dir wt_back rel label saved_state
 
     # ONLY enumerate from the main worktree. `git worktree list` is repo-GLOBAL:
     # asked from inside a linked worktree it returns the whole set, including
@@ -837,6 +837,18 @@ repair_linked_worktrees() {
                 continue
                 ;;
         esac
+
+        # Containment alone is not enough (issue #1921): a pointer retargeted at
+        # a SIBLING's admin dir is inside our common dir too, and would run this
+        # worktree's repairs against the sibling's index and HEAD. Require the
+        # admin dir's back-pointer to name this worktree — the same check
+        # entry_git_dir_is_trusted makes at depth 1.
+        wt_back=$(fs_health_worktree_back_pointer_of "$wt_git_dir") || wt_back=""
+        if [ "$wt_back" != "$wt" ]; then
+            command printf '%s %q: worktree git dir %q is registered to %q, not to this worktree — not repairing\n' \
+                "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "${wt_back:-<no back-pointer>}" >&2
+            continue
+        fi
 
         # Claimed only AFTER the pin is accepted: a refused worktree is left for
         # depth-1 discovery to judge on its own, rather than blocking it.

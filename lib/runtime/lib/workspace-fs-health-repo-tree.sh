@@ -83,6 +83,33 @@ fs_health_git_dir_of() {
     "$FS_HEALTH_GIT" -C "$1" rev-parse --absolute-git-dir 2>/dev/null
 }
 
+# The worktree a linked-worktree admin dir is registered to, read from its
+# `gitdir` back-pointer and resolved physically (issue #1921). Echoes the
+# worktree directory — the parent of the recorded `.git` — so it compares
+# directly against a `pwd -P`-resolved worktree path.
+#
+# Physical resolution matters: the record is a path string fixed at
+# registration time, so a worktree registered while the workspace was reached
+# under another spelling (a symlink, a differently-named mount) would otherwise
+# read as belonging to somewhere else. A relative value
+# (`worktree.useRelativePaths`, git 2.48+) is relative to the admin dir.
+#
+# Args: $1 = admin dir. Non-zero when the back-pointer is missing, unreadable,
+# does not name a `.git`, or names a directory that cannot be entered.
+fs_health_worktree_back_pointer_of() {
+    local admin="$1" recorded
+    recorded=$(command cat "${admin}/gitdir" 2>/dev/null) || return 1
+    # $(...) already strips trailing newlines; a CR would survive, so drop one.
+    recorded="${recorded%$'\r'}"
+    [ -n "$recorded" ] || return 1
+    case "$recorded" in
+        /*) ;;
+        *) recorded="${admin}/${recorded}" ;;
+    esac
+    [ "${recorded##*/}" = ".git" ] || return 1
+    (cd "$admin" 2>/dev/null && cd "${recorded%/*}" 2>/dev/null && pwd -P)
+}
+
 # True while the pinned git dir is still the directory it was pinned as — no
 # path component has since been replaced with a symlink. See the residual note
 # above: this narrows the window before a write, it cannot close it.
