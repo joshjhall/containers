@@ -227,6 +227,25 @@ test_dash_leading_relative_root_is_persisted_absolute() {
         "A dash-leading relative root is resolved, not parsed as a cd option"
 }
 
+test_relative_root_resolving_to_system_dir_is_refused() {
+    # The issue's threat model from the other side: a relative root is vetted
+    # by the denylist against the directory it names FROM THIS cwd. `.` run
+    # from a system tree must be refused and must clear a stale snapshot, never
+    # rewrite it. The existing denylist tests only pass absolute values.
+    local dir output
+    for dir in /home /; do
+        command mkdir -p "$(command dirname "$FS_HEALTH_ENV_FILE")"
+        command echo "PROJECT_ROOT='/stale'" >"$FS_HEALTH_ENV_FILE"
+
+        output=$(run_fs_health_relative_root "$dir" ".")
+
+        assert_contains "$output" "refusing to scan PROJECT_ROOT='.'" \
+            "A relative root naming $dir is refused by the denylist"
+        assert_file_not_exists "$FS_HEALTH_ENV_FILE" \
+            "Refusing a relative root naming $dir clears the stale snapshot"
+    done
+}
+
 test_absolute_project_root_is_persisted_verbatim() {
     # Absolute roots are NOT pwd -P'd: a symlinked mount must keep following
     # its link on the hourly leg. Route the root through a symlink so a
@@ -259,6 +278,7 @@ run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Rel
 run_test_with_setup test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
 run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
 run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
+run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 
 # Generate test report
