@@ -620,6 +620,32 @@ test_respelled_git_dir_still_trusted_at_depth_1() {
         "An ordinary depth-1 repo must be repaired when git spells its git dir differently"
 }
 
+test_unenterable_git_dir_is_refused_at_depth_1() {
+    # The normalization added for #1919 must fail CLOSED: a git dir git names
+    # but this run cannot enter is refused, never pinned raw and written.
+    local ws="$TEST_TEMP_DIR/ws-unenterable"
+    make_committed_repo "$ws/app"
+
+    local stub="$TEST_TEMP_DIR/unenterable-git" real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<UNENTERABLE_STUB_EOF
+#!/bin/bash
+for _arg in "\$@"; do
+    [ "\$_arg" = "--absolute-git-dir" ] && { printf '%s\n' "$TEST_TEMP_DIR/no-such-dir/.git"; exit 0; }
+done
+exec "$real_git" "\$@"
+UNENTERABLE_STUB_EOF
+    command chmod +x "$stub"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "git dir cannot be entered" \
+        "An unenterable git dir must be refused loudly"
+    assert_equals "unset" "$(get_ignorecase_at "$ws/app")" \
+        "An unenterable git dir must not be written through"
+}
+
 # ============================================================================
 # Run all tests
 # ============================================================================
@@ -647,6 +673,7 @@ run_test_with_setup test_project_root_relative_still_scanned "Relative PROJECT_R
 run_test_with_setup test_project_root_relative_repairs_worktree "Relative PROJECT_ROOT still repairs its linked worktrees"
 run_test_with_setup test_respelled_git_dir_still_written_in_single_scope "Second spelling of a pinned git dir is still written (single scope)"
 run_test_with_setup test_respelled_git_dir_still_trusted_at_depth_1 "Second spelling of a depth-1 git dir is still trusted"
+run_test_with_setup test_unenterable_git_dir_is_refused_at_depth_1 "Unenterable depth-1 git dir is refused"
 
 # Generate test report
 generate_report
