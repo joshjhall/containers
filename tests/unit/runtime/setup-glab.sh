@@ -669,79 +669,31 @@ run_test_with_setup test_xtrace_restored_on_early_returns "No-token and invalid-
 run_test_with_setup test_xtrace_stays_off_when_untraced "Restores leave an untraced run untraced"
 run_test_with_setup test_verification_after_auth "Verification step after authentication"
 
-# Generate test report
 # ---------------------------------------------------------------------------
-# #1711: forge token export (see setup-gh tests for rationale)
+# #1711 / #1721 / #1749 / #1750 / #1752 / #1893 / #1928: forge-token export and
+# rc-snippet migration. The tests are shared with setup-gh and live in
+# tests/framework/helpers/forge-rc-migration.sh (#1927); this suite supplies
+# the glab-specific contract it is written against.
 # ---------------------------------------------------------------------------
-_shell_glab_token() {
-    command env -i BASH_ENV= HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" "$@" \
-        bash -c '. "$HOME/.bashrc" >/dev/null 2>&1; printf "%s" "${GITLAB_TOKEN:-<unset>}"'
-}
+FRC_CMD=glab
+FRC_TOKEN_VAR=GITLAB_TOKEN
+FRC_SCRIPT="$SETUP_GLAB_SCRIPT"
+FRC_STUB_TOKEN="fake-gitlab-stored-token-5555"
+FRC_HINT_CMD="glab config get token --host gitlab.com"
+FRC_ENV_UNSET=GITLAB_HOST
+# The pre-#1711 header — the v2 header carries a suffix, so this is exact.
+FRC_LEGACY_MATCH='^# setup-glab: GITLAB_TOKEN$'
+FRC_V2_EDIT_SED='s/--host "${GITLAB_HOST:-gitlab.com}"/--host gitlab.example.com/'
+FRC_V2_EDIT_MARK="--host gitlab.example.com"
 
-_run_setup_glab_authed() {
-    _install_stub_glab
-    touch "$TEST_TEMP_DIR/glab.loggedin"
-    command env -u BASH_ENV -u GITLAB_TOKEN -u GITLAB_HOST \
-        HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:$PATH" \
-        _ENV_SECRETS_LOADED=1 _OP_CACHE_LOADED=1 "$@" \
-        bash "$SETUP_GLAB_SCRIPT" 2>&1
-}
+_frc_install_stub() { _install_stub_glab; }
 
-test_glab_provider_auth_does_not_export_token() {
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
-        "Provider-authenticated glab should log why the token is not exported"
-    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITLAB_TOKEN=\"\$(glab config get token --host gitlab.com)\" cmd" \
-        "The skip names both the opt-in and the point-of-use alternative"
-    assert_equals "<unset>" "$(_shell_glab_token)" \
-        "A shell must not get GITLAB_TOKEN when glab has no stored token"
-}
-
-# Emulate the editor env probe (see setup-gh tests' _probe_token): classify
-# the probe shell's GITLAB_TOKEN as none / stub / other without printing it.
-# The wrapper rcfile re-pins PATH so the image's system rc files cannot route
-# the snippet to the container's real glab.
-_probe_glab_token() {
-    local line probe_rc="$TEST_TEMP_DIR/probe.rc"
-    printf 'PATH=%q\n. "$HOME/.bashrc"\n' "$TEST_TEMP_DIR/bin:/usr/bin:/bin" >"$probe_rc"
-    line=$(command env -i BASH_ENV= HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" "$@" \
-        bash --noprofile --rcfile "$probe_rc" -ic env </dev/null 2>/dev/null |
-        command grep '^GITLAB_TOKEN=' || true)
-    case "$line" in
-        "") echo none ;;
-        "GITLAB_TOKEN=fake-gitlab-stored-token-5555") echo stub ;;
-        *) echo other ;;
-    esac
-}
-
-# #1893: a glab-stored token is no longer copied into shells by default.
-test_glab_stored_token_not_exported_by_default() {
-    _run_setup_glab_authed >/dev/null || true
+_frc_write_stored_token() {
     mkdir -p "$TEST_HOME/.config/glab-cli"
     printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
-    assert_equals "<unset>" "$(_shell_glab_token)" \
-        "A glab-stored token is not exported to shells by default"
-    assert_equals "<unset>" "$(_shell_glab_token FORGE_TOKEN_EXPORT=auto)" \
-        "FORGE_TOKEN_EXPORT=auto does not export"
-    assert_equals "<unset>" "$(_shell_glab_token FORGE_TOKEN_EXPORT=false)" \
-        "FORGE_TOKEN_EXPORT=false does not export"
-    assert_equals "none" "$(_probe_glab_token)" \
-        "The editor env probe carries no GITLAB_TOKEN"
-    assert_equals "stub" "$(_probe_glab_token FORGE_TOKEN_EXPORT=true)" \
-        "Control: the probe sees the stub token when FORGE_TOKEN_EXPORT=true"
 }
 
-test_glab_force_export_without_stored_token() {
-    local output
-    output=$(_run_setup_glab_authed FORGE_TOKEN_EXPORT=true) || true
-    assert_not_contains "$output" "not exporting GITLAB_TOKEN" \
-        "FORGE_TOKEN_EXPORT=true should not log the skip"
-    assert_equals "fake-gitlab-stored-token-5555" "$(_shell_glab_token FORGE_TOKEN_EXPORT=true)" \
-        "FORGE_TOKEN_EXPORT=true exports even without a stored token"
-}
-
-test_glab_legacy_snippet_migrated() {
+_frc_write_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
 before
 # setup-glab: GITLAB_TOKEN
@@ -750,15 +702,10 @@ if [ -z "${GITLAB_TOKEN:-}" ] && command -v glab >/dev/null 2>&1 && glab auth st
 fi
 after
 RC
-    _run_setup_glab_authed >/dev/null || true
-    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "The pre-#1711 block is replaced, leaving exactly one setup-glab block"
-    assert_file_contains "$TEST_HOME/.bashrc" "(v3" "The v3 block is present"
-    assert_file_contains "$TEST_HOME/.bashrc" "after" "Surrounding bashrc content is preserved"
 }
 
 # The exact v2 (#1711) block setup-glab appended before #1893.
-_write_glab_v2_rc() {
+_frc_write_v2_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
 before
 
@@ -772,441 +719,31 @@ after
 RC
 }
 
-# #1893: re-running setup-glab replaces a persisted v2 block with v3.
-test_glab_v2_snippet_migrated() {
-    _write_glab_v2_rc
-    mkdir -p "$TEST_HOME/.config/glab-cli"
-    printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
-    _install_stub_glab
-    touch "$TEST_TEMP_DIR/glab.loggedin"
-    assert_equals "stub" "$(_probe_glab_token)" \
-        "Precondition: the v2 block exports a stored token into the probe by default"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 removal is reported"
-    assert_file_not_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The v2 block is removed"
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "The v3 block is appended"
-    assert_equals "before|after" "$(command sed -n '1p;2p' "$TEST_HOME/.bashrc" | command paste -sd'|')" \
-        "Surrounding content is kept and the blank line before the v2 block goes with it"
-    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "Exactly one setup-glab block remains"
-    assert_equals "<unset>" "$(_shell_glab_token)" "A migrated \$HOME no longer exports the token"
-    assert_equals "none" "$(_probe_glab_token)" "The probe shell is token-free after migration"
-    _run_setup_glab_authed >/dev/null || true
-    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "Re-running is idempotent"
-}
+# shellcheck source=tests/framework/helpers/forge-rc-migration.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/forge-rc-migration.sh"
 
-run_test_with_setup test_glab_provider_auth_does_not_export_token "#1711: provider-authenticated glab leaves GITLAB_TOKEN out of shells"
-run_test_with_setup test_glab_stored_token_not_exported_by_default "#1893: glab-stored token not exported by default; probe shell is token-free"
-run_test_with_setup test_glab_force_export_without_stored_token "#1711: FORGE_TOKEN_EXPORT=true forces the glab export"
-run_test_with_setup test_glab_legacy_snippet_migrated "#1711: pre-#1711 glab bashrc block migrated"
-run_test_with_setup test_glab_v2_snippet_migrated "#1893: v2 glab bashrc export block migrated to v3, idempotently"
+run_test_with_setup test_provider_auth_does_not_export_token "#1711: provider-authenticated glab leaves GITLAB_TOKEN out of shells"
+run_test_with_setup test_stored_token_not_exported_by_default "#1893: glab-stored token not exported by default; probe shell is token-free"
+run_test_with_setup test_force_export_without_stored_token "#1711: FORGE_TOKEN_EXPORT=true forces the glab export"
+run_test_with_setup test_legacy_snippet_migrated "#1711: pre-#1711 glab bashrc block migrated"
+run_test_with_setup test_v2_snippet_migrated "#1893: v2 glab bashrc export block migrated to v3, idempotently"
+run_test_with_setup test_v2_snippet_hand_edited_kept "#1893: hand-edited glab v2 block is left alone and warned about"
+run_test_with_setup test_stored_token_takes_skip_path "#1893: stored token + default/auto takes the skip path; exact migration is silent"
+run_test_with_setup test_legacy_snippet_helper_absent_is_noop "#1721: rc-snippet helper absent degrades to a no-op"
+run_test_with_setup test_legacy_snippet_uses_shared_helper "#1721: glab migration runs through the shared rc-snippet helper"
+run_test_with_setup test_legacy_snippet_copy_back_failure_warns "#1721: failed copy-back warns with the kept copy and a restore command"
+run_test_with_setup test_legacy_snippet_override_ignored_without_test_mode "#1749: RC_SNIPPET_LIB ignored outside TEST_MODE"
+run_test_with_setup test_legacy_snippet_older_helper_without_report_is_noop "#1752: older helper without the report function is a no-op"
+run_test_with_setup test_legacy_snippet_report_uses_matching_loggers "#1752: removal goes to _info, copy-back failure to _warn"
+run_test_with_setup test_legacy_snippet_sibling_lookup "#1750: default lookup finds the sibling commands/../lib helper"
+run_test_with_setup test_legacy_snippet_opt_fallback "#1750: default lookup falls back to /opt/container-runtime/lib"
+run_test_with_setup test_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 glab blocks both removed in one run"
+run_test_with_setup test_legacy_header_trailing_space_warned "#1928: trailing-whitespace pre-#1711 header is warned about"
+run_test_with_setup test_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
+run_test_with_setup test_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
+run_test_with_setup test_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
+run_test_with_setup test_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
+run_test_with_setup test_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
 
-# #1893: only the exact v2 block is removed — a hand-edited one is left alone.
-test_glab_v2_snippet_hand_edited_kept() {
-    _write_glab_v2_rc
-    command sed -i 's/--host "${GITLAB_HOST:-gitlab.com}"/--host gitlab.example.com/' "$TEST_HOME/.bashrc"
-    assert_file_contains "$TEST_HOME/.bashrc" "--host gitlab.example.com" \
-        "Precondition: the v2 block is hand-edited"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
-        "A hand-edited v2 block is not reported removed"
-    assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "The v3 block is still appended"
-    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-glab: GITLAB_TOKEN (v2" \
-        "A surviving hand-edited v2 block is warned about"
-    mkdir -p "$TEST_HOME/.config/glab-cli"
-    printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
-    assert_equals "stub" "$(_probe_glab_token)" \
-        "The kept block still exports into the probe — which is why the warning exists"
-}
-
-run_test_with_setup test_glab_v2_snippet_hand_edited_kept "#1893: hand-edited glab v2 block is left alone and warned about"
-
-# #1893: an exact v2 migration warns about nothing, and with a stored token
-# present the script-level decision still takes the skip path.
-test_glab_stored_token_takes_skip_path() {
-    _write_glab_v2_rc
-    mkdir -p "$TEST_HOME/.config/glab-cli"
-    printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
-        "Default skips the export even with a stored token"
-    assert_not_contains "$output" "still has an older token block" \
-        "An exact migration warns about nothing"
-    output=$(_run_setup_glab_authed FORGE_TOKEN_EXPORT=auto) || true
-    assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
-        "FORGE_TOKEN_EXPORT=auto skips the export even with a stored token"
-}
-
-run_test_with_setup test_glab_stored_token_takes_skip_path "#1893: stored token + default/auto takes the skip path; exact migration is silent"
-
-_write_glab_legacy_rc() {
-    command cat >"$TEST_HOME/.bashrc" <<'RC'
-before
-# setup-glab: GITLAB_TOKEN
-if [ -z "${GITLAB_TOKEN:-}" ] && command -v glab >/dev/null 2>&1 && glab auth status >/dev/null 2>&1; then
-    export GITLAB_TOKEN=$(glab config get token --host "${GITLAB_HOST:-gitlab.com}" 2>/dev/null | tr -d '[:space:]')
-fi
-after
-RC
-}
-
-# #1721: an older image without the shared helper must not fail setup-glab.
-test_glab_legacy_snippet_helper_absent_is_noop() {
-    _write_glab_legacy_rc
-    local rc=0 output
-    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$TEST_TEMP_DIR/missing-rc-snippet.sh") || rc=$?
-    assert_equals "0" "$rc" "setup-glab succeeds when the rc-snippet helper is absent"
-    assert_not_contains "$output" "removed pre-#1711" "Nothing is reported removed without the helper"
-    assert_file_contains "$TEST_HOME/.bashrc" '^# setup-glab: GITLAB_TOKEN$' \
-        "Without the helper the legacy block is left untouched"
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" \
-        "The v3 block is still appended without the helper"
-    # #1893: the surviving (still-exporting) pre-#1711 block is warned about.
-    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-glab: GITLAB_TOKEN' —" \
-        "The surviving pre-#1711 block is warned about"
-}
-
-# #1721: RC_SNIPPET_LIB is honoured — the migration goes through the helper.
-test_glab_legacy_snippet_uses_shared_helper() {
-    _write_glab_legacy_rc
-    local rc=0 output
-    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh") || rc=$?
-    assert_equals "0" "$rc" "setup exits 0 when the shared helper removes the block"
-    assert_contains "$output" "removed pre-#1711 token snippet" \
-        "The shared helper reports the removal through setup-glab's logger"
-    assert_file_not_contains "$TEST_HOME/.bashrc" '^# setup-glab: GITLAB_TOKEN$' \
-        "The shared helper removes the legacy block"
-}
-
-run_test_with_setup test_glab_legacy_snippet_helper_absent_is_noop "#1721: rc-snippet helper absent degrades to a no-op"
-run_test_with_setup test_glab_legacy_snippet_uses_shared_helper "#1721: glab migration runs through the shared rc-snippet helper"
-
-# #1721: when the in-place copy-back fails (rc truncated, cat errors), setup-glab
-# still exits 0 and warns with the kept full copy and a restore command.
-# The cat stub fails only when reading the helper's .bashrc.XXXXXX temp file,
-# so setup-glab's own heredoc append still works. BASH_ENV is unset by the runner.
-test_glab_legacy_snippet_copy_back_failure_warns() {
-    _write_glab_legacy_rc
-    command mkdir -p "$TEST_TEMP_DIR/catstub"
-    command cat >"$TEST_TEMP_DIR/catstub/cat" <<'STUB'
-#!/bin/sh
-case "$1" in *.bashrc.??????) exit 1 ;; esac
-exec /bin/cat "$@"
-STUB
-    command chmod +x "$TEST_TEMP_DIR/catstub/cat"
-    local rc=0 output kept
-    output=$(_run_setup_glab_authed PATH="$TEST_TEMP_DIR/catstub:$TEST_TEMP_DIR/bin:$PATH" \
-        TEST_MODE=1 RC_SNIPPET_LIB="$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh") || rc=$?
-    assert_equals "0" "$rc" "setup-glab still exits 0 when the copy-back fails"
-    assert_contains "$output" "could not rewrite" "setup-glab warns about the failed rewrite"
-    kept=$(printf '%s\n' "$output" | command sed -n "s/.*saved at \(.*\.bashrc\.[^ ]*\) — restore.*/\1/p")
-    assert_file_exists "$kept" "The warning names a kept file that exists"
-    assert_contains "$output" "cp '$kept'" "The warning includes a restore command for the kept file"
-    assert_file_contains "$kept" "^before$" "The kept copy holds the surrounding content"
-    assert_file_contains "$kept" "^after$" "The kept copy holds the trailing content"
-}
-
-run_test_with_setup test_glab_legacy_snippet_copy_back_failure_warns "#1721: failed copy-back warns with the kept copy and a restore command"
-
-# #1749: outside TEST_MODE, RC_SNIPPET_LIB is ignored — the helper is sourced
-# in a process holding the forge token, so an env-named file must never load.
-# The hostile file drops a marker and no-ops rc_remove_block; the legacy block
-# being removed proves the real sibling helper ran instead (a silent no-op
-# would also leave no marker, so the marker check alone cannot discriminate).
-test_glab_legacy_snippet_override_ignored_without_test_mode() {
-    _write_glab_legacy_rc
-    command cat >"$TEST_TEMP_DIR/hostile-rc-snippet.sh" <<HOSTILE
-: >"$TEST_TEMP_DIR/hostile.sourced"
-rc_remove_block() { return 1; }
-HOSTILE
-    local rc=0 output
-    output=$(_run_setup_glab_authed TEST_MODE= RC_SNIPPET_LIB="$TEST_TEMP_DIR/hostile-rc-snippet.sh") || rc=$?
-    assert_equals "0" "$rc" "setup-glab succeeds with RC_SNIPPET_LIB set outside TEST_MODE"
-    assert_file_not_exists "$TEST_TEMP_DIR/hostile.sourced" \
-        "RC_SNIPPET_LIB is not sourced without TEST_MODE=1"
-    assert_contains "$output" "removed pre-#1711 token snippet" \
-        "The sibling rc-snippet helper is used instead of the override"
-    assert_file_not_contains "$TEST_HOME/.bashrc" '^# setup-glab: GITLAB_TOKEN$' \
-        "The legacy block is removed by the real helper"
-}
-
-run_test_with_setup test_glab_legacy_snippet_override_ignored_without_test_mode "#1749: RC_SNIPPET_LIB ignored outside TEST_MODE"
-
-# #1752: an older helper that predates rc_remove_block_report must degrade to
-# a no-op. The stub defines only rc_remove_block, and drops a marker if it is
-# called: the guard must return before anything touches the rc file.
-test_glab_legacy_snippet_older_helper_without_report_is_noop() {
-    _write_glab_legacy_rc
-    command cat >"$TEST_TEMP_DIR/old-rc-snippet.sh" <<OLD
-: >"$TEST_TEMP_DIR/old.sourced"
-rc_remove_block() { : >"$TEST_TEMP_DIR/old.called"; return 0; }
-OLD
-    local rc=0 output
-    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$TEST_TEMP_DIR/old-rc-snippet.sh") || rc=$?
-    assert_equals "0" "$rc" "setup-glab succeeds with a helper lacking rc_remove_block_report"
-    assert_file_exists "$TEST_TEMP_DIR/old.sourced" "The older helper was the one sourced"
-    assert_file_not_exists "$TEST_TEMP_DIR/old.called" "The guard returns before rc_remove_block runs"
-    assert_not_contains "$output" "command not found" "The missing report function is never invoked"
-    assert_not_contains "$output" "removed pre-#1711" "Nothing is reported removed"
-    assert_file_contains "$TEST_HOME/.bashrc" "^before$" "The rc file keeps its surrounding content"
-}
-
-run_test_with_setup test_glab_legacy_snippet_older_helper_without_report_is_noop "#1752: older helper without the report function is a no-op"
-
-# #1752: setup-glab passes its loggers to rc_remove_block_report in the right
-# order. Asserts the exact prefixes: a swapped _info/_warn would still print
-# "removed ..." / "could not rewrite ...", just under the wrong prefix.
-test_glab_legacy_snippet_report_uses_matching_loggers() {
-    local lib="$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh" output
-    _write_glab_legacy_rc
-    output=$(_run_setup_glab_authed TEST_MODE=1 RC_SNIPPET_LIB="$lib") || true
-    assert_contains "$output" "[setup-glab] removed pre-#1711 token snippet from" \
-        "A removal is logged through _info (plain prefix)"
-    assert_not_contains "$output" "WARN: removed pre-#1711" "A removal is never logged as a warning"
-
-    _write_glab_legacy_rc
-    command mkdir -p "$TEST_TEMP_DIR/catstub"
-    command cat >"$TEST_TEMP_DIR/catstub/cat" <<'STUB'
-#!/bin/sh
-case "$1" in *.bashrc.??????) exit 1 ;; esac
-exec /bin/cat "$@"
-STUB
-    command chmod +x "$TEST_TEMP_DIR/catstub/cat"
-    output=$(_run_setup_glab_authed PATH="$TEST_TEMP_DIR/catstub:$TEST_TEMP_DIR/bin:$PATH" \
-        TEST_MODE=1 RC_SNIPPET_LIB="$lib") || true
-    assert_contains "$output" "[setup-glab] WARN: could not rewrite" \
-        "A failed copy-back is logged through _warn (WARN: prefix)"
-}
-
-run_test_with_setup test_glab_legacy_snippet_report_uses_matching_loggers "#1752: removal goes to _info, copy-back failure to _warn"
-
-# ---------------------------------------------------------------------------
-# #1750: the default (production) helper lookup — sibling, then /opt — with
-# RC_SNIPPET_LIB unset and TEST_MODE off. The dev/CI image ships a real
-# /opt/container-runtime/lib/rc-snippet.sh, which would mask a broken sibling
-# path, so each test runs a scratch copy of setup-glab whose helper is a marker
-# wrapper around the real one: the marker proves WHICH branch loaded it, the
-# removed legacy block proves the real helper ran.
-# ---------------------------------------------------------------------------
-_RC_OPT_LITERAL="/opt/container-runtime/lib/rc-snippet.sh"
-# Regex for the legacy block's header (the v2 header carries a suffix).
-_GLAB_LEGACY_LINE='^# setup-glab: GITLAB_TOKEN$'
-
-# Write a helper at $1 that drops marker $2 then sources the real helper.
-_write_marker_helper() {
-    command mkdir -p "$(command dirname "$1")"
-    command cat >"$1" <<WRAP
-: >"$2"
-. "$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh"
-WRAP
-}
-
-# Run setup-glab from script path $1 with the override path fully disabled.
-_run_setup_glab_copy() {
-    _install_stub_glab
-    touch "$TEST_TEMP_DIR/glab.loggedin"
-    command env -u BASH_ENV -u GITLAB_TOKEN -u GITLAB_HOST -u RC_SNIPPET_LIB -u TEST_MODE \
-        HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:$PATH" \
-        _ENV_SECRETS_LOADED=1 _OP_CACHE_LOADED=1 \
-        bash "$1" 2>&1
-}
-
-test_glab_legacy_snippet_sibling_lookup() {
-    assert_file_exists "$(command dirname "$SETUP_GLAB_SCRIPT")/../lib/rc-snippet.sh" \
-        "The source tree keeps rc-snippet.sh at commands/../lib (the sibling path)"
-    command mkdir -p "$TEST_TEMP_DIR/rt/commands"
-    command cp "$SETUP_GLAB_SCRIPT" "$TEST_TEMP_DIR/rt/commands/setup-glab"
-    _write_marker_helper "$TEST_TEMP_DIR/rt/lib/rc-snippet.sh" "$TEST_TEMP_DIR/sibling.sourced"
-    _write_glab_legacy_rc
-    local rc=0 output
-    output=$(_run_setup_glab_copy "$TEST_TEMP_DIR/rt/commands/setup-glab") || rc=$?
-    assert_equals "0" "$rc" "setup-glab exits 0 via the sibling helper"
-    assert_file_exists "$TEST_TEMP_DIR/sibling.sourced" \
-        "The sibling commands/../lib/rc-snippet.sh is the helper that loads"
-    assert_contains "$output" "removed pre-#1711 token snippet" \
-        "The sibling helper reports the removal"
-    assert_file_not_contains "$TEST_HOME/.bashrc" "$_GLAB_LEGACY_LINE" \
-        "The sibling helper removes the legacy block"
-    assert_file_contains "$TEST_HOME/.bashrc" "^before$" "Content before the block is preserved"
-    assert_file_contains "$TEST_HOME/.bashrc" "^after$" "Content after the block is preserved"
-}
-
-test_glab_legacy_snippet_opt_fallback() {
-    # Must not contain the /opt literal itself, or the zero-count check can't see the rewrite.
-    local fake_opt="$TEST_TEMP_DIR/fake-install-root/lib/rc-snippet.sh"
-    local copy="$TEST_TEMP_DIR/rt/commands/setup-glab"
-    assert_equals "1" "$(command grep -cF "$_RC_OPT_LITERAL" "$SETUP_GLAB_SCRIPT")" \
-        "setup-glab names the installed helper path exactly once"
-    command mkdir -p "$TEST_TEMP_DIR/rt/commands"
-    command sed "s#$_RC_OPT_LITERAL#$fake_opt#" "$SETUP_GLAB_SCRIPT" >"$copy"
-    assert_equals "0" "$(command grep -cF "$_RC_OPT_LITERAL" "$copy")" \
-        "The scratch copy's /opt path is redirected to the fake install root"
-
-    # Control: no sibling lib/ and no fake /opt helper — nothing reachable.
-    _write_glab_legacy_rc
-    local rc=0 output
-    output=$(_run_setup_glab_copy "$copy") || rc=$?
-    assert_equals "0" "$rc" "The scratch copy exits 0 with no helper reachable"
-    assert_not_contains "$output" "removed pre-#1711" "Control: nothing removed without a helper"
-    assert_file_contains "$TEST_HOME/.bashrc" "$_GLAB_LEGACY_LINE" \
-        "Control: the legacy block survives when no helper is reachable"
-
-    _write_marker_helper "$fake_opt" "$TEST_TEMP_DIR/opt.sourced"
-    _write_glab_legacy_rc
-    rc=0
-    output=$(_run_setup_glab_copy "$copy") || rc=$?
-    assert_equals "0" "$rc" "setup-glab exits 0 via the /opt fallback"
-    assert_file_exists "$TEST_TEMP_DIR/opt.sourced" \
-        "The installed-path fallback is the helper that loads"
-    assert_contains "$output" "removed pre-#1711 token snippet" \
-        "The /opt fallback helper reports the removal"
-    assert_file_not_contains "$TEST_HOME/.bashrc" "$_GLAB_LEGACY_LINE" \
-        "The /opt fallback helper removes the legacy block"
-}
-
-run_test_with_setup test_glab_legacy_snippet_sibling_lookup "#1750: default lookup finds the sibling commands/../lib helper"
-run_test_with_setup test_glab_legacy_snippet_opt_fallback "#1750: default lookup falls back to /opt/container-runtime/lib"
-
-# #1893: a $HOME carrying both the pre-#1711 and v2 blocks loses both in one
-# run, and an exact migration warns about nothing.
-test_glab_legacy_and_v2_snippets_both_migrated() {
-    _write_glab_legacy_rc
-    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/legacy.rc"
-    _write_glab_v2_rc
-    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/v2.rc"
-    command cat "$TEST_TEMP_DIR/legacy.rc" "$TEST_TEMP_DIR/v2.rc" >"$TEST_HOME/.bashrc"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "removed pre-#1711 token snippet" "The pre-#1711 block is removed"
-    assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 block is removed"
-    assert_not_contains "$output" "still has an older token block" \
-        "An exact migration warns about nothing"
-    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "Only the v3 block remains"
-}
-
-run_test_with_setup test_glab_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 glab blocks both removed in one run"
-
-# #1928: the leftover warning matches edited headers, not just exact ones —
-# an edited header defeats the exact removal, so the warning is all that's left.
-test_glab_legacy_header_trailing_space_warned() {
-    _write_glab_legacy_rc
-    command sed -i 's/^# setup-glab: GITLAB_TOKEN$/&   /' "$TEST_HOME/.bashrc"
-    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN   $' "$TEST_HOME/.bashrc")" \
-        "Precondition: the pre-#1711 header has trailing whitespace"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "removed pre-#1711 token snippet" \
-        "A header-edited pre-#1711 block is not reported removed"
-    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-glab: GITLAB_TOKEN' —" \
-        "A trailing-whitespace pre-#1711 header is warned about, quoted trimmed"
-}
-
-test_glab_v2_header_appended_comment_warned() {
-    _write_glab_v2_rc
-    command sed -i 's/^\(# setup-glab: GITLAB_TOKEN (v2.*\)$/  \1 # keep\x07/' "$TEST_HOME/.bashrc"
-    assert_equals "1" "$(command grep -c '^  # setup-glab: GITLAB_TOKEN (v2.* # keep' "$TEST_HOME/.bashrc")" \
-        "Precondition: the v2 header is indented with a comment appended"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
-        "A header-edited v2 block is not reported removed"
-    assert_contains "$output" "still has an older token block ('# setup-glab: GITLAB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto) # keep' —" \
-        "An indented, commented v2 header is warned about, trimmed and control-char free"
-    assert_not_contains "$output" $'\a' "Control characters from the rc never reach the warning"
-}
-
-# #1928: the loose match must not fire on the v3 block (even edited) or on a
-# lookalike stem that is not word-bounded.
-test_glab_v3_and_lookalike_not_warned() {
-    printf 'before\n# setup-glab: GITLAB_TOKENS_NOTE\n  # setup-glab: GITLAB_TOKEN (v3, edited)\n' >"$TEST_HOME/.bashrc"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "still has an older token block" \
-        "An edited v3 header and a GITLAB_TOKENS lookalike are not warned about"
-    command printf 'before\n' >"$TEST_HOME/.bashrc"
-    _run_setup_glab_authed >/dev/null || true
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "Precondition: the v3 block was appended"
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "still has an older token block" \
-        "A rerun over the current v3 block warns about nothing"
-}
-
-run_test_with_setup test_glab_legacy_header_trailing_space_warned "#1928: trailing-whitespace pre-#1711 header is warned about"
-run_test_with_setup test_glab_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
-run_test_with_setup test_glab_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
-
-# #1928: an over-long edited header is quoted capped at 120 chars, and a v3
-# lookalike with more digits ("(v30)") is not mistaken for the v3 block.
-test_glab_long_and_v30_headers_warned() {
-    local long
-    long="# setup-glab: GITLAB_TOKEN # $(command printf 'x%.0s' {1..200})"
-    command printf 'before\n%s\n# setup-glab: GITLAB_TOKEN (v30)\n' "$long" >"$TEST_HOME/.bashrc"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "older token block ('${long:0:117}...' —" \
-        "An over-long header is quoted truncated to 117 chars plus an ellipsis"
-    assert_not_contains "$output" "${long:0:118}" \
-        "No more than 117 chars of the over-long header reach the warning"
-    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN (v30)' —" \
-        "A (v30) header is not treated as the v3 block"
-    # The append check shares the warning's v3 predicate: a (v30) header must
-    # not suppress the real block, or the rc would carry no v3 block at all.
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3, #1893" \
-        "The real v3 block is still appended beside a (v30) header"
-}
-
-# #1928: the cap boundary — exactly 120 chars is quoted whole, 121 truncates.
-test_glab_header_cap_boundary() {
-    local at over pad
-    pad=$(command printf 'x%.0s' {1..200})
-    at="# setup-glab: GITLAB_TOKEN # $pad"
-    at="${at:0:120}"
-    over="${at}y"
-    command printf 'before\n%s\n' "$at" >"$TEST_HOME/.bashrc"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "older token block ('${at}' —" \
-        "A 120-char header is quoted whole, with no ellipsis"
-    command printf 'before\n%s\n' "$over" >"$TEST_HOME/.bashrc"
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "older token block ('${over:0:117}...' —" \
-        "A 121-char header is truncated to 117 chars plus an ellipsis"
-}
-
-run_test_with_setup test_glab_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
-run_test_with_setup test_glab_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
-
-# #1928: punctuation right after the stem still marks a header (the stem ends
-# at a non-identifier char), and a bare "(v3" header is the v3 block — not
-# warned about, and no duplicate v3 block appended.
-test_glab_punctuated_and_bare_v3_headers() {
-    command printf 'before\n# setup-glab: GITLAB_TOKEN(v2, edited)\n# setup-glab: GITLAB_TOKEN:\n' >"$TEST_HOME/.bashrc"
-    local output
-    output=$(_run_setup_glab_authed) || true
-    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN(v2, edited)' —" \
-        "A header with no space before its suffix is warned about"
-    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN:' —" \
-        "A header with punctuation right after the stem is warned about"
-    command printf 'before\n# setup-glab: GITLAB_TOKEN (v3\n' >"$TEST_HOME/.bashrc"
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "still has an older token block" \
-        "A header ending at (v3 is the current block, not a leftover"
-    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "No duplicate v3 block is appended beside a bare (v3 header"
-    command printf 'before\n# setup-glab: GITLAB_TOKEN(v3, unspaced)\n' >"$TEST_HOME/.bashrc"
-    output=$(_run_setup_glab_authed) || true
-    assert_not_contains "$output" "still has an older token block" \
-        "An unspaced (v3 header is the current block, not a leftover"
-    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
-        "No duplicate v3 block is appended beside an unspaced (v3 header"
-}
-
-run_test_with_setup test_glab_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
-
+# Generate test report
 generate_report
