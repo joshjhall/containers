@@ -74,6 +74,11 @@ _fetch() {
 
 _calls() { command cat "$TEST_TEMP_DIR/calls"; }
 
+# _gh_calls — how many logged calls are gh invocations. Line-anchored on
+# purpose: curl's logged argv carries the random mktemp `-o` path, and a
+# suffix ending in "gh" made an unanchored "gh " substring match (#1859).
+_gh_calls() { command grep -c '^gh ' "$TEST_TEMP_DIR/calls" || true; }
+
 test_curl_success_writes_dest() {
     _stubs ok ok
     CACHE_DIR=""
@@ -81,7 +86,7 @@ test_curl_success_writes_dest() {
     _fetch
     assert_equals "0" "$RC" "helper exits 0 when curl succeeds"
     assert_equals "curl-payload" "$(command cat "$TEST_TEMP_DIR/out")" "DEST holds curl's download"
-    assert_not_contains "$(_calls)" "gh " "gh fallback is not used when curl succeeds"
+    assert_equals "0" "$(_gh_calls)" "gh fallback is not used when curl succeeds"
 }
 
 test_curl_retries_every_transient_error() {
@@ -136,7 +141,7 @@ test_non_github_url_has_no_fallback() {
     SHA=""
     _fetch "https://example.com/files/tool.tar.gz"
     assert_not_equals "0" "$RC" "a non-GitHub URL fails when curl fails"
-    assert_not_contains "$(_calls)" "gh " "gh is not tried for a non-GitHub URL"
+    assert_equals "0" "$(_gh_calls)" "gh is not tried for a non-GitHub URL"
 }
 
 test_download_populates_cache_and_second_fetch_hits() {
