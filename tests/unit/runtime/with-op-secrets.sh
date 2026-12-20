@@ -390,9 +390,31 @@ test_cache_unreadable_silent() {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    assert_contains "$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')" "Permission denied" \
-        "Mutant (no -r pre-check) is caught: the failed open is printed"
+    local out
+    out=$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')
     command chmod 600 "$CACHE_FILE"
+    assert_contains "$out" "Permission denied" \
+        "Mutant (no -r pre-check) is caught: the failed open is printed"
+}
+
+# A lost open race (the cache unlinked after the pre-open checks) must not
+# trip a caller's set -e: load never fails (#1943). The pre-open check is
+# overridden to unlink the cache, so the 9< open itself fails.
+test_cache_load_lost_race_set_e() {
+    local probe='set -e; _op_secrets_cache_openable() { command rm -f "$1"; }; op_secrets_cache_load "$CACHE"; printf survived'
+    assert_contains "$(_lib "$probe" | command tr -d '\n')" "survived[rc=0]" \
+        "load: a failed open under set -e returns 0"
+    local m="$TEST_TEMP_DIR/lib-no-set-e-guard.sh" err
+    err=$(_mutant "$m" 's/9<"\$_cache" || :$/9<"$_cache"/' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    # The first probe unlinked the cache; recreate it so the mutant's open fails
+    # the same way (via the override), not because openable was never reached.
+    printf 'export GIT_USER_NAME=x\n' >"$CACHE_FILE"
+    command chmod 600 "$CACHE_FILE"
+    assert_not_contains "$(LIB_SRC="$m" _lib "$probe")" "survived" \
+        "Mutant (no || :) is caught: set -e aborts the caller"
 }
 
 # Check-then-source (#1943): a swap of the path AFTER every check passed must
@@ -548,6 +570,7 @@ run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutat
 run_test_with_setup test_cache_fd_path_mismatch_rejected "fd 9 must be the file the path names (mutation-checked)"
 run_test_with_setup test_cache_fd_non_regular_rejected "Post-open -f refuses a non-regular fd 9 (mutation-checked)"
 run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silently (mutation-checked)"
+run_test_with_setup test_cache_load_lost_race_set_e "Lost open race does not trip set -e (mutation-checked)"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
