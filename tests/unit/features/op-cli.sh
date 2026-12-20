@@ -865,19 +865,28 @@ test_op_secrets_cache_no_interactive_guard() {
     fi
 }
 
-# Static: the 66 loader delegates to the shared safe loader (#1870), which
-# checks file ownership with -O. Behaviour is pinned by
-# tests/unit/features/lib/bashrc/op-secrets-cache.sh.
+# Static: the 66 loader delegates to the shared safe loader (#1870), whose
+# _op_secrets_cache_trusted guard (#1904) requires a regular (-f; a FIFO would
+# hang shell startup), non-symlink, user-owned, 0600 file before either reader
+# sources the cache. Behaviour (with mutation checks) is pinned by
+# tests/unit/runtime/with-op-secrets.sh.
 test_op_secrets_cache_ownership_check() {
     local loader="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
     local lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
     assert_file_contains "$loader" 'op_secrets_cache_load "/dev/shm/op-secrets-cache"' \
         "66 loader uses the safe loader instead of sourcing the cache"
-    if command grep -Fq '[ -O "$_cache" ]' "$lib"; then
-        pass_test "op-secrets-cache lib checks file ownership with -O"
-    else
-        fail_test "op-secrets-cache lib should check file ownership with -O"
-    fi
+    local guard
+    for guard in '[ -f "$_c" ] || return 1' '[ ! -L "$_c" ] || return 1' \
+        '[ -O "$_c" ] || return 1' '[ "$_mode" = "600" ] || return 1'; do
+        # -F: these guards are full of regex metacharacters ([ ] $).
+        if command grep -Fq -- "$guard" "$lib"; then
+            pass_test "trusted-cache guard has: $guard"
+        else
+            fail_test "trusted-cache guard missing: $guard"
+        fi
+    done
+    assert_equals "2" "$(command grep -c '^    _op_secrets_cache_trusted "\$_cache" || return' "$lib")" \
+        "both get and load gate on _op_secrets_cache_trusted"
 }
 
 # Static: the safe loader disables xtrace while a secret may be in flight
@@ -900,7 +909,7 @@ test_op_secrets_cache_correct_path() {
 
 run_test test_op_secrets_cache_file_exists "OP secrets cache: source file exists"
 run_test test_op_secrets_cache_no_interactive_guard "OP secrets cache: no interactive-shell guard"
-run_test test_op_secrets_cache_ownership_check "OP secrets cache: checks file ownership with -O"
+run_test test_op_secrets_cache_ownership_check "OP secrets cache: symlink/owner/mode guard on both readers"
 run_test test_op_secrets_cache_disables_xtrace "OP secrets cache: disables xtrace"
 run_test test_op_secrets_cache_installed_by_op_cli "OP secrets cache: installed by op-cli.sh"
 run_test test_op_secrets_cache_correct_path "OP secrets cache: correct cache path"
