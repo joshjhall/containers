@@ -255,7 +255,7 @@ esac
 fs_health_root_is_scannable() {
     local name="$1" value="$2" resolved candidate
 
-    resolved=$(cd "$value" 2>/dev/null && pwd -P) || resolved=""
+    resolved=$(cd -- "$value" 2>/dev/null && pwd -P) || resolved=""
     # Collapse repeated leading slashes before comparing. `pwd -P` does NOT do
     # this for the two-slash case: POSIX explicitly permits an implementation to
     # treat a leading `//` as distinct, and this one does — measured, `cd // &&

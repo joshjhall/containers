@@ -214,6 +214,19 @@ test_relative_root_ignores_inherited_cdpath() {
         "An inherited CDPATH must not redirect the persisted root to a decoy"
 }
 
+test_dash_leading_relative_root_is_persisted_absolute() {
+    # A bare `-repo` is a legal relative directory name, but without `cd --`
+    # bash parses it as an option and the resolution fails (the run then bails
+    # out and clears the snapshot). Pins the `--` on the snapshot resolver.
+    make_repo "$TEST_TEMP_DIR/-repo"
+    run_fs_health_relative_root "$TEST_TEMP_DIR" "-repo" >/dev/null
+
+    local expected
+    expected=$(cd -- "$TEST_TEMP_DIR/-repo" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A dash-leading relative root is resolved, not parsed as a cd option"
+}
+
 test_absolute_project_root_is_persisted_verbatim() {
     # Absolute roots are NOT pwd -P'd: a symlinked mount must keep following
     # its link on the hourly leg. Route the root through a symlink so a
@@ -245,6 +258,7 @@ run_test_with_setup test_relative_project_root_is_persisted_absolute "Relative P
 run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
 run_test_with_setup test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
 run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
+run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 
 # Generate test report
