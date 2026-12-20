@@ -588,7 +588,12 @@ case "$FS_HEALTH_MAX_DEPTH" in
 esac
 
 # Report-only mode: detect and warn, but make no changes.
+#
+# Read by the sourced repo-tree fragment, which the pre-commit shellcheck (no
+# -x) cannot follow — hence the SC2034 directives on both assignments.
+# shellcheck disable=SC2034
 FIX_ENABLED=true
+# shellcheck disable=SC2034
 if [ "${SKIP_CASE_FIX:-false}" = "true" ]; then
     FIX_ENABLED=false
 fi
@@ -1079,10 +1084,60 @@ entry_git_dir_is_trusted() {
     # git's realpath differ from the path resolved first, which rejects.
     entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || return 1
 
-    # An unreadable or non-repo entry is not a rejection — discover_repos has
-    # already established the .git exists, so a failure here means git itself
-    # would not open it, and there is nothing to repair either way.
-    git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    # Git refusing to open the entry is REPORTED, not skipped silently (issue
+    # #923). discover_repos has already established a .git exists, so git
+    # itself will not open it and there is nothing to repair either way — but a
+    # silent skip made that entry vanish from the scan without trace: the same
+    # invisible-non-repair #828 fixed.
+    #
+    # The report carries git's own reason rather than a guess. The likeliest
+    # cause is a worktree whose owning repo was deleted (a `gitdir:` pointer at
+    # nothing), but safe.directory's "dubious ownership" refusal on a bind mount
+    # owned by another UID lands here too, with a healthy .git and a different
+    # fix. ONE line — the first `fatal:` line, since git may print `warning:`
+    # lines first (an unreadable HOME config, say), else the first line — with
+    # control characters neutralized: the text quotes paths from the
+    # attacker-writable pointer, so it must not be able to forge a log line or
+    # emit a terminal escape.
+    #
+    # stderr goes to a scratch file so the reason comes from the SAME run that
+    # failed: re-running git to ask why would let a racing writer change the
+    # pointer in between and the log describe a state that was never refused.
+    # If no scratch file can be made the refusal still happens; it just says
+    # the reason was not captured rather than claiming git gave none.
+    #
+    # The file is opened on a descriptor and unlinked BEFORE git runs, so a
+    # scan killed while git hangs (a stalled bind mount, a container stop
+    # mid-boot) leaves nothing behind in $TMPDIR — no trap needed, which
+    # matters because a trap here would clobber the caller's. It is read back
+    # through /dev/fd/N, which on Linux reopens the unlinked file at offset 0.
+    local rev_err="" rev_errf rev_errfd="" rev_rc=0
+    if rev_errf=$(command mktemp 2>/dev/null); then
+        # Braces keep the 2>/dev/null temporary: on a bare `exec` it would
+        # silence the whole script's stderr from here on.
+        { exec {rev_errfd}<>"$rev_errf"; } 2>/dev/null || rev_errfd=""
+        command rm -f "$rev_errf"
+    fi
+    if [ -n "$rev_errfd" ]; then
+        git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>&"$rev_errfd") || rev_rc=$?
+        if [ "$rev_rc" -ne 0 ]; then
+            rev_err=$(command grep -m 1 '^fatal:' "/dev/fd/$rev_errfd" 2>/dev/null) ||
+                rev_err=$(command head -n 1 "/dev/fd/$rev_errfd" 2>/dev/null) || true
+            rev_err="${rev_err:-no error output}"
+        fi
+        exec {rev_errfd}>&-
+    else
+        git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null) || rev_rc=$?
+        rev_err="reason not captured: no scratch file"
+    fi
+    if [ "$rev_rc" -ne 0 ]; then
+        rev_err="${rev_err//[[:cntrl:]]/?}"
+        # %q, like the symlink refusal in discover_repos: the name is chosen by
+        # whoever can write under the workspace, so it must not forge log lines.
+        command printf '%s %q: git cannot open its git dir — not repairing (git: %s)\n' \
+            "$LOG_PREFIX" "$entry" "$rev_err" >&2
+        return 1
+    fi
 
     # Ordinary repo: the git dir is the entry's own .git.
     if [ "$git_dir" = "${entry_resolved}/.git" ]; then
@@ -1104,7 +1159,11 @@ entry_git_dir_is_trusted() {
         fi
         # A back-pointer naming a DIFFERENT entry is the clearest rejection
         # there is: this git dir is already spoken for by another worktree.
-        command echo "$LOG_PREFIX ${entry}: git dir '$git_dir' is registered to '${back_resolved}', not to this entry — not repairing" >&2
+        # Every name here is %q-escaped: the entry, and the paths read out of
+        # its pointer files, are chosen by whoever can write under the
+        # workspace, and printed raw a newline in one would forge a log line.
+        command printf '%s %q: git dir %q is registered to %q, not to this entry — not repairing\n' \
+            "$LOG_PREFIX" "$entry" "$git_dir" "$back_resolved" >&2
         return 1
     fi
 
@@ -1146,7 +1205,8 @@ entry_git_dir_is_trusted() {
         return 1
     fi
 
-    command echo "$LOG_PREFIX ${entry}: git dir '$git_dir' is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health ${entry}' if this is intentional)" >&2
+    command printf "%s %q: git dir %q is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health %q' if this is intentional)\n" \
+        "$LOG_PREFIX" "$entry" "$git_dir" "$entry" >&2
     return 1
 }
 
@@ -1199,6 +1259,13 @@ discover_repos() {
     # glob: the glob yields the unexpanded pattern itself when the directory is
     # empty, and silently skips a dotted mount. -print0 keeps paths containing
     # spaces or newlines intact.
+    #
+    # -H follows WORKSPACE_ROOT itself when it is a symlink, and NOTHING below
+    # it (issue #923). Without it find does not descend into a symlinked start
+    # point at all, so a symlinked root — supported, per the note above — had
+    # its own repo scanned and every depth-1 repo under it silently dropped.
+    # Depth-1 symlinks are still not followed: -H is command-line-only, and the
+    # [ -L ] check below refuses them regardless.
     while IFS= read -r -d '' entry; do
         # Skip a depth-1 SYMLINK before anything dereferences it (issue #916).
         # `[ -d ]` and `[ -e ]` both follow symlinks, so without this a link
@@ -1210,7 +1277,7 @@ discover_repos() {
         # different diagnostics: a symlink is a shape this scan does not follow,
         # not a repo whose pointer is suspect.
         if [ -L "$entry" ]; then
-            command echo "$LOG_PREFIX ${entry} is a symlink — not following it" >&2
+            command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
             continue
         fi
 
@@ -1233,7 +1300,7 @@ discover_repos() {
         entry_git_dir_is_trusted "$entry_resolved" || continue
 
         command printf '%s\0%s\0%s\0' "$entry" "$entry_resolved" "$FS_HEALTH_TRUSTED_GIT_DIR"
-    done < <(/usr/bin/find "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+    done < <(/usr/bin/find -H "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
 
     return 0
 }

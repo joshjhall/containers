@@ -570,6 +570,287 @@ test_planted_pointer_at_workspace_root_is_refused() {
         "The root-level refusal should be reported too"
 }
 
+test_unopenable_git_dir_is_reported() {
+    # A `.git` pointer at nothing — a worktree whose owning repo was deleted —
+    # passes discovery's `-e .git` test but git will not open it. That used to
+    # drop the entry from the scan silently (issue #923); it must be reported,
+    # and must not stop the scan reaching the repos beside it.
+    #
+    # TWO orphans, both required in the report: find walks in readdir order,
+    # which is filesystem-dependent, so the healthy repo may well be walked
+    # first and its repair proves nothing about an abort. What does is the
+    # pair — a scan that stopped at the first unopenable entry leaves the other
+    # one unreported, whatever the order.
+    local ws="$TEST_TEMP_DIR/ws-unopenable"
+    plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+    plant_git_pointer "$ws/zz-orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+    make_repo "$ws/healthy"
+
+    # The gate is handed the RESOLVED entry, so that is what it names —
+    # canonicalize here so a symlinked TEST_TEMP_DIR cannot fail the match.
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "$ws_real/orphan: git cannot open its git dir" \
+        "An entry whose .git git will not open should be reported, not dropped silently"
+    assert_contains "$output" "$ws_real/zz-orphan: git cannot open its git dir" \
+        "Every unopenable entry should be reported, wherever it falls in the walk"
+    assert_contains "$output" "(git: fatal: " \
+        "The report should carry git's own reason, not a guess at the cause"
+    assert_equals "true" "$(get_ignorecase_at "$ws/healthy")" \
+        "A broken sibling must not stop the scan repairing the healthy repo"
+}
+
+test_unopenable_git_dir_at_workspace_root_is_reported() {
+    # The root goes through the same gate, so a dangling pointer AT the root is
+    # reported too — and the depth-1 repos under it are still discovered.
+    local ws="$TEST_TEMP_DIR/ws-root-unopenable"
+    plant_git_pointer "$ws" "$TEST_TEMP_DIR/no-such-root-gitdir"
+    make_repo "$ws/healthy"
+
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "$ws_real: git cannot open its git dir" \
+        "An unopenable .git at the workspace root should be reported"
+    assert_equals "true" "$(get_ignorecase_at "$ws/healthy")" \
+        "A broken root .git must not stop discovery of the repos under it"
+}
+
+test_unopenable_git_dir_report_escapes_the_name() {
+    # The name is chosen by whoever can write under the workspace. Printed raw,
+    # an embedded newline would forge a log line of the attacker's choosing;
+    # %q keeps the whole name on the refusal's own line.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-forge"
+    local name=$'orphan\n[workspace-fs-health] FORGED'
+    plant_git_pointer "$ws/$name" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "git cannot open its git dir" \
+        "The unopenable entry should still be reported"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "An embedded newline must not start a forged log line"
+}
+
+test_unopenable_git_dir_report_neutralizes_git_reason() {
+    # git's reason is relayed into the log, and it can quote attacker-chosen
+    # paths. Current git already replaces control characters in its own error
+    # text (measured: an ESC in the entry name comes back as '?'), so a real
+    # git cannot exercise this layer — a stub can. It fails the trust gate's
+    # rev-parse with a raw ESC and a newline-forged second line on stderr, the
+    # shape an older git or a wrapper could emit; everything else is real git.
+    # It also numbers its calls: the reason must come from the run that FAILED
+    # (call 1), not from a re-run that a racing writer could have changed.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-reason"
+    local stub="$TEST_TEMP_DIR/reason-git-stub"
+    local counter="$TEST_TEMP_DIR/reason-git-calls"
+    local real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<REASON_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    n=\$(( \$(command cat "$counter" 2>/dev/null || command echo 0) + 1 ))
+    command echo "\$n" >"$counter"
+    command printf 'fatal: bad \\033[31mred call %s\\n[workspace-fs-health] FORGED\\n' "\$n" >&2
+    exit 128
+fi
+exec "$real_git" "\$@"
+REASON_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "(git: fatal: bad ?[31mred call 1)" \
+        "git's first line, from the failing run itself, should be relayed with control characters neutralized"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "A second line of git's reason must not reach the log as a forged line"
+    assert_equals "0" "$(command printf '%s' "$output" | command grep -c $'\e' || true)" \
+        "No raw ESC byte from git's reason may reach the log"
+}
+
+test_unopenable_git_dir_report_prefers_the_fatal_line() {
+    # git can print `warning:` lines before the `fatal:` that explains the
+    # failure; relaying the first line would name the warning as the reason.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-warning"
+    local stub="$TEST_TEMP_DIR/warning-git-stub"
+    local real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<WARNING_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command printf 'warning: unable to access config: Permission denied\\nfatal: the real reason\\n' >&2
+    exit 128
+fi
+exec "$real_git" "\$@"
+WARNING_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "(git: fatal: the real reason)" \
+        "The relayed reason should be git's fatal line, not a preceding warning"
+}
+
+test_unopenable_git_dir_report_without_scratch_file() {
+    # With no scratch file for git's stderr the refusal must still happen, and
+    # must say the reason was not captured rather than that git gave none.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-notmp"
+    plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local output
+    output=$(TMPDIR="$TEST_TEMP_DIR/no-such-tmpdir" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "orphan: git cannot open its git dir" \
+        "The refusal should still be reported when no scratch file can be made"
+    assert_contains "$output" "(git: reason not captured: no scratch file)" \
+        "A missing scratch file should be named, not passed off as git saying nothing"
+}
+
+test_killed_scan_leaves_no_scratch_file() {
+    # The scan can be killed while git runs (a stalled bind mount, a container
+    # stopped mid-boot). The scratch file holding git's stderr must already be
+    # gone from $TMPDIR by then, or every such kill leaves one behind.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-kill"
+    local tmp="$TEST_TEMP_DIR/kill-tmpdir"
+    local started="$TEST_TEMP_DIR/kill-git-started"
+    local stub="$TEST_TEMP_DIR/hanging-git-stub"
+    local real_git
+    real_git=$(command -v git)
+    command mkdir -p "$tmp"
+    command cat >"$stub" <<HANG_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command printf '%s\n' "\$\$" >"$started"
+    exec /usr/bin/sleep 30
+fi
+exec "$real_git" "\$@"
+HANG_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    (
+        unset PROJECT_ROOT 2>/dev/null || true
+        export WORKSPACE_ROOT="$ws" FS_CASE_STATE=insensitive TMPDIR="$tmp"
+        export SKIP_CASE_CHECK=false SKIP_CASE_FIX=false FS_HEALTH_ENV_FILE
+        export FS_HEALTH_STAT=/usr/bin/stat FS_HEALTH_GIT="$stub" FS_HEALTH_XATTR_PROBE=""
+        exec bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    ) &
+    local scan_pid=$!
+
+    local _
+    for _ in $(command seq 1 100); do
+        [ -s "$started" ] && break
+        /usr/bin/sleep 0.1
+    done
+    assert_file_exists "$started" "The stub git should be running when the scan is killed"
+
+    local left_while_running
+    left_while_running=$(command ls -A "$tmp")
+    kill -TERM "$scan_pid" 2>/dev/null || true
+    wait "$scan_pid" 2>/dev/null || true
+    kill -TERM "$(command cat "$started" 2>/dev/null)" 2>/dev/null || true
+
+    assert_equals "" "$left_while_running" \
+        "No scratch file may exist in TMPDIR while git runs"
+    assert_equals "" "$(command ls -A "$tmp")" \
+        "Killing the scan mid-git must leave no scratch file behind"
+}
+
+test_trust_gate_refusals_escape_planted_names() {
+    # The sibling refusals print names an attacker chooses too: the depth-1
+    # symlink, and the entry plus the git dir its planted pointer names. None
+    # may let an embedded newline start a forged log line.
+    local ws="$TEST_TEMP_DIR/ws-refusal-forge"
+    seed_outside_repo
+    command mkdir -p "$ws"
+    command ln -s "$OUTSIDE_REPO" "$ws/"$'link\n[workspace-fs-health] FORGED-LINK'
+    plant_git_pointer "$ws/"$'evil\n[workspace-fs-health] FORGED-PTR' "$OUTSIDE_REPO/.git"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "is a symlink" \
+        "The planted symlink should still be refused"
+    assert_contains "$output" "is neither this entry's own .git" \
+        "The planted pointer should reach the neither-own-nor-registered refusal"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "No refusal may let an embedded newline start a forged log line"
+}
+
+test_trust_gate_refusal_escapes_planted_git_dir_path() {
+    # The pointer's TARGET is attacker-chosen too, not just the entry name: a
+    # git dir whose own path carries a newline must not forge a log line
+    # through the "%q" git-dir slot of the refusal.
+    local ws="$TEST_TEMP_DIR/ws-gitdir-forge"
+    local victim="$TEST_TEMP_DIR/"$'victim\n[workspace-fs-health] FORGED-GITDIR'
+    make_repo "$victim"
+    command mkdir -p "$ws"
+    plant_git_pointer "$ws/evil" "$victim/.git"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "is neither this entry's own .git" \
+        "The pointer at the newline-named git dir should reach the refusal whose git-dir slot this pins"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "A newline in the planted git-dir path must not forge a log line"
+}
+
+test_symlinked_workspace_root_is_followed() {
+    # Locks a DELIBERATE asymmetry (#916): depth-1 symlinks are refused, but a
+    # symlinked WORKSPACE_ROOT is the operator's own configuration and is
+    # followed. "Fixing" the inconsistency would silently break that setup.
+    local real_ws="$TEST_TEMP_DIR/ws-real"
+    local link_ws="$TEST_TEMP_DIR/ws-link"
+    make_repo "$real_ws"
+    make_repo "$real_ws/inner"
+    command ln -s "$real_ws" "$link_ws"
+
+    local output
+    output=$(run_fs_health_workspace "$link_ws" insensitive)
+
+    assert_equals "true" "$(get_ignorecase_at "$real_ws")" \
+        "A symlinked WORKSPACE_ROOT that is itself a repo should be scanned"
+    assert_equals "true" "$(get_ignorecase_at "$real_ws/inner")" \
+        "Repos under a symlinked WORKSPACE_ROOT should be discovered and scanned"
+    assert_not_contains "$output" "$link_ws is a symlink" \
+        "A symlinked WORKSPACE_ROOT must not be refused as a symlink"
+}
+
+test_symlinked_workspace_root_still_refuses_depth1_symlinks() {
+    # Following the ROOT (find -H) must not widen to following what is under
+    # it. With both depth-1 defenses removed (the [ -L ] guard AND the
+    # resolved-path check — either alone still refuses), the test above still
+    # passes while the scan walks a planted link into a repo outside the
+    # workspace; this one fails. Measured by removing both on a scratch copy.
+    local real_ws="$TEST_TEMP_DIR/ws-real-planted"
+    local link_ws="$TEST_TEMP_DIR/ws-link-planted"
+    seed_outside_repo
+    command mkdir -p "$real_ws"
+    command ln -s "$OUTSIDE_REPO" "$real_ws/link-out"
+    command ln -s "$real_ws" "$link_ws"
+
+    local output
+    output=$(run_fs_health_workspace "$link_ws" insensitive)
+
+    assert_equals "unset" "$(get_ignorecase_at "$OUTSIDE_REPO")" \
+        "A depth-1 symlink under a symlinked root must still not be followed"
+    assert_contains "$output" "$link_ws/link-out is a symlink" \
+        "The refused depth-1 symlink should be reported under a symlinked root too"
+}
+
 test_ordinary_repo_at_workspace_root_still_repaired() {
     # Guard the other side of that gate: the root being a plain repo is the
     # single-mount layout #828 deliberately kept working.
@@ -627,6 +908,31 @@ test_git_dir_registered_to_another_entry_is_refused() {
 
     assert_contains "$output" "is registered to" \
         "A git dir whose back-pointer names a different entry gets its own refusal"
+}
+
+test_registered_to_refusal_escapes_planted_name() {
+    # The "registered to" refusal prints the entry AND the back-pointer path
+    # read from a pointer file; both are attacker-chosen. Same fixture as the
+    # test above, with an impostor whose name carries a newline: the refusal
+    # must be reached and must not let that newline start a forged log line.
+    local ws="$TEST_TEMP_DIR/ws-misregistered-forge"
+    make_repo "$ws/repo"
+    command echo "x" >"$ws/repo/f.txt"
+    git -C "$ws/repo" add -A >/dev/null 2>&1
+    git -C "$ws/repo" commit -qm "seed" >/dev/null 2>&1
+    git -C "$ws/repo" worktree add -q "$ws/real-wt" -b mis-forge-branch >/dev/null 2>&1
+
+    local wt_gitdir
+    wt_gitdir=$(git -C "$ws/real-wt" rev-parse --absolute-git-dir 2>/dev/null)
+    plant_git_pointer "$ws/"$'impostor\n[workspace-fs-health] FORGED-REG' "$wt_gitdir"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" sensitive)
+
+    assert_contains "$output" "is registered to" \
+        "The newline-named impostor should reach the registered-to refusal"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "The registered-to refusal must not let an embedded newline forge a log line"
 }
 
 test_workspace_root_home_is_refused() {
@@ -1607,10 +1913,22 @@ run_test_with_setup test_separate_git_dir_is_refused_by_discovery "Discovery ref
 run_test_with_setup test_separate_git_dir_repaired_in_single_scope "Single scope still repairs a --separate-git-dir repo"
 run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "A pointer at a non-.git-named victim is refused"
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
+run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
+run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
+run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
+run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
+run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
+run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
+run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
+run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
+run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
+run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
+run_test_with_setup test_symlinked_workspace_root_still_refuses_depth1_symlinks "A symlinked root still refuses depth-1 symlinks"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
 run_test_with_setup test_workspace_root_double_slash_is_refused "WORKSPACE_ROOT=// is refused"
 run_test_with_setup test_workspace_root_dot_form_is_refused "A path-equivalent root form is refused"
 run_test_with_setup test_git_dir_registered_to_another_entry_is_refused "A git dir registered to another entry is refused"
+run_test_with_setup test_registered_to_refusal_escapes_planted_name "The registered-to refusal escapes a planted name"
 run_test_with_setup test_workspace_root_home_is_refused "WORKSPACE_ROOT=/home is refused"
 run_test_with_setup test_workspace_root_every_system_dir_is_refused "Every denylisted system directory is refused"
 run_test_with_setup test_denylist_sweep_covers_every_script_entry "The sweep's list matches the script's denylist"
