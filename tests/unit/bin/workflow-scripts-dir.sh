@@ -702,19 +702,24 @@ test_symlinked_ancestor_resolves_to_physical_path() {
 # different dir instead of refusing the candidate it was given.
 test_newline_in_candidate_path_refused() {
     setup
-    local nl=$'\n' rc=0 mid tail
+    local nl=$'\n' rc=0 mid tail err
     mid="$TEST_DIR/a${nl}b/scripts"
     make_scripts_dir "$mid"
-    run_resolver "WORKFLOW_SCRIPTS_DIR=$mid" >/dev/null 2>&1 || rc=$?
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$mid" 2>&1 >/dev/null)" || rc=$?
     assert_not_equals "0" "$rc" "a candidate whose path holds a newline is refused"
-    assert_refusing "$mid" "newline in its path"
+    # The refusal names the real reason, on one line (the path is %q-quoted).
+    assert_contains "$err" "physical path contains a newline" "stderr names the newline as the reason for refusal"
+    # Only the refusal line (the first; %q keeps it whole) — the generic
+    # not-found guidance after it legitimately mentions ownership/mode.
+    assert_not_contains "${err%%"${nl}"*}" "group/world-writable" "the newline refusal does not cite an unrelated ownership/mode reason"
 
     tail="$TEST_DIR/t/scripts${nl}"
     make_scripts_dir "$tail"
     make_scripts_dir "$TEST_DIR/t/scripts"
     rc=0
-    run_resolver "WORKFLOW_SCRIPTS_DIR=$tail" >/dev/null 2>&1 || rc=$?
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$tail" 2>&1 >/dev/null)" || rc=$?
     assert_not_equals "0" "$rc" "a candidate whose path ENDS in a newline is refused, not swapped for its sibling"
+    assert_contains "$err" "physical path contains a newline" "the trailing-newline candidate is refused for its newline"
     teardown
 }
 

@@ -187,13 +187,18 @@ accept() {
     phys="$(physical_dir "$dir")" || return 1
     phys="${phys%"${nl}x"}"
     is_scripts_dir "$phys" || return 1
-    shown="$dir"
-    [ "$phys" = "$dir" ] || shown="$dir (physically $phys)"
     # A newline anywhere in the physical path would be mangled by the caller's
     # `$(...)` (a trailing one is stripped outright), so the exec'd path would
-    # differ from the vetted one: refuse it.
-    case "$phys" in *"$nl"*) phys="" ;; esac
-    if [ -z "$phys" ] || ! is_trusted_dir "$phys"; then
+    # differ from the vetted one: refuse it, naming the real reason (`%q` keeps
+    # the path on one stderr line).
+    case "$phys" in *"$nl"*)
+        /usr/bin/printf 'workflow-scripts-dir: refusing %q — its physical path contains a newline, which the caller cannot receive intact; skipping (#1907).\n' "$phys" >&2
+        return 1
+        ;;
+    esac
+    shown="$dir"
+    [ "$phys" = "$dir" ] || shown="$dir (physically $phys)"
+    if ! is_trusted_dir "$phys"; then
         command echo "workflow-scripts-dir: refusing $shown — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink that is absolute or climbs out via ..; skipping (#667/#1026/#1045/#1907)." >&2
         return 1
     fi
