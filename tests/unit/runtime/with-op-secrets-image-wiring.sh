@@ -62,9 +62,19 @@ has_launcher_chmod() {
 
 # lib/ lands at /tmp/build-scripts, and /tmp/build-scripts/runtime is copied
 # to /opt/container-runtime — so lib/runtime/X ends up at /opt/container-runtime/X.
+# Both steps must sit in the FINAL build stage (the shipped image; the
+# Dockerfile is multi-stage) with the COPY before the cp, or the tree the cp
+# reads is not the one the COPY wrote.
 has_runtime_tree_copy() {
-    command grep -qxF "COPY lib /tmp/build-scripts" "$1" &&
-        command grep -qE '^RUN cp -r /tmp/build-scripts/runtime /opt/container-runtime( |$)' "$1"
+    /usr/bin/awk '
+        /^FROM / { stage++ }
+        $0 == "COPY lib /tmp/build-scripts" && !copy { copy = NR; copy_stage = stage }
+        /^RUN cp -r \/tmp\/build-scripts\/runtime \/opt\/container-runtime( |$)/ && !cp {
+            cp = NR; cp_stage = stage
+        }
+        END {
+            exit !(copy && cp && copy < cp && copy_stage == stage && cp_stage == stage)
+        }' "$1"
 }
 
 # lib/runtime/lib/op-secrets-cache.sh is not excluded from the build context by
@@ -231,6 +241,24 @@ test_mutant_no_lib_copy_caught() {
         "Mutant (COPY lib dropped) is caught"
 }
 
+test_mutant_lib_copy_after_cp_caught() {
+    # COPY lib moved below the cp: the cp would read an absent tree.
+    mutant_or_fail lib-copy-late '\#^COPY lib /tmp/build-scripts$#d; $a COPY lib /tmp/build-scripts' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_runtime_tree_copy "$df")" \
+        "Mutant (COPY lib after the cp) is caught"
+}
+
+test_mutant_lib_copy_other_stage_caught() {
+    # COPY lib moved into the first (builder) stage: the final image never
+    # sees /tmp/build-scripts, though the line is still above the cp.
+    mutant_or_fail lib-copy-stage '\#^COPY lib /tmp/build-scripts$#d; 0,/^FROM /{/^FROM /a COPY lib /tmp/build-scripts
+}' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_runtime_tree_copy "$df")" \
+        "Mutant (COPY lib in another build stage) is caught"
+}
+
 test_mutant_lib_dockerignored_caught() {
     # Each pattern shape that would drop the lib from the build context.
     local pat df
@@ -278,6 +306,8 @@ run_test test_mutant_duplicate_copy_caught "Mutation: duplicated COPY is caught"
 run_test test_mutant_no_chmod_caught "Mutation: dropped chmod is caught"
 run_test test_mutant_runtime_dir_moved_caught "Mutation: moved runtime dir is caught"
 run_test test_mutant_no_lib_copy_caught "Mutation: dropped COPY lib is caught"
+run_test test_mutant_lib_copy_after_cp_caught "Mutation: COPY lib after the cp is caught"
+run_test test_mutant_lib_copy_other_stage_caught "Mutation: COPY lib in another stage is caught"
 run_test test_mutant_lib_dockerignored_caught "Mutation: .dockerignore exclusion is caught"
 run_test test_mutant_consumer_path_caught "Mutation: drifted consumer paths are caught"
 
