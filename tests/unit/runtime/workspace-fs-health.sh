@@ -576,10 +576,11 @@ test_unopenable_git_dir_is_reported() {
     # drop the entry from the scan silently (issue #923); it must be reported,
     # and must not stop the scan reaching the repos beside it.
     #
-    # Orphans on BOTH sides of the healthy repo: find walks in readdir order,
-    # which is filesystem-dependent, so a single orphan might be visited after
-    # the healthy repo and an abort regression would still pass. With two, at
-    # least one precedes it under any order.
+    # TWO orphans, both required in the report: find walks in readdir order,
+    # which is filesystem-dependent, so the healthy repo may well be walked
+    # first and its repair proves nothing about an abort. What does is the
+    # pair — a scan that stopped at the first unopenable entry leaves the other
+    # one unreported, whatever the order.
     local ws="$TEST_TEMP_DIR/ws-unopenable"
     plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
     plant_git_pointer "$ws/zz-orphan" "$TEST_TEMP_DIR/no-such-gitdir"
@@ -637,6 +638,44 @@ test_unopenable_git_dir_report_escapes_the_name() {
         "The unopenable entry should still be reported"
     assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
         "An embedded newline must not start a forged log line"
+}
+
+test_unopenable_git_dir_report_neutralizes_git_reason() {
+    # git's reason is relayed into the log, and it can quote attacker-chosen
+    # paths. Current git already replaces control characters in its own error
+    # text (measured: an ESC in the entry name comes back as '?'), so a real
+    # git cannot exercise this layer — a stub can. It fails the trust gate's
+    # rev-parse with a raw ESC and a newline-forged second line on stderr, the
+    # shape an older git or a wrapper could emit; everything else is real git.
+    # It also numbers its calls: the reason must come from the run that FAILED
+    # (call 1), not from a re-run that a racing writer could have changed.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-reason"
+    local stub="$TEST_TEMP_DIR/reason-git-stub"
+    local counter="$TEST_TEMP_DIR/reason-git-calls"
+    local real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<REASON_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    n=\$(( \$(command cat "$counter" 2>/dev/null || command echo 0) + 1 ))
+    command echo "\$n" >"$counter"
+    command printf 'fatal: bad \\033[31mred call %s\\n[workspace-fs-health] FORGED\\n' "\$n" >&2
+    exit 128
+fi
+exec "$real_git" "\$@"
+REASON_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "(git: fatal: bad ?[31mred call 1)" \
+        "git's first line, from the failing run itself, should be relayed with control characters neutralized"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "A second line of git's reason must not reach the log as a forged line"
+    assert_equals "0" "$(command printf '%s' "$output" | command grep -c $'\e' || true)" \
+        "No raw ESC byte from git's reason may reach the log"
 }
 
 test_trust_gate_refusals_escape_planted_names() {
@@ -788,7 +827,7 @@ test_registered_to_refusal_escapes_planted_name() {
     # must be reached and must not let that newline start a forged log line.
     local ws="$TEST_TEMP_DIR/ws-misregistered-forge"
     make_repo "$ws/repo"
-    echo "x" >"$ws/repo/f.txt"
+    command echo "x" >"$ws/repo/f.txt"
     git -C "$ws/repo" add -A >/dev/null 2>&1
     git -C "$ws/repo" commit -qm "seed" >/dev/null 2>&1
     git -C "$ws/repo" worktree add -q "$ws/real-wt" -b mis-forge-branch >/dev/null 2>&1
@@ -1787,6 +1826,7 @@ run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
 run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
+run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
 run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"

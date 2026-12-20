@@ -1097,9 +1097,18 @@ entry_git_dir_is_trusted() {
     # fix. Only its FIRST line, with control characters neutralized: the text
     # quotes paths from the attacker-writable pointer, so it must not be able
     # to forge a log line or emit a terminal escape.
-    local rev_err
-    if ! git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null); then
-        rev_err=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>&1 >/dev/null | command head -n 1) || true
+    #
+    # stderr goes to a scratch file so the reason comes from the SAME run that
+    # failed: re-running git to ask why would let a racing writer change the
+    # pointer in between and the log describe a state that was never refused.
+    local rev_err="" rev_errf rev_rc=0
+    rev_errf=$(command mktemp 2>/dev/null) || rev_errf=""
+    git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>"${rev_errf:-/dev/null}") || rev_rc=$?
+    if [ -n "$rev_errf" ]; then
+        [ "$rev_rc" -eq 0 ] || rev_err=$(command head -n 1 "$rev_errf" 2>/dev/null) || true
+        command rm -f "$rev_errf"
+    fi
+    if [ "$rev_rc" -ne 0 ]; then
         rev_err="${rev_err//[[:cntrl:]]/?}"
         # %q, like the symlink refusal in discover_repos: the name is chosen by
         # whoever can write under the workspace, so it must not forge log lines.
