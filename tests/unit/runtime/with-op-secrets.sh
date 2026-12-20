@@ -389,11 +389,34 @@ test_cache_unreadable_silent() {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    local out
-    out=$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')
+    local out_load out_get
+    out_load=$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')
+    out_get=$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"')
     command chmod 600 "$CACHE_FILE"
-    assert_contains "$out" "Permission denied" \
-        "Mutant (open not silenced) is caught: the failed open is printed"
+    assert_contains "$out_load" "Permission denied" \
+        "Mutant (open not silenced) is caught: load prints the failed open"
+    assert_contains "$out_get" "Permission denied" \
+        "Mutant (open not silenced) is caught: get prints the failed open"
+}
+
+# Silencing the failed open must not silence the function body: fd 8 hands the
+# caller's stderr back in, so an error from the sourced cache content still
+# surfaces (legacy OP_SECRETS_EXPORT path, which does not mute it) (#1943).
+test_cache_body_stderr_preserved() {
+    printf 'not_a_command_1943\n' >>"$CACHE_FILE"
+    local probe='OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
+    local out
+    out=$(_lib "$probe")
+    assert_contains "$out" "not_a_command_1943: command not found" \
+        "load: an error in the sourced cache still reaches stderr"
+    assert_contains "$(printf "%s" "$out" | command tr -d '\n')" "Cached User[rc=0]" "load: the cache is still sourced"
+    local m="$TEST_TEMP_DIR/lib-body-muted.sh" err
+    err=$(_mutant "$m" 's/ 2>&8 8>&-;/;/' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$m" _lib "$probe")" "not_a_command_1943" \
+        "Mutant (no fd 8 restore) is caught: the body's stderr is muted"
 }
 
 # A lost open race (the cache unlinked after the pre-open checks) must not
@@ -563,6 +586,7 @@ run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutat
 run_test_with_setup test_cache_fd_path_mismatch_rejected "fd 9 must be the file the path names (mutation-checked)"
 run_test_with_setup test_cache_fd_non_regular_rejected "Post-open -f refuses a non-regular fd 9 (mutation-checked)"
 run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silently (mutation-checked)"
+run_test_with_setup test_cache_body_stderr_preserved "Silenced open keeps the body's stderr (mutation-checked)"
 run_test_with_setup test_cache_load_lost_race_set_e "Lost open race does not trip set -e (mutation-checked)"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
