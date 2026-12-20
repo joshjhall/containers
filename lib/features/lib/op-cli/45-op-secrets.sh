@@ -237,7 +237,11 @@ _op_read_cached() {
 # the `stderr_file` from _op_read_with_backoff, both visible here through bash's
 # dynamic scoping and cleared once handed off — before dying (#1917).
 _op_fetch_cleanup() {
-    [ -n "${_op_pid:-}" ] && kill -TERM "$_op_pid" 2>/dev/null
+    if [ -n "${_op_pid:-}" ]; then
+        # Reap it too, so the parent's wait on this job covers op itself.
+        kill -TERM "$_op_pid" 2>/dev/null
+        wait "$_op_pid" 2>/dev/null
+    fi
     [ -n "${tmp:-}" ] && command rm -f "$tmp"
     [ -n "${stderr_file:-}" ] && command rm -f "$stderr_file"
 }
