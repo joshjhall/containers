@@ -623,7 +623,7 @@ test_newline_in_entry_name_refused() {
 # physical dir, so the escaping link inside must be what refuses them.
 test_symlinked_candidate_escaping_link_refused() {
     setup
-    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got
+    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got cand
     make_scripts_dir "$real"
     command ln -s "$real" "$link"
     command touch "$real/real.sh"
