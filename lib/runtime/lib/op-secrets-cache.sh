@@ -86,11 +86,13 @@ _op_secrets_cache_explain() {
         printf 'is a symlink'
     elif [ ! -f "$_c" ]; then
         printf 'is not a regular file'
-    elif [ ! -r "$_c" ]; then
-        printf 'is not readable'
     elif [ ! -O "$_c" ]; then
+        # Before -r: a foreign 0600 cache is also unreadable, and the owner is
+        # the actionable part (a UID remap, or a root `docker exec`).
         _uid=$(command stat -c %u -- "$_c" 2>/dev/null) || _uid="?"
         printf 'is owned by uid %s, not %s' "$_uid" "${EUID:-?}"
+    elif [ ! -r "$_c" ]; then
+        printf 'is not readable'
     elif ! _mode=$(command stat -c %a -- "$_c" 2>/dev/null); then
         printf 'could not be stat-ed'
     elif [ "$_mode" != "600" ]; then

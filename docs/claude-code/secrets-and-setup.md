@@ -71,8 +71,8 @@ op-secrets-cache: refusing /dev/shm/op-secrets-cache: has mode 644 (want 600); .
 | ------------------------- | ---------------------------------------------------------------------------------------- |
 | `is a symlink`            | Something replaced the cache with a link; remove it and restart the container.           |
 | `is not a regular file`   | A directory or FIFO at the path; remove it and restart.                                  |
-| `is not readable`         | Written by another user (e.g. a root `docker exec`); remove it and restart.              |
-| `is owned by uid N, not M` | Same as above, or a UID remap; remove it and restart.                                   |
+| `is not readable`         | Your own file with its read bit cleared; `chmod 600` it.                                 |
+| `is owned by uid N, not M` | Written by another user (a root `docker exec`, or a UID remap); remove it and restart.  |
 | `has mode NNN (want 600)` | A FUSE/bindfs overlay rewrote modes; `chmod 600` it, or keep `/dev/shm` out of the overlay. |
 | `could not be stat-ed`    | `stat` is missing or unusual on this image.                                              |
 | `changed while being read` | The file was swapped mid-read; retry.                                                   |

@@ -663,6 +663,7 @@ _ilib() {
 _refused_lines() { command grep -c "^op-secrets-cache: refusing" || :; }
 
 test_cache_refusal_diagnostic() {
+    local err
     local get='op_secrets_cache_get KAGI_API_KEY "$CACHE"'
     local load='op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
     local out
@@ -732,8 +733,33 @@ test_cache_refusal_diagnostic() {
     assert_equals "[rc=1]" "$(printf '%s' "$out" | command tail -n1)" "get: stat failure fails closed"
     command chmod 644 "$CACHE_FILE"
 
+    # The reporter needs no open fd 2: a refused cache with stderr closed,
+    # under set -e, still returns 1 from get/check and the caller carries on.
+    assert_equals "[rc=1]survived" \
+        "$(_lib 'set -e; { op_secrets_cache_get KAGI_API_KEY "$CACHE"; } 2>&- || printf "[rc=%s]" "$?"; printf survived' | command tr -d '\n' | command sed 's/\[rc=0\]$//')" \
+        "get: refused with stderr closed returns 1, caller survives"
+    assert_equals "[rc=1]survived" \
+        "$(_lib 'set -e; { op_secrets_cache_check "$CACHE"; } 2>&- || printf "[rc=%s]" "$?"; printf survived' | command tr -d '\n' | command sed 's/\[rc=0\]$//')" \
+        "check: refused with stderr closed returns 1, caller survives"
+
+    # The launcher tolerates an older lib without op_secrets_cache_check: it
+    # still resolves through get (a valid cache), and does not read rc 127 as
+    # a refusal.
+    command chmod 600 "$CACHE_FILE"
+    local old="$TEST_TEMP_DIR/lib-no-check.sh"
+    err=$(_mutant "$old" '/^op_secrets_cache_check() {$/,/^}$/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "KAGI_API_KEY=kagi-from-cache|" \
+        "$(LIB_SRC="$old" OP_SECRETS_CACHE_LIB="$old" command env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            OP_SECRETS_CACHE_FILE="$CACHE_FILE" OP_SECRETS_CACHE_LIB="$old" \
+            bash "$LAUNCHER_SRC" KAGI_API_KEY -- bash -c "$_PRINT" _ KAGI_API_KEY 2>&1)" \
+        "with-op-secrets: an older lib without check still resolves, silently"
+    command chmod 644 "$CACHE_FILE"
+
     # Mutants: a silenced reporter, and a reporter without the once-guard.
-    local m="$TEST_TEMP_DIR/lib-silent-refusal.sh" mo="$TEST_TEMP_DIR/lib-refusal-every-time.sh" err
+    local m="$TEST_TEMP_DIR/lib-silent-refusal.sh" mo="$TEST_TEMP_DIR/lib-refusal-every-time.sh"
     err=$(_mutant "$m" '/^    _OP_SECRETS_CACHE_WARNED=1$/a\    return 0' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
