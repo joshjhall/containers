@@ -154,11 +154,16 @@ fi
 BASHRC
 )
 
+# The current block's header, as ONE predicate shared by the append check
+# below and the leftover warning, so they can never disagree (#1928):
+# optional leading whitespace, then "(v3" not followed by another digit.
+_HEADER_STEM='# setup-glab: GITLAB_TOKEN'
+_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]+\\(v3([^0-9]|\$)"
+
 _persist_token() {
     local rc="${HOME}/.bashrc"
-    local marker="# setup-glab: GITLAB_TOKEN (v3"
     _remove_legacy_snippet "$rc"
-    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
+    if ! command grep -qE "$_V3_HEADER_RE" "$rc" 2>/dev/null; then
         command cat >> "$rc" <<'BASHRC'
 
 # setup-glab: GITLAB_TOKEN (v3, #1893; exported only when FORGE_TOKEN_EXPORT=true)
@@ -174,7 +179,7 @@ BASHRC
 # it still exports the token by default, so warn rather than stay silent.
 # The match is deliberately loose (#1928): any non-v3 header, even edited.
 _warn_leftover_snippets() {
-    _warn_leftover_headers "$1" '# setup-glab: GITLAB_TOKEN' GITLAB_TOKEN
+    _warn_leftover_headers "$1" "$_HEADER_STEM" GITLAB_TOKEN
 }
 
 # Warn once per non-v3 $2 header line in $1 (see setup-gh for the rationale
@@ -188,7 +193,7 @@ _warn_leftover_headers() {
         [ "${#line}" -gt 120 ] && line="${line:0:117}..."
         _warn "${rc} still has an older token block ('${line}' — hand-edited, or the rc-snippet helper was unavailable) that can export ${var} into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
     done < <(command grep -E "^[[:space:]]*${stem}([[:space:]]|\$)" "$rc" 2>/dev/null \
-        | command grep -vE "^[[:space:]]*${stem}[[:space:]]+\\(v3([^0-9]|\$)")
+        | command grep -vE "$_V3_HEADER_RE")
 }
 
 # Remove the exact superseded blocks from $1 via the shared rc-snippet helper

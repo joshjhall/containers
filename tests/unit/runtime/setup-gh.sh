@@ -148,15 +148,15 @@ test_persist_token_defined() {
 test_persist_token_marker() {
     assert_file_contains "$SETUP_GH_SCRIPT" '# setup-gh: GITHUB_TOKEN' \
         "_persist_token should use a marker comment"
-    assert_file_contains "$SETUP_GH_SCRIPT" 'grep -qF "$marker"' \
-        "_persist_token should check for existing marker"
+    assert_file_contains "$SETUP_GH_SCRIPT" 'grep -qE "$_V3_HEADER_RE"' \
+        "_persist_token should check for the v3 header via the shared predicate"
 }
 
 # Test: _persist_token writes to bashrc
 test_persist_token_writes_bashrc() {
     # Source just the _persist_token function and test it
     local func_script="$TEST_TEMP_DIR/func.sh"
-    command sed -n '/^_persist_token()/,/^}/p' "$SETUP_GH_SCRIPT" >"$func_script"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GH_SCRIPT" >"$func_script"
 
     (
         set -euo pipefail
@@ -175,7 +175,7 @@ test_persist_token_writes_bashrc() {
 # Test: _persist_token is idempotent (no duplicates)
 test_persist_token_idempotent() {
     local func_script="$TEST_TEMP_DIR/func.sh"
-    command sed -n '/^_persist_token()/,/^}/p' "$SETUP_GH_SCRIPT" >"$func_script"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GH_SCRIPT" >"$func_script"
 
     (
         set -euo pipefail
@@ -1096,8 +1096,31 @@ test_long_and_v30_headers_warned() {
         "No more than 117 chars of the over-long header reach the warning"
     assert_contains "$output" "older token block ('# setup-gh: GITHUB_TOKEN (v30)' —" \
         "A (v30) header is not treated as the v3 block"
+    # The append check shares the warning's v3 predicate: a (v30) header must
+    # not suppress the real block, or the rc would carry no v3 block at all.
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3, #1893" \
+        "The real v3 block is still appended beside a (v30) header"
+}
+
+# #1928: the cap boundary — exactly 120 chars is quoted whole, 121 truncates.
+test_header_cap_boundary() {
+    local at over pad
+    pad=$(command printf 'x%.0s' {1..200})
+    at="# setup-gh: GITHUB_TOKEN # $pad"
+    at="${at:0:120}"
+    over="${at}y"
+    command printf 'before\n%s\n' "$at" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "older token block ('${at}' —" \
+        "A 120-char header is quoted whole, with no ellipsis"
+    command printf 'before\n%s\n' "$over" >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "older token block ('${over:0:117}...' —" \
+        "A 121-char header is truncated to 117 chars plus an ellipsis"
 }
 
 run_test_with_setup test_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
+run_test_with_setup test_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
 
 generate_report
