@@ -311,9 +311,26 @@ test_cache_mode_rejected() {
     assert_equals "<unset>[rc=0]" \
         "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
         "load: 0644 cache exports nothing"
-    command chmod 640 "$CACHE_FILE"
-    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tail -n1)" \
-        "get: 0640 cache returns 1"
+    # The guard is "exactly 600", not "no group/other bits": stricter or
+    # owner-exec modes are refused too, so a weakened comparison is caught.
+    local mode
+    for mode in 640 400 700; do
+        command chmod "$mode" "$CACHE_FILE"
+        assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tail -n1)" \
+            "get: 0$mode cache returns 1"
+        assert_equals "<unset>[rc=0]" \
+            "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+            "load: 0$mode cache exports nothing"
+    done
+    # Positive control: the same helper accepts the same file at 0600, so the
+    # rejections above are the mode check and not a broken fixture.
+    command chmod 600 "$CACHE_FILE"
+    assert_equals "kagi-from-cache[rc=0]" \
+        "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tr -d '\n')" \
+        "get: 0600 cache accepted"
+    assert_equals "Cached User[rc=0]" \
+        "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "load: 0600 cache accepted"
     command chmod 644 "$CACHE_FILE"
     local m="$TEST_TEMP_DIR/lib-no-mode.sh" err
     err=$(_mutant "$m" "$_MUT_MODE" "$LIB_SRC") || {
