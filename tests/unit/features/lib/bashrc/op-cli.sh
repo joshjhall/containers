@@ -501,7 +501,7 @@ test_file_ref_planted_symlink_not_followed() {
 
     # Mutation: write through the final path (the pre-#1903 `cat >"$_file_path"`).
     local m="$TEST_TEMP_DIR/mutant.sh" err
-    err=$(_mutant "$m" 's|mv -f "$_file_tmp" "$_file_path"|command cat "$_file_tmp" >"$_file_path"|') ||
+    err=$(_mutant "$m" 's|mv -fT "$_file_tmp" "$_file_path"|command cat "$_file_tmp" >"$_file_path"|') ||
         {
             assert_equals "" "$err" "mutation applies"
             return
@@ -510,6 +510,48 @@ test_file_ref_planted_symlink_not_followed() {
     _plant "$m" >/dev/null
     assert_file_contains "$victim" "secret:op://Dev/GCP/creds.json" \
         "Mutant (write through final path) is caught: secret lands in symlink target"
+}
+
+# A directory planted at the FILE_REF path must make the write fail closed:
+# nothing moved inside it, and the path never recorded in the cache.
+test_file_ref_planted_directory_refused() {
+    _sandbox_bashrc >/dev/null || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    _stub_op 0
+    local dir="$TEST_TEMP_DIR/gcp-creds.json"
+    _plant_dir() {
+        _reset_run
+        command rm -rf "$dir"
+        command mkdir "$dir"
+        command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
+            PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+            OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
+            CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
+            OP_SERVICE_ACCOUNT_TOKEN=sa-token \
+            OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
+            bash --norc --noprofile -i -c '. "$1"' _ "$1" \
+            </dev/null >/dev/null 2>&1 || true
+        local inside exported=no left
+        inside=$(command find "$dir" -type f | command wc -l | command tr -d ' ')
+        command grep -q '^export GCP_CREDS=' "$CACHE_FILE" 2>/dev/null && exported=yes
+        left=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'gcp-creds.json.*' |
+            command wc -l | command tr -d ' ')
+        printf 'secret-inside=%s exported=%s leftovers=%s' "$inside" "$exported" "$left"
+    }
+    assert_equals "secret-inside=0 exported=no leftovers=0" "$(_plant_dir "$BASHRC")" \
+        "Planted directory: rename refused, nothing moved inside, path not cached"
+
+    # Mutation: drop -T (plain mv -f moves the temp into the directory).
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant "$m" 's|mv -fT "$_file_tmp"|mv -f "$_file_tmp"|') ||
+        {
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
+    assert_equals "secret-inside=1 exported=yes leftovers=0" "$(_plant_dir "$m")" \
+        "Mutant (mv without -T) is caught: secret moved into the planted directory"
 }
 
 run_test_with_setup test_sandbox_rewrites_apply "Sandbox rewrites the cache + op-usable.sh paths"
@@ -523,5 +565,6 @@ run_test_with_setup test_cache_hit_exports_only_non_secrets "Cache hit → only 
 run_test_with_setup test_cache_miss_resolves_without_exporting "Cache miss → secrets resolved into cache, not the shell (#1870, mutation-checked)"
 run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
+run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
 
 generate_report

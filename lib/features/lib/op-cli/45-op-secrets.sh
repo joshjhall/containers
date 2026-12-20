@@ -303,12 +303,14 @@ for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
         _file_path="/dev/shm/${_file_name}${_file_ext}"
         # mktemp creates the file 0600 under an unpredictable name, so the
         # secret is never readable under a permissive umask and a symlink
-        # planted at a guessable name cannot redirect the write. mv -f then
-        # renames over the final path (replacing, never following, a planted
-        # symlink). Export the path only once it holds our content (#1903).
+        # planted at a guessable name cannot redirect the write. mv -fT then
+        # renames over the final path; -T (no-target-directory) replaces a
+        # planted symlink — even one to a directory — instead of following it,
+        # and fails on a planted directory rather than moving the secret into
+        # it. Export the path only once it holds our content (#1903).
         if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
             command cat "$_result_file" >"$_file_tmp" &&
-            mv -f "$_file_tmp" "$_file_path"; then
+            mv -fT "$_file_tmp" "$_file_path"; then
             export "${_target_var}=${_file_path}"
         else
             [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
@@ -357,8 +359,8 @@ if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-Devcontainer}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-devcontainer@localhost}"
-    } >"$_cache_tmp"
-    mv -f "$_cache_tmp" "$_cache_file" || command rm -f "$_cache_tmp"
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_cache_file" ||
+        command rm -f "$_cache_tmp"
 fi
 unset _cache_file _cache_tmp _file_tmp
 

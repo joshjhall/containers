@@ -155,13 +155,14 @@ _op_load_secrets() {
                 *) _file_ext="" ;;
             esac
             _file_path="/dev/shm/${_file_name}${_file_ext}"
-            # 0600-from-creation via mktemp, then rename over the final path
-            # (replaces, never follows, a planted symlink). Export only once
+            # 0600-from-creation via mktemp, then rename over the final path.
+            # -T replaces a planted symlink (even to a directory) instead of
+            # following it, and fails on a planted directory. Export only once
             # the path holds our content (#1903).
             _file_tmp=""
             if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
                 command cat "$_result_file" >"$_file_tmp" &&
-                mv -f "$_file_tmp" "$_file_path"; then
+                mv -fT "$_file_tmp" "$_file_path"; then
                 export "${_target_var}=${_file_path}"
             else
                 [ -n "$_file_tmp" ] && command rm -f "$_file_tmp"
@@ -252,8 +253,8 @@ _op_write_cache() {
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-}"
-    } >"$_cache_tmp"
-    mv -f "$_cache_tmp" "$_OP_SECRETS_CACHE" || command rm -f "$_cache_tmp"
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_OP_SECRETS_CACHE" ||
+        command rm -f "$_cache_tmp"
     eval "$_old_xtrace"
 }
 
