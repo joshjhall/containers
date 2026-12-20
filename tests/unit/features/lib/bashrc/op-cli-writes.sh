@@ -362,6 +362,28 @@ test_signal_mid_write_leaves_no_temp() {
         "$(_run_writes "$m")" "Mutant (no trap) is caught: the secret temp is stranded"
 }
 
+# The same window on the cache write, in the resolution subshell.
+test_signal_mid_cache_write_leaves_no_temp() {
+    _sandbox_and_stub || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    _reset_writes
+    _stub_cmd mv 'op-secrets-cache' "kill -INT \$PPID; kill -INT \$\$; exit 1"
+    assert_equals "fileref=regular-file exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "$(_run_writes "$BASHRC")" "SIGINT mid cache write: in-flight cache temp removed"
+
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant "$m" '/^    \[ -n "${_cache_tmp:-}" \] && command rm -f "$_cache_tmp"$/d') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_writes
+    _stub_cmd mv 'op-secrets-cache' "kill -INT \$PPID; kill -INT \$\$; exit 1"
+    assert_equals "fileref=regular-file exported=no cache=absent leftovers=1 fetchdirs=0" \
+        "$(_run_writes "$m")" "Mutant (cache temp not cleaned) is caught: the cache temp is stranded"
+}
+
 run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
@@ -370,5 +392,6 @@ run_test_with_setup test_cache_mktemp_failure_warns "Cache mktemp failure warns 
 run_test_with_setup test_cache_planted_symlink_not_followed "Cache write never follows a planted symlink (#1917, mutation-checked)"
 run_test_with_setup test_cache_planted_directory_refused "Cache write refuses a planted directory and warns (#1917, mutation-checked)"
 run_test_with_setup test_signal_mid_write_leaves_no_temp "INT/TERM mid-write removes the in-flight secret temp (#1917, mutation-checked)"
+run_test_with_setup test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
 
 generate_report

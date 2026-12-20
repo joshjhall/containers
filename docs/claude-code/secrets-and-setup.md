@@ -148,7 +148,9 @@ RAM-backed path, and exports the **file path** as the environment variable.
   A failed write of `/dev/shm/op-secrets-cache` warns the same way and leaves
   any existing cache untouched.
 - An `INT`/`TERM` that arrives mid-write removes the in-flight temp, so an
-  interrupted startup or shell init never leaves a stray secret in `/dev/shm`.
+  interrupted startup or shell init never leaves secret content in `/dev/shm`.
+  A signal that lands inside `mktemp` itself can, at worst, leave an empty
+  0600 file, because content is written only after the temp is named.
 - `mv -T` is GNU coreutils. op-cli installs only on apt-based (Debian/Ubuntu)
   images today, and `lib/features/op-cli.sh` fails the build on an image whose
   `mv` lacks `-T`.

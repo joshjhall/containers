@@ -278,6 +278,9 @@ _op_write_cache() {
 # inside the resolution subshells below — never in the user's shell — so the
 # handler may exit. The temp vars are the resolvers' locals, visible here by
 # bash's dynamic scoping while the signal interrupts them.
+# Installed first in the subshell, before any mktemp. A signal landing inside
+# a mktemp substitution can fire before its variable is assigned; that strands
+# at most an empty 0600 file or dir, since content is only written afterwards.
 _op_trap_inflight() {
     trap '_op_cleanup_inflight; exit 130' INT
     trap '_op_cleanup_inflight; exit 143' TERM

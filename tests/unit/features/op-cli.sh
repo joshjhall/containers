@@ -19,6 +19,46 @@ teardown() {
     [ -n "${TEST_TEMP_DIR:-}" ] && command rm -rf "$TEST_TEMP_DIR"
 }
 
+# #1917: the build-time `mv -T` probe. Extract the probe block from the feature
+# script and run it under a stub log_error, once with the real mv and once with
+# an mv first on PATH that rejects -T (busybox-style). Print "rc=<n> err=<0|1>".
+_run_mv_probe() {
+    local block="$TEST_TEMP_DIR/probe.sh"
+    command awk '/^_mv_probe_dir=\$\(mktemp -d\)$/{f=1} f{print} /^unset _mv_probe_dir$/{exit}' \
+        "$SOURCE_FILE" >"$block"
+    if ! command grep -q '^unset _mv_probe_dir$' "$block"; then
+        echo "probe block not found"
+        return 0
+    fi
+    local rc=0
+    command env -i BASH_ENV= PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        bash -c 'log_error() { printf "ERROR: %s\n" "$*" >&2; }; . "$1"; echo reached' \
+        _ "$block" >"$TEST_TEMP_DIR/out" 2>"$TEST_TEMP_DIR/err" || rc=$?
+    printf 'rc=%s err=%s reached=%s' "$rc" \
+        "$(command grep -c 'mv does not support -T' "$TEST_TEMP_DIR/err" || true)" \
+        "$(command grep -c '^reached$' "$TEST_TEMP_DIR/out" || true)"
+}
+
+test_mv_t_probe_passes_with_gnu_mv() {
+    command mkdir -p "$TEST_TEMP_DIR/bin"
+    assert_equals "rc=0 err=0 reached=1" "$(_run_mv_probe)" \
+        "GNU mv supports -T: the probe passes and the build continues"
+}
+
+test_mv_t_probe_fails_build_without_t() {
+    command mkdir -p "$TEST_TEMP_DIR/bin"
+    printf '#!/bin/sh\ncase "$1" in -*T*) echo "mv: invalid option -- T" >&2; exit 1 ;; esac\nexec /usr/bin/mv "$@"\n' \
+        >"$TEST_TEMP_DIR/bin/mv"
+    command chmod +x "$TEST_TEMP_DIR/bin/mv"
+    assert_equals "rc=1 err=1 reached=0" "$(_run_mv_probe)" \
+        "mv without -T: the probe fails the build with a named error"
+
+    # An mv that accepts -T but moves nothing must fail too (the [ -f dst ] arm).
+    printf '#!/bin/sh\nexit 0\n' >"$TEST_TEMP_DIR/bin/mv"
+    assert_equals "rc=1 err=1 reached=0" "$(_run_mv_probe)" \
+        "mv that reports success without renaming: the probe still fails"
+}
+
 run_test_with_setup() {
     setup
     run_test "$1" "$2"
@@ -927,5 +967,7 @@ run_test test_op_secrets_cache_ownership_check "OP secrets cache: symlink/owner/
 run_test test_op_secrets_cache_disables_xtrace "OP secrets cache: disables xtrace"
 run_test test_op_secrets_cache_installed_by_op_cli "OP secrets cache: installed by op-cli.sh"
 run_test test_op_secrets_cache_correct_path "OP secrets cache: correct cache path"
+run_test_with_setup test_mv_t_probe_passes_with_gnu_mv "#1917: mv -T probe passes with GNU mv"
+run_test_with_setup test_mv_t_probe_fails_build_without_t "#1917: mv -T probe fails the build without -T"
 
 generate_report

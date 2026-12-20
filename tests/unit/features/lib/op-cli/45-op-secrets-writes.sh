@@ -362,6 +362,29 @@ test_signal_mid_write_leaves_no_temp() {
         "$(_write_verdict)" "Mutant (no trap) is caught: the secret temp is stranded"
 }
 
+# The same window on the cache write: the TERM lands while the cache temp is
+# in flight (the FILE_REF write already succeeded). The trap must remove it.
+test_signal_mid_cache_write_leaves_no_temp() {
+    _prepare_mock_env
+    _reset_45
+    _stub_cmd mv 'op-secrets-cache' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
+    _run_umask022_no_chmod "$TEST_SCRIPT"
+    assert_equals "fileref=regular-file exported=no cache=absent leftovers=0 fetchdirs=0 rc=143" \
+        "$(_write_verdict)" "SIGTERM mid cache write: in-flight cache temp removed"
+
+    # Mutation: the cleanup forgets the cache temp.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e '/^    \[ -n "${_cache_tmp:-}" \] && command rm -f "$_cache_tmp"$/d') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_45
+    _stub_cmd mv 'op-secrets-cache' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
+    _run_umask022_no_chmod "$m"
+    assert_equals "fileref=regular-file exported=no cache=absent leftovers=1 fetchdirs=0 rc=143" \
+        "$(_write_verdict)" "Mutant (cache temp not cleaned) is caught: the cache temp is stranded"
+}
+
 run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
 run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
 run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
@@ -370,5 +393,6 @@ run_test test_cache_mktemp_failure_warns "#1917: cache mktemp failure warns and 
 run_test test_cache_planted_symlink_not_followed "#1917: cache write never follows a planted symlink (mutation-checked)"
 run_test test_cache_planted_directory_refused "#1917: cache write refuses a planted directory and warns (mutation-checked)"
 run_test test_signal_mid_write_leaves_no_temp "#1917: INT/TERM mid-write removes the in-flight secret temp (mutation-checked)"
+run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write removes the in-flight cache temp (mutation-checked)"
 
 generate_report

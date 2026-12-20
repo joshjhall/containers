@@ -236,14 +236,14 @@ _launch_fetch() {
 # read results back. This turns N sequential network round-trips into one
 # parallel batch (~0.8s total instead of N × 0.8s).
 
-_op_tmp_dir=$(mktemp -d /dev/shm/op-fetch.XXXXXX)
-chmod 700 "$_op_tmp_dir"
-
 # A signal between a secret temp's mktemp and its rename would otherwise
 # strand a 0600 secret under a random name in /dev/shm until restart (#1917).
 # Remove every in-flight secret temp, then die with the conventional status.
+# Installed before the first mktemp. A signal landing inside a mktemp
+# substitution can still fire before its variable is assigned; that strands at
+# most an empty 0600 file or dir, since content is only written afterwards.
 # Background fetch subshells reset these traps, so only this shell runs them.
-_file_tmp="" _cache_tmp=""
+_op_tmp_dir="" _file_tmp="" _cache_tmp=""
 _op_cleanup_inflight() {
     [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
     [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
@@ -251,6 +251,9 @@ _op_cleanup_inflight() {
 }
 trap '_op_cleanup_inflight; exit 130' INT
 trap '_op_cleanup_inflight; exit 143' TERM
+
+_op_tmp_dir=$(mktemp -d /dev/shm/op-fetch.XXXXXX)
+chmod 700 "$_op_tmp_dir"
 
 # Launch parallel fetches for OP_*_REF (non-FILE) variables
 for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
