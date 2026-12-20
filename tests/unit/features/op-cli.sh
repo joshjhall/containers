@@ -865,11 +865,13 @@ test_op_secrets_cache_no_interactive_guard() {
     fi
 }
 
-# Static: the 66 loader delegates to the shared safe loader (#1870), whose
-# _op_secrets_cache_trusted guard (#1904) requires a regular (-f; a FIFO would
-# hang shell startup), non-symlink, user-owned, 0600 file before either reader
-# sources the cache. Behaviour (with mutation checks) is pinned by
-# tests/unit/runtime/with-op-secrets.sh.
+# Static: the 66 loader delegates to the shared safe loader (#1870). Before
+# opening, _op_secrets_cache_openable requires a regular (-f; a FIFO would hang
+# shell startup), non-symlink path (#1904). Each reader then opens the cache
+# ONCE on fd 9. _op_secrets_cache_trusted judges that open file (regular,
+# user-owned, 0600, same inode as the path), and the reader sources /dev/fd/9,
+# never the path, so there is no check-then-source window (#1943). Behaviour
+# (with mutation checks) is pinned by tests/unit/runtime/with-op-secrets.sh.
 test_op_secrets_cache_ownership_check() {
     local loader="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
     local lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
@@ -877,7 +879,9 @@ test_op_secrets_cache_ownership_check() {
         "66 loader uses the safe loader instead of sourcing the cache"
     local guard
     for guard in '[ -f "$_c" ] || return 1' '[ ! -L "$_c" ] || return 1' \
-        '[ -O "$_c" ] || return 1' '[ "$_mode" = "600" ] || return 1'; do
+        '[ -f "$_f" ] || return 1' '[ -O "$_f" ] || return 1' \
+        '[ "$_mode" = "600" ] || return 1' \
+        '[ "$_id" = "$(command stat -c %d:%i -- "$_c" 2>/dev/null)" ] || return 1'; do
         # -F: these guards are full of regex metacharacters ([ ] $).
         if command grep -Fq -- "$guard" "$lib"; then
             pass_test "trusted-cache guard has: $guard"
@@ -885,8 +889,16 @@ test_op_secrets_cache_ownership_check() {
             fail_test "trusted-cache guard missing: $guard"
         fi
     done
+    assert_equals "2" "$(command grep -c '^    _op_secrets_cache_openable "\$_cache" || return' "$lib")" \
+        "both get and load gate on _op_secrets_cache_openable before opening"
+    assert_equals "2" "$(command grep -c '^    { :; } 2>/dev/null 9<"\$_cache" || return' "$lib")" \
+        "both get and load probe the open silently first"
+    assert_equals "2" "$(command grep -c '^    _op_secrets_cache_[a-z]*_open .*9<"\$_cache"\( || :\)\?$' "$lib")" \
+        "both get and load open the cache once on fd 9"
     assert_equals "2" "$(command grep -c '^    _op_secrets_cache_trusted "\$_cache" || return' "$lib")" \
-        "both get and load gate on _op_secrets_cache_trusted"
+        "both readers gate on _op_secrets_cache_trusted after opening"
+    assert_equals "0" "$(command grep -c '^ *\. "\$_cache"' "$lib")" \
+        "no reader re-opens the cache path to source it"
 }
 
 # Static: the safe loader disables xtrace while a secret may be in flight
