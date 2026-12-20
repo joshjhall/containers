@@ -306,6 +306,24 @@ test_unresolvable_relative_root_bails_out_and_clears_snapshot() {
         "Nothing is scanned or repaired after the bail-out"
 }
 
+test_every_cd_in_fs_health_ends_options() {
+    # Static guard for the `cd --` hardening (issue #1948). Most resolve sites
+    # take absolute paths from git or from "$WORKSPACE_ROOT/<name>", so no
+    # fixture can feed them a dash-leading value and a dropped `--` there would
+    # pass every behavioral test. Any `cd` followed by something other than
+    # `--` on a non-comment line fails this. The fragment is included because
+    # the same relative PROJECT_ROOT flows into its resolvers.
+    local lib_dir f bare
+    lib_dir="$(command dirname "$FS_HEALTH_SCRIPT")"
+    for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh"; do
+        assert_file_exists "$f" "fs-health source to scan for bare cd: $f"
+        bare=$(/usr/bin/grep -nE '(^|[^[:alnum:]_-])cd[[:space:]]+[^-[:space:]]' "$f" |
+            /usr/bin/grep -vE '^[0-9]+:[[:space:]]*#' || true)
+        assert_equals "" "$bare" \
+            "Every cd in ${f##*/} must end option parsing with -- (issue #1948)"
+    done
+}
+
 # ============================================================================
 # Run all tests
 # ============================================================================
@@ -324,6 +342,7 @@ run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-
 run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 run_test_with_setup test_unresolvable_relative_root_bails_out_and_clears_snapshot "Unresolvable relative root bails out and clears the snapshot (#1948)"
+run_test_with_setup test_every_cd_in_fs_health_ends_options "Every cd in fs-health ends option parsing with -- (#1948)"
 
 # Generate test report
 generate_report
