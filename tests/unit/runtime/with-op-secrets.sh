@@ -355,6 +355,41 @@ test_cache_mode_rejected() {
         "Mutant (no mode guard) is caught: load reads a 0644 cache"
 }
 
+# A non-regular cache is refused (-f). A user-owned 0600 FIFO passes every
+# other check, and sourcing it would block shell startup on the open.
+test_cache_non_regular_rejected() {
+    local fifo="$TEST_TEMP_DIR/cache-fifo"
+    command mkfifo -m 600 "$fifo" 2>/dev/null || {
+        skip_test "mkfifo unavailable in scratch"
+        return
+    }
+    # The real lib must refuse without opening it (which would hang): bound it.
+    assert_equals "[rc=1]" \
+        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$2"; printf "\n[rc=%s]" "$?"' \
+            _ "$LIB_SRC" "$fifo" 2>&1 | command tail -n1)" \
+        "get: FIFO cache returns 1 without blocking"
+    assert_equals "<unset>[rc=0]" \
+        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            bash -c '. "$1"; op_secrets_cache_load "$2"; printf "%s\n[rc=%s]" "${GIT_USER_NAME-<unset>}" "$?"' \
+            _ "$LIB_SRC" "$fifo" 2>&1 | command tr -d '\n')" \
+        "load: FIFO cache exports nothing without blocking"
+    # Mutant (no -f): feed the FIFO from a bounded writer; the mutant sources it.
+    local m="$TEST_TEMP_DIR/lib-no-regular.sh" err
+    err=$(_mutant "$m" '/\[ -f "\$_c" \] || return 1/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    command timeout 10 bash -c 'printf "export KAGI_API_KEY=from-fifo\n" >"$1"' _ "$fifo" &
+    local writer=$!
+    assert_equals "from-fifo[rc=0]" \
+        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$2"; printf "\n[rc=%s]" "$?"' \
+            _ "$m" "$fifo" 2>&1 | command tr -d '\n')" \
+        "Mutant (no -f guard) is caught: FIFO sourced"
+    wait "$writer" 2>/dev/null || true
+}
+
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
 run_test_with_setup test_dest_src_mapping "DEST=SRC maps the cache entry"
 run_test_with_setup test_env_wins_over_cache "Environment beats the cache"
@@ -364,6 +399,7 @@ run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache /
 run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
 run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
+run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
 run_test_with_setup test_usage_errors "Usage errors exit 2"
 run_test_with_setup test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
 run_test_with_setup test_cache_get_returns "op_secrets_cache_get return codes + verbatim value"
