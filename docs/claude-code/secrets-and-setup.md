@@ -419,7 +419,9 @@ instead of overriding the provider — see
   exported variable and replays it as `docker exec -e NAME=value` on the
   host, where any `ps` can read it. This is the same leak class as the
   `OP_*_REF` fix (#1870). A command that needs the env var should get it at
-  the point of use (`with-op-secrets GITHUB_TOKEN -- cmd`)
+  the point of use: `with-op-secrets GITHUB_TOKEN -- cmd` when the token comes
+  from an `OP_*_REF`, otherwise `GITHUB_TOKEN="$(gh auth token)" cmd` (or
+  `GITLAB_TOKEN="$(glab config get token)" cmd`) for a CLI-stored token
 - The persisted bashrc snippet exports the token only when you opt in with
   `FORGE_TOKEN_EXPORT=true`. `auto` (the default) and `false` export
   nothing. Opting in puts the token back into every shell, and from there

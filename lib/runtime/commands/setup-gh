@@ -11,8 +11,9 @@ set -euo pipefail
 #                         reads hosts.yml itself, and an exported token is
 #                         captured by Zed/VS Code's env probe (`bash -lic env`)
 #                         and replayed as host-visible `docker exec -e` argv —
-#                         the #1870 leak class. Use `with-op-secrets` to hand
-#                         the token to one command instead.
+#                         the #1870 leak class. To hand the token to one
+#                         command, use with-op-secrets (OP refs) or
+#                         GITHUB_TOKEN="$(gh auth token)" cmd.
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -76,7 +77,7 @@ main() {
         [ -n "${GITHUB_TOKEN:-}" ] && _have_token=true
         eval "$_xt"
         if [ "$_have_token" = false ] && ! _should_export_token; then
-            _skip "not exporting GITHUB_TOKEN into shells: gh reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or use with-op-secrets)"
+            _skip "not exporting GITHUB_TOKEN into shells: gh reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITHUB_TOKEN=\"\$(gh auth token)\" cmd)"
         fi
         _persist_token
         return 0

@@ -692,7 +692,7 @@ test_glab_provider_auth_does_not_export_token() {
     output=$(_run_setup_glab_authed) || true
     assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
         "Provider-authenticated glab should log why the token is not exported"
-    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or use with-op-secrets" \
+    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITLAB_TOKEN=\"\$(glab config get token)\" cmd" \
         "The skip names both the opt-in and the point-of-use alternative"
     assert_equals "<unset>" "$(_shell_glab_token)" \
         "A shell must not get GITLAB_TOKEN when glab has no stored token"

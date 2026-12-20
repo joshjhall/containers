@@ -616,7 +616,7 @@ test_provider_auth_does_not_export_token() {
     output=$(_run_setup_gh_authed) || true
     assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
         "Provider-authenticated gh should log why the token is not exported"
-    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or use with-op-secrets" \
+    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITHUB_TOKEN=\"\$(gh auth token)\" cmd" \
         "The skip names both the opt-in and the point-of-use alternative"
     assert_equals "<unset>" "$(_shell_token)" \
         "A shell must not get GITHUB_TOKEN when gh has no stored token"
@@ -787,12 +787,15 @@ test_legacy_and_v2_snippets_both_migrated() {
 # #1893: the script-level decision no longer reads hosts.yml — with a stored
 # token present, default and auto both take the skip path.
 test_stored_token_takes_skip_path() {
+    _write_gh_v2_rc
     mkdir -p "$TEST_HOME/.config/gh"
     printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
     local output
     output=$(_run_setup_gh_authed) || true
     assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
         "Default skips the export even with a stored token"
+    assert_not_contains "$output" "still has an older token block" \
+        "An exact v2 migration warns about nothing"
     output=$(_run_setup_gh_authed FORGE_TOKEN_EXPORT=auto) || true
     assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
         "FORGE_TOKEN_EXPORT=auto skips the export even with a stored token"
