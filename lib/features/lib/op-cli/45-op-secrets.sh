@@ -139,25 +139,36 @@ _op_read_with_backoff() {
     local max_attempts="${OP_READ_MAX_ATTEMPTS:-3}"
     local delay="${OP_READ_RETRY_DELAY:-1}"
     local attempt=0
-    local stderr_file
+    # op and the backoff sleep run in the background and are waited on: bash
+    # defers a trapped signal until a foreground child exits, but `wait` is
+    # interruptible, so the fetch job's INT/TERM trap fires at once and can
+    # kill $_op_pid instead of blocking on a slow `op read` (#1917).
+    local stderr_file _op_pid=""
     stderr_file=$(mktemp /dev/shm/op-stderr.XXXXXX 2>/dev/null) ||
         stderr_file=$(mktemp 2>/dev/null) ||
         stderr_file=""
     if [ -z "$stderr_file" ]; then
         # No tmpfile available — we can't inspect stderr to detect throttling,
         # so do a single attempt with no retry.
-        op read "$ref" 2>/dev/null
+        op read "$ref" 2>/dev/null &
+        _op_pid=$!
+        wait "$_op_pid"
         return $?
     fi
     while [ "$attempt" -lt "$max_attempts" ]; do
-        if op read "$ref" 2>"$stderr_file"; then
+        op read "$ref" 2>"$stderr_file" &
+        _op_pid=$!
+        if wait "$_op_pid"; then
             command rm -f "$stderr_file"
+            stderr_file=""
             return 0
         fi
         if command grep -iqE 'rate.?limit|too many|429|throttl' "$stderr_file" 2>/dev/null; then
             attempt=$((attempt + 1))
             if [ "$attempt" -lt "$max_attempts" ]; then
-                command sleep "$delay" 2>/dev/null
+                command sleep "$delay" 2>/dev/null &
+                _op_pid=$!
+                wait "$_op_pid"
                 delay=$((delay * 2))
                 : >"$stderr_file"
                 continue
@@ -166,6 +177,7 @@ _op_read_with_backoff() {
         break
     done
     command rm -f "$stderr_file"
+    stderr_file=""
     return 1
 }
 
@@ -197,24 +209,29 @@ _op_read_cached() {
     if _op_read_with_backoff "$ref" >"$tmp" && [ -s "$tmp" ]; then
         chmod 600 "$tmp" 2>/dev/null || true
         if mv -f "$tmp" "$cache_file" 2>/dev/null; then
+            tmp=""
             command cat "$cache_file"
         else
             command cat "$tmp"
             command rm -f "$tmp"
+            tmp=""
         fi
         return 0
     fi
     command rm -f "$tmp"
+    tmp=""
     return 1
 }
 
 # Shim: fetch via cache and write to a target file. Backgroundable with `&`
 # (bash functions inherit into backgrounded subshells).
 # Background subshells reset the parent's traps, so each fetch job installs its
-# own: on INT/TERM it removes the secret-bearing temps it owns — the cache
-# `tmp` from _op_read_cached and the `stderr_file` from _op_read_with_backoff,
-# both visible here through bash's dynamic scoping — before dying (#1917).
+# own: on INT/TERM it stops its in-flight `op read`/sleep ($_op_pid) and removes
+# the secret-bearing temps it owns — the cache `tmp` from _op_read_cached and
+# the `stderr_file` from _op_read_with_backoff, both visible here through bash's
+# dynamic scoping and cleared once handed off — before dying (#1917).
 _op_fetch_cleanup() {
+    [ -n "${_op_pid:-}" ] && kill -TERM "$_op_pid" 2>/dev/null
     [ -n "${tmp:-}" ] && command rm -f "$tmp"
     [ -n "${stderr_file:-}" ] && command rm -f "$stderr_file"
 }

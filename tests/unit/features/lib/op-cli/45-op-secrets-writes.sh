@@ -450,6 +450,73 @@ STUB
         "Mutant (no fetch-job trap) is caught: the partial secret temp is stranded"
 }
 
+# A TERM to the script's PID only (tini forwards to its direct child, not the
+# group) while a fetch job is blocked in a slow `op read`. The job must not sit
+# out the read: its trap has to fire at once, kill op, and let the parent's
+# reaping `wait` return. Print "fast=<yes|no> rc=<n> cachetmps=<n>
+# stderrtmps=<n> fetchdirs=<n>"; fast = exited within 3s of the TERM (op sleeps 8s).
+_run_pid_term() {
+    local pid rc=0 t0 t1 fast=no
+    command rm -f "$TEST_TEMP_DIR/op.pid"
+    env -i \
+        PATH="${MOCK_BIN_DIR}:/usr/bin:/bin:/usr/local/bin" \
+        HOME="${TEST_TEMP_DIR}" \
+        OP_SERVICE_ACCOUNT_TOKEN="mock-token" \
+        OP_GITHUB_TOKEN_REF="op://test/github/token" \
+        OP_SECRET_CACHE_DIR="${OP_SECRET_CACHE_DIR}" \
+        OP_SECRET_CACHE_FALLBACK_DIR="${OP_SECRET_CACHE_FALLBACK_DIR}" \
+        OP_SECRET_CACHE_TTL=1800 \
+        OP_READ_MAX_ATTEMPTS=1 \
+        ENV_SECRETS_FILE="${ENV_SECRETS_FILE}" \
+        OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
+        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
+        OP_USABLE_NEGATIVE_TTL=0 \
+        bash "$1" >/dev/null 2>"$TEST_STDERR" &
+    pid=$!
+    for _ in $(command seq 50); do
+        [ -s "$TEST_TEMP_DIR/op.pid" ] && break
+        command sleep 0.1
+    done
+    t0=$(command date +%s%N)
+    kill -TERM "$pid"
+    wait "$pid" || rc=$?
+    t1=$(command date +%s%N)
+    [ $(((t1 - t0) / 1000000)) -lt 3000 ] && fast=yes
+    printf 'fast=%s rc=%s cachetmps=%s stderrtmps=%s fetchdirs=%s' "$fast" "$rc" \
+        "$(command find "$OP_SECRET_CACHE_DIR" -maxdepth 1 -name 'tmp.*' | command wc -l | command tr -d ' ')" \
+        "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-stderr.*' | command wc -l | command tr -d ' ')" \
+        "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-fetch.*' | command wc -l | command tr -d ' ')"
+}
+
+test_pid_term_interrupts_slow_op_read() {
+    _prepare_mock_env
+    command cat >"$MOCK_BIN_DIR/op" <<STUB
+#!/bin/bash
+if [ "\$1" = read ]; then
+    printf 'partial-secret'
+    echo \$\$ >"$TEST_TEMP_DIR/op.pid"
+    exec sleep 8
+fi
+exit 1
+STUB
+    command chmod +x "$MOCK_BIN_DIR/op"
+    _reset_group_term
+    assert_equals "fast=yes rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_pid_term "$TEST_SCRIPT")" \
+        "TERM to the script PID mid slow op read: prompt exit, op stopped, temps removed"
+
+    # Mutation: `op read` back in the foreground — the job's trap waits out the read.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e 's|^        op read "$ref" 2>"$stderr_file" &$|        op read "$ref" 2>"$stderr_file"|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_group_term
+    assert_equals "fast=no rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_pid_term "$m")" \
+        "Mutant (foreground op read) is caught: cleanup blocks until op finishes"
+}
+
 run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
 run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
 run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
@@ -460,5 +527,6 @@ run_test test_cache_planted_directory_refused "#1917: cache write refuses a plan
 run_test test_signal_mid_write_leaves_no_temp "#1917: INT/TERM mid-write removes the in-flight secret temp (mutation-checked)"
 run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write removes the in-flight cache temp (mutation-checked)"
 run_test test_group_term_cleans_fetch_job_temps "#1917: group TERM mid op read removes the fetch job's secret temps (mutation-checked)"
+run_test test_pid_term_interrupts_slow_op_read "#1917: TERM to the script PID interrupts a slow op read promptly (mutation-checked)"
 
 generate_report

@@ -384,6 +384,53 @@ test_signal_mid_cache_write_leaves_no_temp() {
         "$(_run_writes "$m")" "Mutant (cache temp not cleaned) is caught: the cache temp is stranded"
 }
 
+# TERM to the resolution subshell while an `op read` job is still running: the
+# cleanup must TERM and reap the job before removing op-fetch, and return
+# promptly. The GitHub read waits for the slow GCP read to start, then signals
+# its parent (the resolution subshell; bash execs op in the job). Print
+# "fast=<yes|no> <_run_writes verdict>"; fast = done within 3s (op sleeps 8s).
+test_term_reaps_running_op_jobs() {
+    _sandbox_and_stub || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    command cat >"$TEST_TEMP_DIR/bin/op" <<STUB
+#!/bin/bash
+case "\$2" in
+op://Dev/GCP/*)
+    printf 'partial-secret'
+    echo \$\$ >"$TEST_TEMP_DIR/op.pid"
+    exec sleep 8 ;;
+op://Dev/GitHub/*)
+    for i in \$(seq 50); do [ -s "$TEST_TEMP_DIR/op.pid" ] && break; sleep 0.1; done
+    kill -TERM \$PPID
+    exit 1 ;;
+esac
+exit 0
+STUB
+    command chmod +x "$TEST_TEMP_DIR/bin/op"
+    _timed_run() {
+        local t0 t1 v fast=no
+        _reset_writes
+        command rm -f "$TEST_TEMP_DIR/op.pid"
+        t0=$(command date +%s%N)
+        v=$(_run_writes "$1")
+        t1=$(command date +%s%N)
+        [ $(((t1 - t0) / 1000000)) -lt 3000 ] && fast=yes
+        printf 'fast=%s %s' "$fast" "$v"
+    }
+    assert_equals "fast=yes fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "$(_timed_run "$BASHRC")" "TERM mid op read: running job reaped promptly, op-fetch removed"
+
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant "$m" '/^        kill -TERM $_jobs 2>\/dev\/null$/d') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "fast=no fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "$(_timed_run "$m")" "Mutant (jobs not killed) is caught: cleanup blocks on the running op read"
+}
+
 run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
@@ -393,5 +440,6 @@ run_test_with_setup test_cache_planted_symlink_not_followed "Cache write never f
 run_test_with_setup test_cache_planted_directory_refused "Cache write refuses a planted directory and warns (#1917, mutation-checked)"
 run_test_with_setup test_signal_mid_write_leaves_no_temp "INT/TERM mid-write removes the in-flight secret temp (#1917, mutation-checked)"
 run_test_with_setup test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
+run_test_with_setup test_term_reaps_running_op_jobs "TERM mid op read reaps the running job promptly (#1917, mutation-checked)"
 
 generate_report
