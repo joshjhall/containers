@@ -250,6 +250,35 @@ test_submodule_path_symlinked_to_other_repo_is_refused() {
         "The superproject itself must still be repaired"
 }
 
+test_refusal_escapes_hostile_path() {
+    # The refusals fire on exactly the hostile-mount path, so what they print
+    # is attacker-chosen. A symlink target carrying a terminal escape must be
+    # printed %q-escaped, never raw. (ls-files already C-quotes the gitlink
+    # NAME, so the resolved TARGET is the field that can carry the raw byte.)
+    local origin="$TEST_TEMP_DIR/sub-origin-esc"
+    local hostile="$TEST_TEMP_DIR/vic"$'\e'"[31mtim"
+    make_committed_repo "$origin"
+    make_committed_repo "$hostile"
+    git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
+        submodule add -q "$origin" vendor >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
+    assert_contains "$(git -C "$PROJECT_ROOT" ls-files -s vendor)" "160000" \
+        "Fixture: vendor must be a gitlink"
+
+    command rm -rf "$PROJECT_ROOT/vendor"
+    command ln -s "$hostile" "$PROJECT_ROOT/vendor"
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_contains "$output" "vendor: submodule path resolves to" \
+        "Fixture: the hostile path must reach the refusal"
+    assert_not_contains "$output" $'\e' \
+        "A refusal must never print a raw ESC from a hostile path"
+    assert_contains "$output" '\E[31mtim' \
+        "The hostile byte must appear %q-escaped instead"
+}
+
 test_absorbed_submodule_still_repaired() {
     # The legitimate shape the containment check must keep accepting: an
     # absorbed submodule whose git dir is <common>/modules/<name>.
@@ -368,6 +397,7 @@ run_test_with_setup test_git_dir_replaced_before_write_is_not_written "Git dir r
 run_test_with_setup test_entry_swapped_for_symlink_inside_gate_is_refused "Entry swapped for a symlink inside the gate is refused"
 run_test_with_setup test_submodule_pointer_out_of_repo_is_refused "Submodule pointer out of its owning repo is refused"
 run_test_with_setup test_submodule_path_symlinked_to_other_repo_is_refused "Gitlink path symlinked to another repo is refused"
+run_test_with_setup test_refusal_escapes_hostile_path "Refusal prints a hostile path escaped"
 run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
 run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
 run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
