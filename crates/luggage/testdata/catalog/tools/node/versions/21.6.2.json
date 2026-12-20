@@ -193,7 +193,9 @@
       "arch": "amd64",
       "os": "alpine",
       "os_version": "3.22",
-      "status": "supported"
+      "reason": "Source build only: this release's bundled simdjson (older than 3.7.0) does not compile its amd64 kernels with this alpine's GCC 14 (always_inline target specific option mismatch). nodejs.org publishes no musl tarball.",
+      "status": "unsupported",
+      "tracking_url": "https://github.com/joshjhall/containers/issues/1938"
     },
     {
       "arch": "arm64",
