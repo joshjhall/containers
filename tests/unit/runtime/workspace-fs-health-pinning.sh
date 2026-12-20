@@ -236,6 +236,37 @@ test_pointer_swapped_before_ls_files_cannot_redirect_enumeration() {
         "The gitlink walk must still run against the index the gate validated"
 }
 
+test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect() {
+    # Single scope pins in scan_root rather than taking the gate's answer, so
+    # it is a separate source of the pin. --separate-git-dir makes the root's
+    # `.git` a pointer the swap can redirect while the pinned dir stays put.
+    seed_victim
+    command ln -s f.txt "$VICTIM_REPO/VICTIM.md"
+    git -C "$VICTIM_REPO" add -A >/dev/null 2>&1
+    git -C "$VICTIM_REPO" commit -qm "victim link" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" init -q --separate-git-dir "$TEST_TEMP_DIR/sep-git-ls" >/dev/null 2>&1
+    command ln -s f.txt "$PROJECT_ROOT/AGENTS.md"
+    echo "content" >"$PROJECT_ROOT/f.txt"
+    git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "owner link" >/dev/null 2>&1
+    command ln -s f.txt "$PROJECT_ROOT/VICTIM.md"
+
+    local action="$TEST_TEMP_DIR/lsswap-single-action.sh"
+    command printf 'printf "gitdir: %%s\\n" %q >%q\n' \
+        "$VICTIM_REPO/.git" "$PROJECT_ROOT/.git" >"$action"
+    swap_git_stub ls-files "$action"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub 'AGENTS.md|VICTIM.md')" \
+        run_fs_health_stderr sensitive)
+
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired before the enumeration"
+    assert_not_contains "$output" "VICTIM.md" \
+        "A single-scope pointer swap must not redirect the enumeration"
+    assert_contains "$output" "refreshed AGENTS.md" \
+        "The single-scope enumeration must read the index pinned at entry"
+}
+
 test_pointer_swapped_before_worktree_list_cannot_redirect_walk() {
     # The main checkout's `.git` is normally a directory, which cannot be
     # repointed without moving the pinned dir itself. --separate-git-dir makes
@@ -459,6 +490,37 @@ test_submodule_initialized_in_linked_worktree_still_repaired() {
         "A submodule initialized in a linked worktree must not be refused"
     assert_equals "true" "$(get_ignorecase_at "$wt/vendor")" \
         "A submodule initialized in a linked worktree must still be repaired"
+}
+
+test_submodule_pointed_at_sibling_worktree_module_is_refused() {
+    # The boundary of that arm: it accepts THIS worktree's own
+    # <common>/worktrees/<id>/modules, not any worktree's. x's submodule
+    # pointer retargeted at y's module dir is inside the common dir, so only
+    # the per-root narrowing refuses it (cf. #1921 for the worktree pointer).
+    local origin="$TEST_TEMP_DIR/sub-origin-xy"
+    make_committed_repo "$origin"
+    git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
+        submodule add -q "$origin" vendor >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
+    local id
+    for id in x y; do
+        git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/$id" -b "wt-sub-$id" >/dev/null 2>&1
+        git -C "$PROJECT_ROOT/.worktrees/$id" -c protocol.file.allow=always \
+            submodule update --init -q >/dev/null 2>&1
+    done
+    local module_y
+    module_y=$(git -C "$PROJECT_ROOT/.worktrees/y/vendor" rev-parse --absolute-git-dir 2>/dev/null)
+    assert_contains "$module_y" "/worktrees/y/modules/vendor" \
+        "Fixture: y's submodule git dir must live under y's admin dir"
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x/vendor" "$module_y"
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_contains "$output" ".worktrees/x/vendor: submodule git dir" \
+        "A submodule pointed at a sibling worktree's module dir must be refused"
+    assert_not_contains "$output" ".worktrees/y/vendor: submodule git dir" \
+        "The sibling's own submodule must not be refused"
 }
 
 test_worktree_pointer_out_of_repo_is_refused() {
@@ -856,6 +918,7 @@ run_test_with_setup test_pointer_swapped_after_gate_cannot_redirect_write "Point
 run_test_with_setup test_pointer_swapped_in_single_scope_cannot_redirect_write "Single-scope pointer swap cannot redirect the write"
 run_test_with_setup test_git_dir_replaced_before_write_is_not_written "Git dir replaced before the write is not written through"
 run_test_with_setup test_pointer_swapped_before_ls_files_cannot_redirect_enumeration "Pointer swapped before ls-files cannot redirect the enumeration"
+run_test_with_setup test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect "Single-scope pointer swap before ls-files cannot redirect the enumeration"
 run_test_with_setup test_pointer_swapped_before_worktree_list_cannot_redirect_walk "Pointer swapped before worktree list cannot redirect the walk"
 run_test_with_setup test_entry_swapped_for_symlink_inside_gate_is_refused "Entry swapped for a symlink inside the gate is refused"
 run_test_with_setup test_submodule_pointer_out_of_repo_is_refused "Submodule pointer out of its owning repo is refused"
@@ -864,6 +927,7 @@ run_test_with_setup test_submodule_path_with_symlinked_parent_is_refused "Gitlin
 run_test_with_setup test_refusal_escapes_hostile_path "Refusal prints a hostile path escaped"
 run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
 run_test_with_setup test_submodule_initialized_in_linked_worktree_still_repaired "Submodule initialized in a linked worktree still repaired"
+run_test_with_setup test_submodule_pointed_at_sibling_worktree_module_is_refused "Submodule pointed at a sibling worktree's module dir is refused"
 run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
 run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
 run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
