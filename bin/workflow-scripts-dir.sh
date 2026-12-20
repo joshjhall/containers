@@ -190,9 +190,10 @@ accept() {
     # A newline anywhere in the physical path would be mangled by the caller's
     # `$(...)` (a trailing one is stripped outright), so the exec'd path would
     # differ from the vetted one: refuse it, naming the real reason (`%q` keeps
-    # the path on one stderr line).
+    # the path on one stderr line; the bash builtin, since BSD/busybox printf(1)
+    # lack %q).
     case "$phys" in *"$nl"*)
-        /usr/bin/printf 'workflow-scripts-dir: refusing %q — its physical path contains a newline, which the caller cannot receive intact; skipping (#1907).\n' "$phys" >&2
+        builtin printf 'workflow-scripts-dir: refusing %q — its physical path contains a newline, which the caller cannot receive intact; skipping (#1907).\n' "$phys" >&2
         return 1
         ;;
     esac
