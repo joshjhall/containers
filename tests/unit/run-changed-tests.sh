@@ -914,7 +914,8 @@ test_feature_lib_mapping_mirrors_a_second_subdir() {
     # The mirror glob keys on the subdir, not on `claude`: op-cli's mirrored
     # suites must ride along with its existing first-match suite.
     out=$(map_to_test "lib/features/lib/op-cli/50-1password-setup.sh" | command sort)
-    assert_equals "$TESTS_DIR/unit/features/lib/op-cli/45-op-secrets.sh
+    assert_equals "$TESTS_DIR/unit/features/lib/op-cli/45-op-secrets-writes.sh
+$TESTS_DIR/unit/features/lib/op-cli/45-op-secrets.sh
 $TESTS_DIR/unit/features/op-cli.sh" "$out" \
         "an op-cli lib file must map to every mirrored op-cli suite"
 }

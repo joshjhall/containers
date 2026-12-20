@@ -138,6 +138,20 @@ RAM-backed path, and exports the **file path** as the environment variable.
   dashes), e.g., `GOOGLE_APPLICATION_CREDENTIALS` -> `google-application-credentials`
 - Extension derived from the URI's last path segment (e.g., `sa-key.json` ->
   `.json`; `credential` -> no extension)
+- The path is exported **only once the file holds the secret**. The content is
+  written to a `mktemp` temp (0600 from creation) and renamed over the final
+  path with `mv -fT`, which replaces a planted symlink without following it and
+  refuses a planted directory. If any step fails, the temp is removed, the
+  variable is **left unset**, and a one-line warning naming the variable and
+  path (never the value) goes to stderr:
+  `op-secrets: could not write GCP_CREDS to /dev/shm/gcp-creds.json; not exported`.
+  A failed write of `/dev/shm/op-secrets-cache` warns the same way and leaves
+  any existing cache untouched.
+- An `INT`/`TERM` that arrives mid-write removes the in-flight temp, so an
+  interrupted startup or shell init never leaves a stray secret in `/dev/shm`.
+- `mv -T` is GNU coreutils. op-cli installs only on apt-based (Debian/Ubuntu)
+  images today, and `lib/features/op-cli.sh` fails the build on an image whose
+  `mv` lacks `-T`.
 - Same precedence rules: direct env var always wins
 
 **URI format**: Point the URI at the **filename** (for Document items) or

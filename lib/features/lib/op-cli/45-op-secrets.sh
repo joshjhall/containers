@@ -239,6 +239,19 @@ _launch_fetch() {
 _op_tmp_dir=$(mktemp -d /dev/shm/op-fetch.XXXXXX)
 chmod 700 "$_op_tmp_dir"
 
+# A signal between a secret temp's mktemp and its rename would otherwise
+# strand a 0600 secret under a random name in /dev/shm until restart (#1917).
+# Remove every in-flight secret temp, then die with the conventional status.
+# Background fetch subshells reset these traps, so only this shell runs them.
+_file_tmp="" _cache_tmp=""
+_op_cleanup_inflight() {
+    [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+    [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
+    [ -n "${_op_tmp_dir:-}" ] && command rm -rf "$_op_tmp_dir"
+}
+trap '_op_cleanup_inflight; exit 130' INT
+trap '_op_cleanup_inflight; exit 143' TERM
+
 # Launch parallel fetches for OP_*_REF (non-FILE) variables
 for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
     _target_var="${_ref_var#OP_}"
@@ -307,13 +320,18 @@ for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
         # renames over the final path; -T (no-target-directory) replaces a
         # planted symlink — even one to a directory — instead of following it,
         # and fails on a planted directory rather than moving the secret into
-        # it. Export the path only once it holds our content (#1903).
+        # it. Export the path only once it holds our content (#1903). -T is
+        # GNU coreutils; lib/features/op-cli.sh fails the build without it.
+        # On failure warn with the name and path only — never the value (#1917).
+        _file_tmp=""
         if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
             command cat "$_result_file" >"$_file_tmp" &&
             mv -fT "$_file_tmp" "$_file_path"; then
             export "${_target_var}=${_file_path}"
         else
             [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+            printf 'op-secrets: could not write %s to %s; not exported\n' \
+                "$_target_var" "$_file_path" >&2
         fi
         _file_tmp=""
     fi
@@ -339,9 +357,14 @@ rm -rf "$_op_tmp_dir"
 
 # Write secrets cache for interactive shells
 # mktemp creates the temp 0600 with an unpredictable name (#1903): no umask
-# window, no guessable path in world-writable /dev/shm. Skip the write if it fails.
+# window, no guessable path in world-writable /dev/shm. If any step fails, the
+# temp is removed, the old cache (if any) is left alone, and a warning names
+# the path (#1917).
 _cache_file="/dev/shm/op-secrets-cache"
-if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
+if ! _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
+    _cache_tmp=""
+    printf 'op-secrets: could not create a temp for %s; cache not written\n' "$_cache_file" >&2
+else
     {
         for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
             _target_var="${_ref_var#OP_}"
@@ -359,9 +382,13 @@ if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-Devcontainer}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-devcontainer@localhost}"
-    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_cache_file" ||
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_cache_file" || {
         command rm -f "$_cache_tmp"
+        printf 'op-secrets: could not write %s; cache not written\n' "$_cache_file" >&2
+    }
+    _cache_tmp=""
 fi
+trap - INT TERM
 unset _cache_file _cache_tmp _file_tmp
 
 # Restore xtrace state
@@ -369,7 +396,8 @@ if [ "$_xtrace_was_on" = true ]; then set -x; fi
 unset _xtrace_was_on
 
 # Clean up helper scaffolding
-unset -f _op_read_with_backoff _op_read_cached _fetch_to_file _launch_fetch 2>/dev/null
+unset -f _op_read_with_backoff _op_read_cached _fetch_to_file _launch_fetch \
+    _op_cleanup_inflight 2>/dev/null
 unset _op_secret_cache_dir
 
 exit 0

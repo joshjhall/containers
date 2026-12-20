@@ -695,7 +695,8 @@ test_cache_startup_writes_cache() {
 test_cache_permissions_bashrc() {
     local source_file="$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh"
     local body
-    body=$(command grep -A 30 '_op_write_cache()' "$source_file" || true)
+    # The whole function body, not a fixed -A window a longer body outgrows.
+    body=$(command awk '/^_op_write_cache\(\) \{/{f=1} f{print} f && /^}/{exit}' "$source_file")
     if command grep -Fq 'mktemp "${_OP_SECRETS_CACHE}.XXXXXX"' <<<"$body"; then
         pass_test "bashrc _op_write_cache creates the cache temp with mktemp (0600)"
     else
@@ -732,7 +733,8 @@ test_cache_atomic_write_bashrc() {
         pass_test "bashrc uses no predictable .tmp.\$\$ cache temp"
     fi
     local body
-    body=$(command grep -A 30 '_op_write_cache()' "$source_file" || true)
+    # The whole function body, not a fixed -A window a longer body outgrows.
+    body=$(command awk '/^_op_write_cache\(\) \{/{f=1} f{print} f && /^}/{exit}' "$source_file")
     if command grep -Fq 'mv -fT "$_cache_tmp" "$_OP_SECRETS_CACHE"' <<<"$body"; then
         pass_test "bashrc _op_write_cache uses mv -fT for atomic rename"
     else

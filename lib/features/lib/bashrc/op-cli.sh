@@ -158,7 +158,9 @@ _op_load_secrets() {
             # 0600-from-creation via mktemp, then rename over the final path.
             # -T replaces a planted symlink (even to a directory) instead of
             # following it, and fails on a planted directory. Export only once
-            # the path holds our content (#1903).
+            # the path holds our content (#1903). -T is GNU coreutils;
+            # lib/features/op-cli.sh fails the build without it. On failure
+            # warn with the name and path only — never the value (#1917).
             _file_tmp=""
             if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
                 command cat "$_result_file" >"$_file_tmp" &&
@@ -166,7 +168,10 @@ _op_load_secrets() {
                 export "${_target_var}=${_file_path}"
             else
                 [ -n "$_file_tmp" ] && command rm -f "$_file_tmp"
+                printf 'op-secrets: could not write %s to %s; not exported\n' \
+                    "$_target_var" "$_file_path" >&2
             fi
+            _file_tmp=""
         fi
     done
 
@@ -230,8 +235,14 @@ _op_write_cache() {
     _op_cli_ready || return 0
     # mktemp creates the temp 0600 with an unpredictable name (#1903): no
     # umask window, no guessable path in world-writable /dev/shm.
+    # Any failure removes the temp, leaves an existing cache alone, and warns
+    # with the path only (#1917).
     local _cache_tmp
-    _cache_tmp=$(mktemp "${_OP_SECRETS_CACHE}.XXXXXX" 2>/dev/null) || return 0
+    _cache_tmp=$(mktemp "${_OP_SECRETS_CACHE}.XXXXXX" 2>/dev/null) || {
+        printf 'op-secrets: could not create a temp for %s; cache not written\n' \
+            "$_OP_SECRETS_CACHE" >&2
+        return 0
+    }
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)
     set +x
@@ -253,9 +264,29 @@ _op_write_cache() {
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-}"
-    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_OP_SECRETS_CACHE" ||
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_OP_SECRETS_CACHE" || {
         command rm -f "$_cache_tmp"
+        printf 'op-secrets: could not write %s; cache not written\n' \
+            "$_OP_SECRETS_CACHE" >&2
+    }
+    _cache_tmp=""
     eval "$_old_xtrace"
+}
+
+# A signal between a secret temp's mktemp and its rename would otherwise
+# strand a 0600 secret under a random name in /dev/shm (#1917). Installed only
+# inside the resolution subshells below — never in the user's shell — so the
+# handler may exit. The temp vars are the resolvers' locals, visible here by
+# bash's dynamic scoping while the signal interrupts them.
+_op_trap_inflight() {
+    trap '_op_cleanup_inflight; exit 130' INT
+    trap '_op_cleanup_inflight; exit 143' TERM
+}
+_op_cleanup_inflight() {
+    [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+    [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
+    [ -n "${_op_tmp_dir:-}" ] && command rm -rf "$_op_tmp_dir"
+    [ -n "${_git_tmp_dir:-}" ] && command rm -rf "$_git_tmp_dir"
 }
 
 # ----------------------------------------------------------------------------
@@ -265,6 +296,7 @@ if [[ $- != *i* ]]; then
     # Non-interactive (e.g. VS Code userEnvProbe): background the slow work
     # so the env probe completes fast while secrets resolve asynchronously
     (
+        _op_trap_inflight
         _op_load_secrets
         _op_resolve_git_identity
         if [ ! -f "$_OP_SECRETS_CACHE" ]; then
@@ -281,6 +313,7 @@ fi
 # Resolution runs in a subshell so resolved values never land in this shell's
 # environment; only the cache's non-secret entries are loaded afterwards (#1870).
 (
+    _op_trap_inflight
     _op_load_secrets
     _op_resolve_git_identity
     if [ ! -f "$_OP_SECRETS_CACHE" ]; then
