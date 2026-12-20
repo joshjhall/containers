@@ -147,7 +147,7 @@ check_ignorecase() {
     # (issue #922). Refused loudly: a git dir that moved under a running scan
     # is exactly what an operator should hear about.
     if ! fs_health_pin_still_holds "$git_dir"; then
-        command echo "$LOG_PREFIX Warning: git dir '$git_dir' changed during the scan — not writing core.ignorecase" >&2
+        command printf '%s Warning: git dir %q changed during the scan — not writing core.ignorecase\n' "$LOG_PREFIX" "$git_dir" >&2
         return 0
     fi
 
@@ -496,7 +496,12 @@ repair_repo_tree() {
         # it and hand it the write. Any symlinked component of the path makes
         # the physical path differ from <root>/<rel>, which refuses it.
         if [ "$sub_resolved" != "${root_resolved}/${rel}" ]; then
-            command echo "$LOG_PREFIX ${label_prefix}${rel}: submodule path resolves to '$sub_resolved', not inside the repo that owns it — not repairing" >&2
+            # %q throughout: every path here came off the shared mount, and
+            # these refusals fire exactly when that mount is hostile — a crafted
+            # name must not reach the operator's terminal raw (cf.
+            # check_stale_index_lock).
+            command printf '%s %q: submodule path resolves to %q, not inside the repo that owns it — not repairing\n' \
+                "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_resolved" >&2
             continue
         fi
 
@@ -526,7 +531,8 @@ repair_repo_tree() {
             "${git_dir}/modules/"*) ;;
             "${common_dir:-/nonexistent}/modules/"*) ;;
             *)
-                command echo "$LOG_PREFIX ${label_prefix}${rel}: submodule git dir '$sub_git_dir' is outside the repo that owns it — not repairing" >&2
+                command printf '%s %q: submodule git dir %q is outside the repo that owns it — not repairing\n' \
+                    "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_git_dir" >&2
                 continue
                 ;;
         esac

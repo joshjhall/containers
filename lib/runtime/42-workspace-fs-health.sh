@@ -826,7 +826,9 @@ repair_linked_worktrees() {
         case "$wt_git_dir" in
             "${common_dir}/worktrees/"*) ;;
             *)
-                command echo "$LOG_PREFIX ${label%/}: worktree git dir '$wt_git_dir' is not registered under '$common_dir' — not repairing" >&2
+                # %q: paths off the shared mount, printed on the hostile path.
+                command printf '%s %q: worktree git dir %q is not registered under %q — not repairing\n' \
+                    "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "$common_dir" >&2
                 continue
                 ;;
         esac
@@ -1222,7 +1224,7 @@ discover_repos() {
         name="${entry##*/}"
         entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || continue
         if [ "$entry_resolved" != "${ws_resolved}/${name}" ]; then
-            command echo "$LOG_PREFIX ${entry} is a symlink — not following it" >&2
+            command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
             continue
         fi
 

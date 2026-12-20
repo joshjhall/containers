@@ -251,7 +251,7 @@ treatment: each `.git` pointer is resolved once and must stay inside the repo
 that owns it (its `modules/` or `worktrees/` directory), or it is refused:
 
 ```text
-[fs-health] vendor: submodule git dir '/elsewhere/.git' is outside the repo that owns it — not repairing
+[fs-health] vendor: submodule git dir /elsewhere/.git is outside the repo that owns it — not repairing
 ```
 
 One residual is accepted: the git CLI takes paths, not open handles, so
