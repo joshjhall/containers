@@ -1091,7 +1091,9 @@ entry_git_dir_is_trusted() {
     # nothing to repair either way, but a silent skip made that entry vanish
     # from the scan without trace: the same invisible-non-repair #828 fixed.
     if ! git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null); then
-        command echo "$LOG_PREFIX ${entry}: git cannot open its git dir (stale or corrupt .git?) — not repairing" >&2
+        # %q, like the symlink refusal in discover_repos: the name is chosen by
+        # whoever can write under the workspace, so it must not forge log lines.
+        command printf '%s %q: git cannot open its git dir (stale or corrupt .git?) — not repairing\n' "$LOG_PREFIX" "$entry" >&2
         return 1
     fi
 

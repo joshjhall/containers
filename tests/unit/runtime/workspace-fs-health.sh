@@ -605,8 +605,30 @@ test_symlinked_workspace_root_is_followed() {
         "A symlinked WORKSPACE_ROOT that is itself a repo should be scanned"
     assert_equals "true" "$(get_ignorecase_at "$real_ws/inner")" \
         "Repos under a symlinked WORKSPACE_ROOT should be discovered and scanned"
-    assert_not_contains "$output" "is a symlink" \
+    assert_not_contains "$output" "$link_ws is a symlink" \
         "A symlinked WORKSPACE_ROOT must not be refused as a symlink"
+}
+
+test_symlinked_workspace_root_still_refuses_depth1_symlinks() {
+    # Following the ROOT (find -H) must not widen to following what is under
+    # it. With both depth-1 defenses removed (the [ -L ] guard AND the
+    # resolved-path check — either alone still refuses), the test above still
+    # passes while the scan walks a planted link into a repo outside the
+    # workspace; this one fails. Measured by removing both on a scratch copy.
+    local real_ws="$TEST_TEMP_DIR/ws-real-planted"
+    local link_ws="$TEST_TEMP_DIR/ws-link-planted"
+    seed_outside_repo
+    command mkdir -p "$real_ws"
+    command ln -s "$OUTSIDE_REPO" "$real_ws/link-out"
+    command ln -s "$real_ws" "$link_ws"
+
+    local output
+    output=$(run_fs_health_workspace "$link_ws" insensitive)
+
+    assert_equals "unset" "$(get_ignorecase_at "$OUTSIDE_REPO")" \
+        "A depth-1 symlink under a symlinked root must still not be followed"
+    assert_contains "$output" "$link_ws/link-out is a symlink" \
+        "The refused depth-1 symlink should be reported under a symlinked root too"
 }
 
 test_ordinary_repo_at_workspace_root_still_repaired() {
@@ -1648,6 +1670,7 @@ run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
+run_test_with_setup test_symlinked_workspace_root_still_refuses_depth1_symlinks "A symlinked root still refuses depth-1 symlinks"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
 run_test_with_setup test_workspace_root_double_slash_is_refused "WORKSPACE_ROOT=// is refused"
 run_test_with_setup test_workspace_root_dot_form_is_refused "A path-equivalent root form is refused"
