@@ -39,10 +39,14 @@ pub fn with_cwd<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Env var that turns a [`write_exec_stub`] script into a no-op, so its
+/// Sole argument that turns a [`write_exec_stub`] script into a no-op, so its
 /// readiness probe has no side effects.
+///
+/// An argv sentinel, not an env var: a stub inherits the test process's
+/// environment, so an env signal left set in a developer or CI shell would
+/// silently no-op every stub body. argv is never inherited.
 #[cfg(unix)]
-const STUB_PROBE_ENV: &str = "STIBBONS_STUB_PROBE";
+const STUB_PROBE_ARG: &str = "__stibbons_stub_probe__";
 
 /// Writes a `/bin/sh` script at `path` running `body` (args in `$@`), sets
 /// `mode`, and returns only once the script can be exec'd without `ETXTBSY`.
@@ -52,24 +56,28 @@ const STUB_PROBE_ENV: &str = "STIBBONS_STUB_PROBE";
 /// until the child execs, the stub has a writer: exec'ing it then fails with
 /// "Text file busy" (Linux only — macOS lets the exec through; see the memory
 /// `etxtbsy-held-fd-linux-only`). So after writing, this probes the stub with
-/// [`STUB_PROBE_ENV`] set — which makes it exit before `body` — retrying on
-/// `ExecutableFileBusy`. Our own fd is already closed, so once a probe execs
-/// no writer remains and none can appear: the test's own execs cannot hit
-/// `ETXTBSY`. Any other probe error (e.g. a deliberately non-executable
-/// `mode`) ends the probe; the test then meets that error itself.
+/// [`STUB_PROBE_ARG`] as its only argument — which makes it exit before
+/// `body` — retrying on `ExecutableFileBusy`. Our own fd is already closed,
+/// so once a probe execs no writer remains and none can appear: the test's
+/// own execs cannot hit `ETXTBSY`. Any other probe error (e.g. a deliberately
+/// non-executable `mode`) ends the probe; the test then meets that error
+/// itself.
 #[cfg(unix)]
 pub fn write_exec_stub(path: &Path, body: &str, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
 
     // `if`, not `[ ] && exit 0`: the latter leaves `$?` at 1 when not probing,
-    // so a stub with an empty body would exit 1.
-    let script = format!("#!/bin/sh\nif [ -n \"${STUB_PROBE_ENV}\" ]; then exit 0; fi\n{body}\n");
+    // so a stub with an empty body would exit 1. `$# = 1` keeps a real call
+    // that passes the sentinel alongside other args running the body.
+    let script = format!(
+        "#!/bin/sh\nif [ \"$#\" = 1 ] && [ \"$1\" = {STUB_PROBE_ARG} ]; then exit 0; fi\n{body}\n"
+    );
     std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     wait_exec_ready(path);
 }
 
-/// Probes `path` (with [`STUB_PROBE_ENV`] set) until it execs, retrying on
+/// Probes `path` (with [`STUB_PROBE_ARG`]) until it execs, retrying on
 /// `ExecutableFileBusy`; any other spawn error ends the probe. Panics if the
 /// stub stays busy for 5s.
 #[cfg(unix)]
@@ -80,7 +88,7 @@ fn wait_exec_ready(path: &Path) {
 
     for _ in 0..500 {
         let spawned = Command::new(path)
-            .env(STUB_PROBE_ENV, "1")
+            .arg(STUB_PROBE_ARG)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -115,6 +123,28 @@ mod tests {
         let st = Command::new(&stub).status().unwrap();
         assert!(st.success(), "{st:?}");
         assert_eq!(std::fs::read_to_string(&mark).unwrap(), "x\n", "body must run exactly once");
+    }
+
+    /// Regression for #1909: the probe signal used to be the env var
+    /// `STIBBONS_STUB_PROBE`, which a stub inherits — so a value left set in
+    /// the shell no-op'd every stub body. Neither that env var nor the sentinel
+    /// mixed in with other args (in either position) may skip the body.
+    #[test]
+    fn only_the_bare_probe_arg_skips_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stub, mark) = (dir.path().join("stub"), dir.path().join("ran"));
+        write_exec_stub(&stub, &format!("echo \"$#\" >> '{}'", mark.display()), 0o755);
+        let run = |args: &[&str]| {
+            let st = Command::new(&stub).args(args).env("STIBBONS_STUB_PROBE", "1").status();
+            assert!(st.unwrap().success());
+        };
+        run(&[]);
+        run(&[STUB_PROBE_ARG, "x"]);
+        run(&["x", STUB_PROBE_ARG]);
+        let expected = "0\n2\n2\n";
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), expected, "a body was skipped");
+        run(&[STUB_PROBE_ARG]);
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), expected, "the probe ran the body");
     }
 
     #[test]
