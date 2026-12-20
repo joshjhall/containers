@@ -1082,4 +1082,22 @@ run_test_with_setup test_legacy_header_trailing_space_warned "#1928: trailing-wh
 run_test_with_setup test_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
 run_test_with_setup test_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
 
+# #1928: an over-long edited header is quoted capped at 120 chars, and a v3
+# lookalike with more digits ("(v30)") is not mistaken for the v3 block.
+test_long_and_v30_headers_warned() {
+    local long
+    long="# setup-gh: GITHUB_TOKEN # $(command printf 'x%.0s' {1..200})"
+    command printf 'before\n%s\n# setup-gh: GITHUB_TOKEN (v30)\n' "$long" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "older token block ('${long:0:117}...' —" \
+        "An over-long header is quoted truncated to 117 chars plus an ellipsis"
+    assert_not_contains "$output" "${long:0:118}" \
+        "No more than 117 chars of the over-long header reach the warning"
+    assert_contains "$output" "older token block ('# setup-gh: GITHUB_TOKEN (v30)' —" \
+        "A (v30) header is not treated as the v3 block"
+}
+
+run_test_with_setup test_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
+
 generate_report
