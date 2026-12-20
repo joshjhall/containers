@@ -138,7 +138,7 @@ _op_load_secrets() {
     done
 
     # Collect FILE_REF results → write to /dev/shm, export file path
-    local _file_name _uri_field _file_ext _file_path
+    local _file_name _uri_field _file_ext _file_path _file_tmp
     for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
         _target_var="${_ref_var#OP_}"
         _target_var="${_target_var%_FILE_REF}"
@@ -155,9 +155,18 @@ _op_load_secrets() {
                 *) _file_ext="" ;;
             esac
             _file_path="/dev/shm/${_file_name}${_file_ext}"
-            command cat "$_result_file" >"$_file_path"
-            chmod 600 "$_file_path"
-            export "${_target_var}=${_file_path}"
+            # 0600-from-creation via mktemp, then rename over the final path.
+            # -T replaces a planted symlink (even to a directory) instead of
+            # following it, and fails on a planted directory. Export only once
+            # the path holds our content (#1903).
+            _file_tmp=""
+            if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
+                command cat "$_result_file" >"$_file_tmp" &&
+                mv -fT "$_file_tmp" "$_file_path"; then
+                export "${_target_var}=${_file_path}"
+            else
+                [ -n "$_file_tmp" ] && command rm -f "$_file_tmp"
+            fi
         fi
     done
 
@@ -219,7 +228,10 @@ _op_resolve_git_identity() {
 # Write cache only if it doesn't exist yet (cache miss path)
 _op_write_cache() {
     _op_cli_ready || return 0
-    local _cache_tmp="${_OP_SECRETS_CACHE}.tmp.$$"
+    # mktemp creates the temp 0600 with an unpredictable name (#1903): no
+    # umask window, no guessable path in world-writable /dev/shm.
+    local _cache_tmp
+    _cache_tmp=$(mktemp "${_OP_SECRETS_CACHE}.XXXXXX" 2>/dev/null) || return 0
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)
     set +x
@@ -241,9 +253,8 @@ _op_write_cache() {
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-}"
-    } >"$_cache_tmp"
-    chmod 600 "$_cache_tmp"
-    mv "$_cache_tmp" "$_OP_SECRETS_CACHE"
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_OP_SECRETS_CACHE" ||
+        command rm -f "$_cache_tmp"
     eval "$_old_xtrace"
 }
 

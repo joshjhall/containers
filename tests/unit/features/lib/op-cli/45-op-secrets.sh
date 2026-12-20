@@ -259,17 +259,18 @@ test_xtrace_restored_after_processing() {
 # ============================================================================
 
 test_cache_atomic_write() {
-    # Cache must be written atomically via .tmp.$$ + mv
+    # Cache must be created by mktemp (0600, unpredictable name) and renamed
+    # into place — never a guessable `.tmp.$$` name in /dev/shm (#1903).
+    assert_file_contains "$SOURCE_FILE" 'mktemp "${_cache_file}.XXXXXX"' \
+        "Cache temp is created by mktemp"
+    # -F: as a regex, the trailing `$` would anchor and never match the old line.
     if command grep -Fq '.tmp.$$' "$SOURCE_FILE"; then
-        pass_test "Cache uses .tmp.\$\$ for atomic write"
+        fail_test "Predictable .tmp.\$\$ temp name still present"
     else
-        fail_test "Cache should use .tmp.\$\$ for atomic write"
+        pass_test "No predictable .tmp.\$\$ temp name remains"
     fi
-    if command grep -q 'mv .*_cache_tmp.*_cache_file' "$SOURCE_FILE"; then
-        pass_test "Cache uses mv for atomic rename"
-    else
-        fail_test "Cache should use mv for atomic rename"
-    fi
+    assert_file_contains "$SOURCE_FILE" 'mv -fT "$_cache_tmp" "$_cache_file"' \
+        "Cache uses mv -fT for atomic rename"
 }
 
 # ============================================================================
@@ -727,9 +728,153 @@ EOF
         "A provider op reachable only via the hook hand-off resolves OP_*_REF"
 }
 
+# ============================================================================
+# #1903: secret-bearing files are 0600 from creation
+# ============================================================================
+
+# Run $1 (a sandboxed copy of the script) under `umask 022` with a no-op
+# `chmod` first on PATH: a file that is only narrowed to 0600 *after* creation
+# keeps its wide creation mode, so a post-hoc chmod cannot mask the race.
+_run_umask022_no_chmod() {
+    printf '#!/bin/sh\nexit 0\n' >"$MOCK_BIN_DIR/chmod"
+    command chmod +x "$MOCK_BIN_DIR/chmod"
+    env -i \
+        PATH="${MOCK_BIN_DIR}:/usr/bin:/bin:/usr/local/bin" \
+        HOME="${TEST_TEMP_DIR}" \
+        OP_SERVICE_ACCOUNT_TOKEN="mock-token" \
+        OP_GITHUB_TOKEN_REF="op://test/github/token" \
+        OP_GCP_CREDS_FILE_REF="op://test/gcp/creds.json" \
+        OP_SECRET_CACHE_DIR="${OP_SECRET_CACHE_DIR:-}" \
+        OP_SECRET_CACHE_FALLBACK_DIR="${OP_SECRET_CACHE_FALLBACK_DIR:-}" \
+        OP_SECRET_CACHE_TTL=0 \
+        ENV_SECRETS_FILE="${ENV_SECRETS_FILE:-}" \
+        OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
+        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
+        OP_USABLE_NEGATIVE_TTL=0 \
+        bash -c 'umask 022; exec bash "$1"' _ "$1" >/dev/null 2>&1 || true
+    command rm -f "$MOCK_BIN_DIR/chmod"
+}
+
+# Print "cache=<mode> fileref=<mode> leftovers=<n>" for the last run.
+_mode_verdict() {
+    local cache fileref left
+    cache=$(command stat -c '%a' "$TEST_TEMP_DIR/op-secrets-cache" 2>/dev/null || echo absent)
+    fileref=$(command stat -c '%a' "$TEST_TEMP_DIR/gcp-creds.json" 2>/dev/null || echo absent)
+    left=$(command find "$TEST_TEMP_DIR" -maxdepth 1 \( -name 'op-secrets-cache.*' \
+        -o -name 'gcp-creds.json.*' \) | command wc -l | command tr -d ' ')
+    printf 'cache=%s fileref=%s leftovers=%s' "$cache" "$fileref" "$left"
+}
+
+# Write a mutant of $TEST_SCRIPT to $1 with sed args $2..; fail if it changed
+# nothing (a stale anchor would pass vacuously) or no longer parses.
+_mutant_45() {
+    local out="$1"
+    shift
+    command sed "$@" "$TEST_SCRIPT" >"$out"
+    if command cmp -s "$TEST_SCRIPT" "$out"; then
+        echo "mutation did not apply: $*"
+        return 1
+    fi
+    bash -n "$out" 2>/dev/null || {
+        echo "mutation broke syntax: $*"
+        return 1
+    }
+}
+
+test_secret_files_0600_from_creation() {
+    _prepare_mock_env
+    _run_umask022_no_chmod "$TEST_SCRIPT"
+    assert_equals "cache=600 fileref=600 leftovers=0" "$(_mode_verdict)" \
+        "umask 022 + no chmod: cache and FILE_REF file are created 0600"
+    assert_file_contains "$TEST_TEMP_DIR/gcp-creds.json" \
+        "mock-value:op://test/gcp/creds.json" "FILE_REF file holds the secret"
+    assert_file_contains "$TEST_TEMP_DIR/op-secrets-cache" \
+        "GCP_CREDS=$TEST_TEMP_DIR/gcp-creds.json" "Cache records the FILE_REF path"
+
+    # Mutation: the pre-#1903 predictable-name `>` write (mode from umask).
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" \
+        -e 's|mktemp "${_cache_file}.XXXXXX" 2>/dev/null|printf %s "${_cache_file}.tmp.$$"|' \
+        -e 's|mktemp "${_file_path}.XXXXXX" 2>/dev/null|printf %s "${_file_path}.tmp.$$"|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    command rm -f "$TEST_TEMP_DIR/op-secrets-cache" "$TEST_TEMP_DIR/gcp-creds.json"
+    _run_umask022_no_chmod "$m"
+    assert_equals "cache=644 fileref=644 leftovers=0" "$(_mode_verdict)" \
+        "Mutant (umask-mode temp write) is caught: files created 0644"
+}
+
+test_file_ref_planted_symlink_not_followed() {
+    _prepare_mock_env
+    local victim="$TEST_TEMP_DIR/victim"
+    : >"$victim"
+    command ln -s "$victim" "$TEST_TEMP_DIR/gcp-creds.json"
+    _run_umask022_no_chmod "$TEST_SCRIPT"
+    assert_equals "0" "$(command wc -c <"$victim" | command tr -d ' ')" \
+        "Symlink target never receives the secret"
+    if [ -f "$TEST_TEMP_DIR/gcp-creds.json" ] && [ ! -L "$TEST_TEMP_DIR/gcp-creds.json" ]; then
+        pass_test "Planted symlink replaced by a regular file"
+    else
+        fail_test "FILE_REF path should be a regular file, not the planted symlink"
+    fi
+
+    # Mutation: write through the final path (the pre-#1903 `cat >"$_file_path"`).
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" \
+        -e 's|mv -fT "$_file_tmp" "$_file_path"|command cat "$_file_tmp" >"$_file_path"|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    command rm -f "$TEST_TEMP_DIR/gcp-creds.json"
+    command ln -s "$victim" "$TEST_TEMP_DIR/gcp-creds.json"
+    _run_umask022_no_chmod "$m"
+    assert_file_contains "$victim" "mock-value:op://test/gcp/creds.json" \
+        "Mutant (write through final path) is caught: secret lands in symlink target"
+}
+
+# A directory planted at the FILE_REF path: plain `mv -f` would move the secret
+# INTO it and still report success, exporting a path that is a directory.
+# Print "<path type> secret-inside=<n> exported=<yes|no>".
+_planted_dir_verdict() {
+    local inside exported=no
+    inside=$(command find "$TEST_TEMP_DIR/gcp-creds.json" -type f | command wc -l | command tr -d ' ')
+    command grep -q '^export GCP_CREDS=' "$TEST_TEMP_DIR/op-secrets-cache" 2>/dev/null && exported=yes
+    printf '%s secret-inside=%s exported=%s' \
+        "$(command stat -c '%F' "$TEST_TEMP_DIR/gcp-creds.json")" "$inside" "$exported"
+}
+
+test_file_ref_planted_directory_refused() {
+    _prepare_mock_env
+    command mkdir "$TEST_TEMP_DIR/gcp-creds.json"
+    _run_umask022_no_chmod "$TEST_SCRIPT"
+    assert_equals "directory secret-inside=0 exported=no" "$(_planted_dir_verdict)" \
+        "Planted directory: rename refused, secret not moved into it, path not exported"
+    assert_equals "600" "$(command stat -c '%a' "$TEST_TEMP_DIR/op-secrets-cache" 2>/dev/null)" \
+        "Cache still written 0600 after the refused FILE_REF write"
+    assert_equals "0" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'gcp-creds.json.*' |
+        command wc -l | command tr -d ' ')" "Refused FILE_REF write leaves no temp behind"
+
+    # Mutation: drop -T (plain mv -f moves the temp into the directory).
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e 's|mv -fT "$_file_tmp"|mv -f "$_file_tmp"|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    command rm -rf "$TEST_TEMP_DIR/gcp-creds.json" "$TEST_TEMP_DIR/op-secrets-cache"
+    command mkdir "$TEST_TEMP_DIR/gcp-creds.json"
+    _run_umask022_no_chmod "$m"
+    assert_equals "directory secret-inside=1 exported=yes" "$(_planted_dir_verdict)" \
+        "Mutant (mv without -T) is caught: secret moved into the planted directory"
+}
+
 run_test test_external_op_resolves_refs "#1711: whoami-authenticated op (no token) resolves OP_*_REF"
 run_test test_no_token_no_auth_clean_skip "#1711: no token and unauthenticated op → clean skip, no reads"
 run_test test_token_path_skips_whoami_probe "#1711: token path unchanged — no whoami probe"
 run_test test_handoff_file_puts_provider_op_on_path "#1711: hook hand-off file puts the provider's op on PATH"
+
+run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
+run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
+run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
 
 generate_report
