@@ -466,7 +466,8 @@ _run_pid_term() {
         OP_SECRET_CACHE_DIR="${OP_SECRET_CACHE_DIR}" \
         OP_SECRET_CACHE_FALLBACK_DIR="${OP_SECRET_CACHE_FALLBACK_DIR}" \
         OP_SECRET_CACHE_TTL=1800 \
-        OP_READ_MAX_ATTEMPTS=1 \
+        OP_READ_MAX_ATTEMPTS="${_PT_ATTEMPTS:-1}" \
+        OP_READ_RETRY_DELAY="${_PT_DELAY:-1}" \
         ENV_SECRETS_FILE="${ENV_SECRETS_FILE}" \
         OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
         CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
@@ -477,6 +478,7 @@ _run_pid_term() {
         [ -s "$TEST_TEMP_DIR/op.pid" ] && break
         command sleep 0.1
     done
+    command sleep "${_PT_SETTLE:-0}"
     t0=$(command date +%s%N)
     kill -TERM "$pid"
     wait "$pid" || rc=$?
@@ -517,6 +519,38 @@ STUB
         "Mutant (foreground op read) is caught: cleanup blocks until op finishes"
 }
 
+# The rate-limit backoff sleep is interruptible too: op fails with a throttle
+# signature, the job enters an 8s backoff, and a TERM to the script PID during
+# it must still exit promptly with no op-stderr or cache temp left.
+test_pid_term_interrupts_backoff_sleep() {
+    _prepare_mock_env
+    command cat >"$MOCK_BIN_DIR/op" <<STUB
+#!/bin/bash
+if [ "\$1" = read ]; then
+    echo '429 Too Many Requests: rate limit' >&2
+    echo \$\$ >"$TEST_TEMP_DIR/op.pid"
+    exit 1
+fi
+exit 1
+STUB
+    command chmod +x "$MOCK_BIN_DIR/op"
+    local _PT_ATTEMPTS=2 _PT_DELAY=8 _PT_SETTLE=0.5
+    _reset_group_term
+    assert_equals "fast=yes rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_pid_term "$TEST_SCRIPT")" \
+        "TERM to the script PID mid backoff sleep: prompt exit, temps removed"
+
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e 's|^                command sleep "$delay" 2>/dev/null &$|                command sleep "$delay" 2>/dev/null|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_group_term
+    assert_equals "fast=no rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_pid_term "$m")" \
+        "Mutant (foreground backoff sleep) is caught: cleanup waits out the backoff"
+}
+
 run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
 run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
 run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
@@ -528,5 +562,6 @@ run_test test_signal_mid_write_leaves_no_temp "#1917: INT/TERM mid-write removes
 run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write removes the in-flight cache temp (mutation-checked)"
 run_test test_group_term_cleans_fetch_job_temps "#1917: group TERM mid op read removes the fetch job's secret temps (mutation-checked)"
 run_test test_pid_term_interrupts_slow_op_read "#1917: TERM to the script PID interrupts a slow op read promptly (mutation-checked)"
+run_test test_pid_term_interrupts_backoff_sleep "#1917: TERM to the script PID interrupts the backoff sleep promptly (mutation-checked)"
 
 generate_report

@@ -143,7 +143,7 @@ _op_read_with_backoff() {
     # defers a trapped signal until a foreground child exits, but `wait` is
     # interruptible, so the fetch job's INT/TERM trap fires at once and can
     # kill $_op_pid instead of blocking on a slow `op read` (#1917).
-    local stderr_file _op_pid=""
+    local stderr_file _op_pid="" _op_rc
     stderr_file=$(mktemp /dev/shm/op-stderr.XXXXXX 2>/dev/null) ||
         stderr_file=$(mktemp 2>/dev/null) ||
         stderr_file=""
@@ -153,12 +153,17 @@ _op_read_with_backoff() {
         op read "$ref" 2>/dev/null &
         _op_pid=$!
         wait "$_op_pid"
-        return $?
+        _op_rc=$?
+        _op_pid=""
+        return "$_op_rc"
     fi
     while [ "$attempt" -lt "$max_attempts" ]; do
         op read "$ref" 2>"$stderr_file" &
         _op_pid=$!
-        if wait "$_op_pid"; then
+        wait "$_op_pid"
+        _op_rc=$?
+        _op_pid="" # reaped: the trap must not signal a recycled PID
+        if [ "$_op_rc" -eq 0 ]; then
             command rm -f "$stderr_file"
             stderr_file=""
             return 0
@@ -169,6 +174,7 @@ _op_read_with_backoff() {
                 command sleep "$delay" 2>/dev/null &
                 _op_pid=$!
                 wait "$_op_pid"
+                _op_pid=""
                 delay=$((delay * 2))
                 : >"$stderr_file"
                 continue
