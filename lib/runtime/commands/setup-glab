@@ -7,11 +7,10 @@ set -euo pipefail
 #   GITLAB_TOKEN  - GitLab personal access token
 #   GITLAB_HOST   - GitLab hostname (default: gitlab.com)
 #   FORGE_TOKEN_EXPORT - true|false|auto (default auto). Whether shells get
-#                   GITLAB_TOKEN copied from glab's config (#1711). auto: only
-#                   when glab holds its own stored token (config.yml, i.e. this
-#                   script's login flow). A glab authenticated some other way
-#                   (e.g. an external credential provider's shim) is left
-#                   alone so its token is never copied into every process's env.
+#                   GITLAB_TOKEN copied from glab's config. Only `true` exports;
+#                   auto and false do not (#1893): glab reads config.yml itself,
+#                   and an exported token leaks through the editor env probe
+#                   (see setup-gh).
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -82,7 +81,7 @@ main() {
     local _xt; _xt=$(set +o | command grep xtrace)
     { set +x; } 2>/dev/null
 
-    # Already authenticated — export token and exit
+    # Already authenticated — decide whether shells should get GITLAB_TOKEN
     if glab auth status --hostname "$host" >/dev/null 2>&1; then
         _skip "glab already authenticated (host: ${host})"
         # Test the token while xtrace is still off (#1468).
@@ -90,7 +89,7 @@ main() {
         [ -n "${GITLAB_TOKEN:-}" ] && _have_token=true
         eval "$_xt"
         if [ "$_have_token" = false ] && ! _should_export_token; then
-            _skip "not exporting GITLAB_TOKEN: glab authenticates without a stored token (set FORGE_TOKEN_EXPORT=true to force)"
+            _skip "not exporting GITLAB_TOKEN into shells: glab reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or use with-op-secrets)"
         fi
         _persist_token
         return 0
@@ -132,32 +131,20 @@ main() {
     fi
 }
 
-# Whether shells should get GITLAB_TOKEN copied out of glab (#1711).
-# Mirrors the condition in the persisted bashrc snippet below.
-_glab_config_file() {
-    printf '%s/config.yml' "${GLAB_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/glab-cli}"
-}
+# Whether shells should get GITLAB_TOKEN copied out of glab. Only an explicit
+# opt-in exports (#1893, see setup-gh). Mirrors the bashrc snippet below.
 _should_export_token() {
-    case "${FORGE_TOKEN_EXPORT:-auto}" in
-        true) return 0 ;;
-        false) return 1 ;;
-    esac
-    command grep -qsE '^[[:space:]]*token:[[:space:]]*[^[:space:]]' "$(_glab_config_file)"
+    [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ]
 }
 
-# The pre-#1711 snippet, removed verbatim on upgrade (see setup-gh).
+# Superseded snippets, removed verbatim on upgrade (see setup-gh).
+# Pre-#1711: unconditional export.
 _LEGACY_SNIPPET='# setup-glab: GITLAB_TOKEN
 if [ -z "${GITLAB_TOKEN:-}" ] && command -v glab >/dev/null 2>&1 && glab auth status >/dev/null 2>&1; then
     export GITLAB_TOKEN=$(glab config get token --host "${GITLAB_HOST:-gitlab.com}" 2>/dev/null | tr -d '"'"'[:space:]'"'"')
 fi'
-
-_persist_token() {
-    local rc="${HOME}/.bashrc"
-    local marker="# setup-glab: GITLAB_TOKEN (v2"
-    _remove_legacy_snippet "$rc"
-    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
-        command cat >> "$rc" <<'BASHRC'
-
+# v2 (#1711): exported by default whenever config.yml held a token (#1893).
+_V2_SNIPPET=$(command cat <<'BASHRC'
 # setup-glab: GITLAB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)
 if [ -z "${GITLAB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] && command -v glab >/dev/null 2>&1; then
     if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] || command grep -qsE '^[[:space:]]*token:[[:space:]]*[^[:space:]]' "${GLAB_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/glab-cli}/config.yml"; then
@@ -165,10 +152,24 @@ if [ -z "${GITLAB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] &&
     fi
 fi
 BASHRC
+)
+
+_persist_token() {
+    local rc="${HOME}/.bashrc"
+    local marker="# setup-glab: GITLAB_TOKEN (v3"
+    _remove_legacy_snippet "$rc"
+    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
+        command cat >> "$rc" <<'BASHRC'
+
+# setup-glab: GITLAB_TOKEN (v3, #1893; exported only when FORGE_TOKEN_EXPORT=true)
+if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] && [ -z "${GITLAB_TOKEN:-}" ] && command -v glab >/dev/null 2>&1; then
+    glab auth status >/dev/null 2>&1 && export GITLAB_TOKEN=$(glab config get token --host "${GITLAB_HOST:-gitlab.com}" 2>/dev/null | tr -d '[:space:]')
+fi
+BASHRC
     fi
 }
 
-# Remove the exact legacy block from $1 via the shared rc-snippet helper
+# Remove the exact superseded blocks from $1 via the shared rc-snippet helper
 # (#1721): the source-tree sibling, then the installed copy. An older image
 # without the helper degrades to a no-op. RC_SNIPPET_LIB overrides the path
 # ONLY under TEST_MODE=1 (exported by tests/framework.sh) — the helper is
@@ -192,6 +193,7 @@ _remove_legacy_snippet() {
     # An older helper without the report function degrades to a no-op too.
     declare -F rc_remove_block_report >/dev/null || return 0
     rc_remove_block_report "$1" "$_LEGACY_SNIPPET" "pre-#1711 token snippet" _info _warn
+    rc_remove_block_report "$1" "$_V2_SNIPPET" "v2 (#1711) token snippet" _info _warn
     return 0
 }
 

@@ -696,14 +696,38 @@ test_glab_provider_auth_does_not_export_token() {
         "A shell must not get GITLAB_TOKEN when glab has no stored token"
 }
 
-test_glab_stored_token_still_exported() {
+# Emulate the editor env probe (see setup-gh tests' _probe_token): classify
+# the probe shell's GITLAB_TOKEN as none / stub / other without printing it.
+# The wrapper rcfile re-pins PATH so the image's system rc files cannot route
+# the snippet to the container's real glab.
+_probe_glab_token() {
+    local line probe_rc="$TEST_TEMP_DIR/probe.rc"
+    printf 'PATH=%q\n. "$HOME/.bashrc"\n' "$TEST_TEMP_DIR/bin:/usr/bin:/bin" >"$probe_rc"
+    line=$(command env -i BASH_ENV= HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" "$@" \
+        bash --noprofile --rcfile "$probe_rc" -ic env </dev/null 2>/dev/null |
+        command grep '^GITLAB_TOKEN=' || true)
+    case "$line" in
+        "") echo none ;;
+        "GITLAB_TOKEN=fake-gitlab-stored-token-5555") echo stub ;;
+        *) echo other ;;
+    esac
+}
+
+# #1893: a glab-stored token is no longer copied into shells by default.
+test_glab_stored_token_not_exported_by_default() {
     _run_setup_glab_authed >/dev/null || true
     mkdir -p "$TEST_HOME/.config/glab-cli"
     printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
-    assert_equals "fake-gitlab-stored-token-5555" "$(_shell_glab_token)" \
-        "A glab-stored token (today's login flow) is still exported to shells"
+    assert_equals "<unset>" "$(_shell_glab_token)" \
+        "A glab-stored token is not exported to shells by default"
+    assert_equals "<unset>" "$(_shell_glab_token FORGE_TOKEN_EXPORT=auto)" \
+        "FORGE_TOKEN_EXPORT=auto does not export"
     assert_equals "<unset>" "$(_shell_glab_token FORGE_TOKEN_EXPORT=false)" \
-        "FORGE_TOKEN_EXPORT=false suppresses the export"
+        "FORGE_TOKEN_EXPORT=false does not export"
+    assert_equals "none" "$(_probe_glab_token)" \
+        "The editor env probe carries no GITLAB_TOKEN"
+    assert_equals "stub" "$(_probe_glab_token FORGE_TOKEN_EXPORT=true)" \
+        "Control: the probe sees the stub token when FORGE_TOKEN_EXPORT=true"
 }
 
 test_glab_force_export_without_stored_token() {
@@ -727,14 +751,55 @@ RC
     _run_setup_glab_authed >/dev/null || true
     assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
         "The pre-#1711 block is replaced, leaving exactly one setup-glab block"
-    assert_file_contains "$TEST_HOME/.bashrc" "(v2" "The v2 block is present"
+    assert_file_contains "$TEST_HOME/.bashrc" "(v3" "The v3 block is present"
     assert_file_contains "$TEST_HOME/.bashrc" "after" "Surrounding bashrc content is preserved"
 }
 
+# The exact v2 (#1711) block setup-glab appended before #1893.
+_write_glab_v2_rc() {
+    command cat >"$TEST_HOME/.bashrc" <<'RC'
+before
+
+# setup-glab: GITLAB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)
+if [ -z "${GITLAB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] && command -v glab >/dev/null 2>&1; then
+    if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] || command grep -qsE '^[[:space:]]*token:[[:space:]]*[^[:space:]]' "${GLAB_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/glab-cli}/config.yml"; then
+        glab auth status >/dev/null 2>&1 && export GITLAB_TOKEN=$(glab config get token --host "${GITLAB_HOST:-gitlab.com}" 2>/dev/null | tr -d '[:space:]')
+    fi
+fi
+after
+RC
+}
+
+# #1893: re-running setup-glab replaces a persisted v2 block with v3.
+test_glab_v2_snippet_migrated() {
+    _write_glab_v2_rc
+    mkdir -p "$TEST_HOME/.config/glab-cli"
+    printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
+    _install_stub_glab
+    touch "$TEST_TEMP_DIR/glab.loggedin"
+    assert_equals "stub" "$(_probe_glab_token)" \
+        "Precondition: the v2 block exports a stored token into the probe by default"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 removal is reported"
+    assert_file_not_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The v2 block is removed"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "The v3 block is appended"
+    assert_equals "before|after" "$(command sed -n '1p;2p' "$TEST_HOME/.bashrc" | command paste -sd'|')" \
+        "Surrounding content is kept and the blank line before the v2 block goes with it"
+    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Exactly one setup-glab block remains"
+    assert_equals "<unset>" "$(_shell_glab_token)" "A migrated \$HOME no longer exports the token"
+    assert_equals "none" "$(_probe_glab_token)" "The probe shell is token-free after migration"
+    _run_setup_glab_authed >/dev/null || true
+    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Re-running is idempotent"
+}
+
 run_test_with_setup test_glab_provider_auth_does_not_export_token "#1711: provider-authenticated glab leaves GITLAB_TOKEN out of shells"
-run_test_with_setup test_glab_stored_token_still_exported "#1711: glab-stored token still exported; FORGE_TOKEN_EXPORT=false suppresses"
+run_test_with_setup test_glab_stored_token_not_exported_by_default "#1893: glab-stored token not exported by default; probe shell is token-free"
 run_test_with_setup test_glab_force_export_without_stored_token "#1711: FORGE_TOKEN_EXPORT=true forces the glab export"
 run_test_with_setup test_glab_legacy_snippet_migrated "#1711: pre-#1711 glab bashrc block migrated"
+run_test_with_setup test_glab_v2_snippet_migrated "#1893: v2 glab bashrc export block migrated to v3, idempotently"
 
 _write_glab_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
@@ -756,8 +821,8 @@ test_glab_legacy_snippet_helper_absent_is_noop() {
     assert_not_contains "$output" "removed pre-#1711" "Nothing is reported removed without the helper"
     assert_file_contains "$TEST_HOME/.bashrc" '^# setup-glab: GITLAB_TOKEN$' \
         "Without the helper the legacy block is left untouched"
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v2" \
-        "The v2 block is still appended without the helper"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" \
+        "The v3 block is still appended without the helper"
 }
 
 # #1721: RC_SNIPPET_LIB is honoured — the migration goes through the helper.
