@@ -579,13 +579,35 @@ test_unopenable_git_dir_is_reported() {
     plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
     make_repo "$ws/healthy"
 
+    # The gate is handed the RESOLVED entry, so that is what it names —
+    # canonicalize here so a symlinked TEST_TEMP_DIR cannot fail the match.
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
+
     local output
     output=$(run_fs_health_workspace "$ws" insensitive)
 
-    assert_contains "$output" "$ws/orphan: git cannot open its git dir" \
+    assert_contains "$output" "$ws_real/orphan: git cannot open its git dir" \
         "An entry whose .git git will not open should be reported, not dropped silently"
     assert_equals "true" "$(get_ignorecase_at "$ws/healthy")" \
         "A broken sibling must not stop the scan repairing the healthy repo"
+}
+
+test_unopenable_git_dir_report_escapes_the_name() {
+    # The name is chosen by whoever can write under the workspace. Printed raw,
+    # an embedded newline would forge a log line of the attacker's choosing;
+    # %q keeps the whole name on the refusal's own line.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-forge"
+    local name=$'orphan\n[workspace-fs-health] FORGED'
+    plant_git_pointer "$ws/$name" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "git cannot open its git dir" \
+        "The unopenable entry should still be reported"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "An embedded newline must not start a forged log line"
 }
 
 test_symlinked_workspace_root_is_followed() {
@@ -1669,6 +1691,7 @@ run_test_with_setup test_separate_git_dir_repaired_in_single_scope "Single scope
 run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "A pointer at a non-.git-named victim is refused"
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
+run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
 run_test_with_setup test_symlinked_workspace_root_still_refuses_depth1_symlinks "A symlinked root still refuses depth-1 symlinks"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
