@@ -51,11 +51,15 @@ fix_one() {
     fi
     [ -r "$p" ] || die "cannot read file"
     # grep: 0 = text, 1 = binary (no match under -I), >1 = read error.
-    command grep -Iq . "$p" || grep_rc=$?
+    # The empty pattern matches every line of a text file, so a file of
+    # only newlines counts as text (and is truncated) rather than binary.
+    command grep -Iq '' "$p" || grep_rc=$?
     [ "$grep_rc" -le 1 ] || die "cannot read file (grep status $grep_rc)"
     [ "$grep_rc" -eq 0 ] || return 0 # binary
 
-    tmpfile=$(command mktemp "${p}.eof.XXXXXX")
+    # `|| die` keeps the substitution in an || context: under `set -E` the
+    # ERR trap would otherwise fire inside it and again for the assignment.
+    tmpfile=$(command mktemp "${p}.eof.XXXXXX") || die "cannot create temp file"
     # awk reads each record (line without trailing \n); END trims trailing
     # empty records then prints the rest — `print` adds one \n per line, so
     # the file ends with exactly one newline.

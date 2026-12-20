@@ -186,6 +186,50 @@ test_symlink_skipped() {
     assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
+# Dangling links and links to directories take the same skip (#1896).
+test_odd_symlinks_skipped() {
+    local d rc=0 out kinds
+    d=$(new_dir oddlinks)
+    command mkdir "$d/dir"
+    command ln -s missing.txt "$d/dangling.txt"
+    command ln -s dir "$d/dirlink"
+    out=$(bash "$HOOK" "$d/dangling.txt" "$d/dirlink" 2>&1) || rc=$?
+    assert_equals "0" "$rc" "odd symlinks must be skipped, exit 0 (output: $out)"
+    assert_equals "" "$out" "skipped symlinks must produce no output"
+    kinds=""
+    [ -L "$d/dangling.txt" ] && kinds="${kinds}dangling "
+    [ -L "$d/dirlink" ] && kinds="${kinds}dirlink"
+    assert_equals "dangling dirlink" "$kinds" "both links must stay symlinks"
+}
+
+# A file of only newlines is text, not binary: its trailing blank lines are
+# stripped to an empty file, as pre-commit's end-of-file-fixer does (#1896).
+test_newline_only_file_is_truncated() {
+    local d rc=0 out
+    d=$(new_dir nlonly)
+    printf '\n\n\n' >"$d/blank.txt"
+    out=$(bash "$HOOK" "$d/blank.txt" 2>&1) || rc=$?
+    assert_equals "1" "$rc" "a newline-only file must be fixed (output: $out)"
+    assert_equals "x" "$(content_of "$d/blank.txt")" "the file must be truncated to empty"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# A failed mktemp must be reported once, as one line naming the file. Under
+# `set -E` an unguarded $(...) fired the ERR trap twice (#1896 review).
+test_mktemp_failure_is_one_line() {
+    local d stub rc=0 out
+    d=$(new_dir mktemperr)
+    stub=$(new_dir mktemperr-stub)
+    printf '#!/bin/sh\nexit 1\n' >"$stub/mktemp"
+    command chmod +x "$stub/mktemp"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "a mktemp failure must exit 2"
+    assert_equals "fix-end-of-file: $d/keep.txt: cannot create temp file" "$out" \
+        "a mktemp failure must be exactly one line naming the file"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+}
+
 # An unreadable file is an error naming the file, not a silent "binary"
 # skip (#1896). Root reads through 0000, so skip there.
 test_unreadable_file_is_an_error() {
@@ -343,6 +387,9 @@ run_test test_readonly_clean_file_passes "read-only clean file exits 0"
 run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays 0444"
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
 run_test test_symlink_skipped "symlink is skipped, link and target untouched"
+run_test test_odd_symlinks_skipped "dangling and directory symlinks are skipped"
+run_test test_newline_only_file_is_truncated "newline-only file is text, truncated to empty"
+run_test test_mktemp_failure_is_one_line "mktemp failure is one error line"
 run_test test_unreadable_file_is_an_error "unreadable file exits 2, names the file"
 run_test test_grep_read_error_is_an_error "grep read error exits 2, not a binary skip"
 run_test test_option_like_filenames "-x.txt and a=b.txt are processed as files"
