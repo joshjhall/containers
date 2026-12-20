@@ -243,6 +243,24 @@ test_mutant_copy_after_chmod_caught() {
         "Mutant (COPY after chmod) is caught"
 }
 
+test_mutant_chmod_mode_caught() {
+    # The launcher's chmod block loses its 755 mode (e.g. 644: not executable).
+    # Anchored on the block's opening line, which lists _source-env-secrets
+    # first; mutant_or_fail flags it if that line ever moves.
+    mutant_or_fail chmod-mode 's#^RUN chmod 755 \(/usr/local/bin/_source-env-secrets\)#RUN chmod 644 \1#' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_launcher_chmod "$df")" \
+        "Mutant (launcher chmod block mode 644) is caught"
+}
+
+test_mutant_chmod_not_final_stage_caught() {
+    # A stage appended after the chmod: it no longer runs in the shipped image.
+    mutant_or_fail chmod-stage '$a FROM scratch AS later' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_launcher_chmod "$df")" \
+        "Mutant (launcher chmod not in the final stage) is caught"
+}
+
 test_mutant_no_chmod_caught() {
     # Drop only the chmod-block continuation line naming the launcher; the
     # COPY line stays, so a whole-file grep would wrongly still pass.
@@ -334,6 +352,8 @@ run_test test_mutant_no_copy_caught "Mutation: dropped COPY is caught"
 run_test test_mutant_duplicate_copy_caught "Mutation: duplicated COPY is caught"
 run_test test_mutant_copy_other_stage_caught "Mutation: launcher COPY in another stage is caught"
 run_test test_mutant_copy_after_chmod_caught "Mutation: launcher COPY after its chmod is caught"
+run_test test_mutant_chmod_mode_caught "Mutation: launcher chmod mode changed is caught"
+run_test test_mutant_chmod_not_final_stage_caught "Mutation: launcher chmod outside final stage is caught"
 run_test test_mutant_no_chmod_caught "Mutation: dropped chmod is caught"
 run_test test_mutant_runtime_dir_moved_caught "Mutation: moved runtime dir is caught"
 run_test test_mutant_no_lib_copy_caught "Mutation: dropped COPY lib is caught"
