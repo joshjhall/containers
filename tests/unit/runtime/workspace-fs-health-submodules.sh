@@ -214,6 +214,11 @@ test_nested_submodule_reached() {
 
     assert_contains "$output" "outer/inner/AGENTS.md" \
         "The walk should recurse into a nested submodule and label it by full path"
+    # Issue #1922: inner's git dir stacks modules/ under outer's
+    # (<git dir>/modules/outer/modules/inner), so it must pass the #922
+    # containment and path checks rather than be refused.
+    assert_not_contains "$output" "not repairing" \
+        "A nested submodule must pass the containment checks"
 }
 
 # Build a superproject -> outer -> inner chain and echo the inner worktree path.
