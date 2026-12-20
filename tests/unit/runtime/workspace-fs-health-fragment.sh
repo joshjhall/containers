@@ -103,9 +103,15 @@ assert_defined_only_in() {
 }
 
 test_moved_functions_not_defined_in_main_script() {
+    # The shared pinned-git helpers are listed too: the worktrees and discovery
+    # fragments call them, so a stale copy pasted into one of those (sourced
+    # later, so it would silently win) must fail here.
     assert_defined_only_in "$FS_HEALTH_FRAGMENT" check_ignorecase \
         symlink_stale_reason check_symlinks check_symlink_xattr \
-        check_stale_index_lock repair_repo_tree
+        check_stale_index_lock repair_repo_tree \
+        fs_git fs_health_git_dir_of fs_health_physical_git_dir \
+        fs_health_worktree_back_pointer_of fs_health_pin_still_holds \
+        fs_health_common_dir_of
 }
 
 test_worktree_functions_live_in_worktrees_fragment() {
