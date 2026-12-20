@@ -285,7 +285,18 @@ _op_trap_inflight() {
     trap '_op_cleanup_inflight; exit 130' INT
     trap '_op_cleanup_inflight; exit 143' TERM
 }
+# The `op read` jobs are stopped and reaped before their output dir is removed,
+# so none can still be writing a secret into it. The handlers exit 130/143
+# rather than re-raising: the user's shell then finishes its init (aliases,
+# cache load) instead of aborting the rest of this file on a Ctrl-C.
 _op_cleanup_inflight() {
+    local _jobs
+    _jobs=$(jobs -p)
+    if [ -n "$_jobs" ]; then
+        # shellcheck disable=SC2086 # one pid per word
+        kill -TERM $_jobs 2>/dev/null
+        wait 2>/dev/null
+    fi
     [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
     [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
     [ -n "${_op_tmp_dir:-}" ] && command rm -rf "$_op_tmp_dir"

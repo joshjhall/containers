@@ -385,6 +385,71 @@ test_signal_mid_cache_write_leaves_no_temp() {
         "$(_write_verdict)" "Mutant (cache temp not cleaned) is caught: the cache temp is stranded"
 }
 
+# A TERM to the whole process group (a container stop) while a background fetch
+# job is mid `op read`: the job owns a secret-bearing cache temp (tmp.* in the
+# cache dir) and an op-stderr temp, and bash resets the parent's traps in it.
+# The job's own trap must remove both, and the parent must reap it before
+# removing op-fetch. Run under setsid so the group signal stays in the sandbox.
+_run_group_term() {
+    local rc=0 cachetmps stderrtmps fetch
+    {
+        setsid -w env -i \
+            PATH="${MOCK_BIN_DIR}:/usr/bin:/bin:/usr/local/bin" \
+            HOME="${TEST_TEMP_DIR}" \
+            OP_SERVICE_ACCOUNT_TOKEN="mock-token" \
+            OP_GITHUB_TOKEN_REF="op://test/github/token" \
+            OP_SECRET_CACHE_DIR="${OP_SECRET_CACHE_DIR}" \
+            OP_SECRET_CACHE_FALLBACK_DIR="${OP_SECRET_CACHE_FALLBACK_DIR}" \
+            OP_SECRET_CACHE_TTL=1800 \
+            OP_READ_MAX_ATTEMPTS=1 \
+            ENV_SECRETS_FILE="${ENV_SECRETS_FILE}" \
+            OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
+            CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
+            OP_USABLE_NEGATIVE_TTL=0 \
+            bash "$1" >/dev/null 2>"$TEST_STDERR"
+    } 2>/dev/null || rc=$?
+    cachetmps=$(command find "$OP_SECRET_CACHE_DIR" -maxdepth 1 -name 'tmp.*' |
+        command wc -l | command tr -d ' ')
+    stderrtmps=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-stderr.*' |
+        command wc -l | command tr -d ' ')
+    fetch=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-fetch.*' |
+        command wc -l | command tr -d ' ')
+    printf 'cachetmps=%s stderrtmps=%s fetchdirs=%s rc=%s' "$cachetmps" "$stderrtmps" "$fetch" "$rc"
+}
+
+_reset_group_term() {
+    command rm -rf "$OP_SECRET_CACHE_DIR"/tmp.* "$TEST_TEMP_DIR"/op-stderr.* "$TEST_TEMP_DIR"/op-fetch.*
+}
+
+test_group_term_cleans_fetch_job_temps() {
+    _prepare_mock_env
+    # op prints part of the secret, then signals its whole process group.
+    command cat >"$MOCK_BIN_DIR/op" <<'STUB'
+#!/bin/bash
+if [ "$1" = read ]; then
+    printf 'partial-secret'
+    read -r _ _ _ _ pgid _ </proc/$$/stat
+    kill -TERM -- "-$pgid"
+    sleep 5
+fi
+exit 1
+STUB
+    command chmod +x "$MOCK_BIN_DIR/op"
+    _reset_group_term
+    assert_equals "cachetmps=0 stderrtmps=0 fetchdirs=0 rc=143" "$(_run_group_term "$TEST_SCRIPT")" \
+        "Group TERM mid op read: the job's cache + stderr temps and op-fetch are all removed"
+
+    # Mutation: the fetch job installs no trap — default TERM strands its temps.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e "/^    trap '_op_fetch_cleanup; exit 1[34][03]' \(INT\|TERM\)\$/d") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_group_term
+    assert_equals "cachetmps=1 stderrtmps=1 fetchdirs=0 rc=143" "$(_run_group_term "$m")" \
+        "Mutant (no fetch-job trap) is caught: the partial secret temp is stranded"
+}
+
 run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
 run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
 run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
@@ -394,5 +459,6 @@ run_test test_cache_planted_symlink_not_followed "#1917: cache write never follo
 run_test test_cache_planted_directory_refused "#1917: cache write refuses a planted directory and warns (mutation-checked)"
 run_test test_signal_mid_write_leaves_no_temp "#1917: INT/TERM mid-write removes the in-flight secret temp (mutation-checked)"
 run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write removes the in-flight cache temp (mutation-checked)"
+run_test test_group_term_cleans_fetch_job_temps "#1917: group TERM mid op read removes the fetch job's secret temps (mutation-checked)"
 
 generate_report

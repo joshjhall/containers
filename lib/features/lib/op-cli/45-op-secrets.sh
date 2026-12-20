@@ -210,7 +210,17 @@ _op_read_cached() {
 
 # Shim: fetch via cache and write to a target file. Backgroundable with `&`
 # (bash functions inherit into backgrounded subshells).
+# Background subshells reset the parent's traps, so each fetch job installs its
+# own: on INT/TERM it removes the secret-bearing temps it owns — the cache
+# `tmp` from _op_read_cached and the `stderr_file` from _op_read_with_backoff,
+# both visible here through bash's dynamic scoping — before dying (#1917).
+_op_fetch_cleanup() {
+    [ -n "${tmp:-}" ] && command rm -f "$tmp"
+    [ -n "${stderr_file:-}" ] && command rm -f "$stderr_file"
+}
 _fetch_to_file() {
+    trap '_op_fetch_cleanup; exit 130' INT
+    trap '_op_fetch_cleanup; exit 143' TERM
     _op_read_cached "$1" >"$2"
 }
 
@@ -244,7 +254,17 @@ _launch_fetch() {
 # most an empty 0600 file or dir, since content is only written afterwards.
 # Background fetch subshells reset these traps, so only this shell runs them.
 _op_tmp_dir="" _file_tmp="" _cache_tmp=""
+# The fetch jobs are stopped and reaped before their output dir is removed, so
+# none can still be writing into it, or keep calling op, after the exit. The
+# handlers exit 130/143 rather than re-raising the signal.
 _op_cleanup_inflight() {
+    local _jobs
+    _jobs=$(jobs -p)
+    if [ -n "$_jobs" ]; then
+        # shellcheck disable=SC2086 # one pid per word
+        kill -TERM $_jobs 2>/dev/null
+        wait 2>/dev/null
+    fi
     [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
     [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
     [ -n "${_op_tmp_dir:-}" ] && command rm -rf "$_op_tmp_dir"
@@ -400,7 +420,7 @@ unset _xtrace_was_on
 
 # Clean up helper scaffolding
 unset -f _op_read_with_backoff _op_read_cached _fetch_to_file _launch_fetch \
-    _op_cleanup_inflight 2>/dev/null
+    _op_cleanup_inflight _op_fetch_cleanup 2>/dev/null
 unset _op_secret_cache_dir
 
 exit 0
