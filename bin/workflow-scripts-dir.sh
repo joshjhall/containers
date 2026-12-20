@@ -110,8 +110,20 @@ is_scripts_dir() {
 # refuses the dir outright, before the list is read: a split name could hide a
 # link (and `$(...)` strips a TRAILING newline, so `n<NL>` listed last would read
 # as a sibling `n` and go unexamined). `-name` with a literal newline is plain
-# fnmatch, common to GNU/BSD/busybox find. The per-line rooted/`-L` checks below
-# stay as defense in depth.
+# fnmatch, common to GNU/BSD/busybox find.
+#
+# Two guards below are defense in depth that NO fixture can reach on its own
+# (#1906), so no test pins them; removing either leaves the suite green. Keep
+# them anyway — each only fires if the tree changes mid-scan (a TOCTOU race):
+#   - the `|| return 1` on the `-type l` scan: the newline-name scan just above
+#     walks the identical physical tree at the identical depth, so any dir the
+#     link scan cannot read fails that scan first (as does is_trusted_dir's
+#     earlier `find -L` scan). Only a dir made unreadable between the two scans
+#     reaches it.
+#   - the per-line `"$root"/*` and `-L` checks: find prefixes every path it
+#     prints with its starting point, `-type l` prints only links, and the
+#     newline guard keeps each line one whole path. Only a link replaced between
+#     the scan and the loop reaches them.
 symlinks_contained() {
     local dir="$1" root links link target nl=$'\n'
     # CDPATH= : an inherited CDPATH would redirect a relative $dir (and make cd
@@ -119,9 +131,11 @@ symlinks_contained() {
     root="$(CDPATH='' cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
     links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -name "*${nl}*" -print 2>/dev/null)" || return 1
     [ -z "$links" ] || return 1
+    # `|| return 1`: unreachable defense in depth, see above (#1906).
     links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -type l -print 2>/dev/null)" || return 1
     [ -n "$links" ] || return 0
     while IFS= read -r link; do
+        # Rooted + `-L`: unreachable defense in depth, see above (#1906).
         case "$link" in "$root"/*) ;; *) return 1 ;; esac
         [ -L "$link" ] || return 1
         target="$(command readlink -- "$link")" || return 1
