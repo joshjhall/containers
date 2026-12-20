@@ -581,37 +581,250 @@ test_writable_sibling_script_refused() {
     teardown
 }
 
-# A symlink inode is always 0777 on Linux, so the gate must judge the TARGET:
-# a link to a world-writable file outside the dir is refused.
+# A symlink inode is always 0777 on Linux, so the gate must judge the TARGET.
+# Since #1045 every allowed target is in-tree, so the writable file is also
+# reached directly by the entry scan; the refused half pins the user-visible
+# outcome (a link to a writable file never wins). The SAFE half is what
+# discriminates `find -L`: without it the 0777 link inode itself would be
+# refused, so dropping -L fails this test.
 test_symlink_to_writable_target_refused() {
     setup
-    local d="$TEST_DIR/symlinked" target="$TEST_DIR/outside-config.sh" rc=0 err
-    command mkdir -p "$d"
-    command chmod 0755 "$d"
-    command touch "$target"
-    command chmod 0666 "$target"
-    command ln -s "$target" "$d/config.sh"
+    local d="$TEST_DIR/symlinked" rc=0 err
+    command mkdir -p "$d/lib"
+    command chmod 0755 "$d" "$d/lib"
+    command touch "$d/lib/real-config.sh"
+    command chmod 0666 "$d/lib/real-config.sh"
+    command ln -s lib/real-config.sh "$d/config.sh"
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
     assert_not_equals "0" "$rc" "config.sh symlinked to a writable file is refused"
     err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d" 2>&1 >/dev/null || true)"
     assert_contains "$err" "refusing $d" "stderr names the dir refused for its symlinked writable config.sh"
 
-    # ...while a link to a SAFE (0644, ours) target leaves the dir trusted —
-    # judging the target must not mean refusing every symlink.
-    command chmod 0644 "$target"
+    # ...while the same link to a SAFE (0644, ours) target leaves the dir
+    # trusted — judging the target must not mean refusing every symlink.
+    command chmod 0644 "$d/lib/real-config.sh"
     local got
     got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
-    assert_equals "$d" "$got" "config.sh symlinked to a safe file is still trusted"
+    assert_equals "$d" "$got" "config.sh symlinked to a safe in-tree file is still trusted"
+    teardown
+}
+
+# #1045: a symlink judged only by its target's owner/mode leaves the target's
+# PARENT dirs unvetted. Our own 0644 file inside a world-writable dir passes the
+# mode check, yet any principal can delete and re-plant it — so a link that
+# leaves the candidate at ANY hop is refused, whatever its target's mode.
+test_symlink_escaping_dir_refused() {
+    setup
+    local d="$TEST_DIR/escaping" shared="$TEST_DIR/shared-tmp" rc
+    make_scripts_dir "$d"
+    command mkdir -p "$shared"
+    command chmod 1777 "$shared"
+    command touch "$shared/golem-status.sh"
+    command chmod 0644 "$shared/golem-status.sh"
+    command ln -s "$shared/golem-status.sh" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to a 0644 file in a world-writable dir is refused"
+    assert_refusing "$d" "link into a world-writable dir"
+
+    # Containment, not mode: an out-of-tree target in a SAFE dir is refused too,
+    # and so is a relative link that climbs out via `..`.
+    command chmod 0755 "$shared"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to a file outside the dir is refused even in a 0755 dir"
+    assert_refusing "$d" "out-of-tree absolute link"
+
+    command rm -f "$d/golem-status.sh"
+    command ln -s ../shared-tmp/golem-status.sh "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a relative link climbing out via .. is refused"
+    assert_refusing "$d" "out-of-tree relative link"
+
+    # A link to an out-of-tree DIRECTORY is refused as well.
+    command rm -f "$d/golem-status.sh"
+    command ln -s "$shared" "$d/lib"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link to an out-of-tree directory is refused"
+    assert_refusing "$d" "out-of-tree directory link"
+
+    # Containment is checked at EVERY hop, not just where the chain lands: a
+    # chain that leaves through a swappable link in a world-writable dir and
+    # comes back in-tree is refused...
+    command rm -f "$d/lib"
+    command chmod 0777 "$shared"
+    command touch "$d/real.sh"
+    command chmod 0644 "$d/real.sh"
+    command ln -s "$d/real.sh" "$shared/hop"
+    command ln -s "$shared/hop" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a chain through an out-of-tree hop that lands in-tree is refused"
+    assert_refusing "$d" "chain through an out-of-tree hop"
+
+    # ...as is a target that detours through an out-of-tree dir link and `..`s
+    # back in (repointing that dir link changes where `..` lands)...
+    command rm -f "$d/golem-status.sh"
+    command mkdir -p "$d/sub"
+    command chmod 0755 "$d/sub"
+    command ln -s "$d/sub" "$shared/evil"
+    command ln -s "$shared/evil/../real.sh" "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a target detouring out through a dir link and back via .. is refused"
+    assert_refusing "$d" "out-and-back .. detour"
+
+    # ...and an in-tree `..` link, deliberately: the rule is lexical (relative,
+    # no `..`) so that it holds hop by hop without resolving anything.
+    command rm -f "$d/golem-status.sh"
+    command ln -s ../real.sh "$d/sub/up.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "an in-tree link spelled with .. is refused"
+    assert_refusing "$d" "in-tree .. link"
+
+    # A RELATIVE link whose `..` is not leading is refused too — each `..` arm
+    # of the lexical rule is pinned on its own: inner (`sub/../../x`, a real
+    # escape) and trailing (`sub/deeper/..`, in-tree and loop-free, so nothing
+    # but the trailing-`..` arm can refuse it).
+    command rm -f "$d/sub/up.sh"
+    command mkdir -p "$d/sub/deeper"
+    command chmod 0755 "$d/sub/deeper"
+    command ln -s sub/../../shared-tmp/golem-status.sh "$d/golem-status.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a relative link escaping via an inner .. is refused"
+    assert_refusing "$d" "inner .. escape"
+    command rm -f "$d/golem-status.sh"
+    command ln -s sub/deeper/.. "$d/up"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link whose text ends in .. is refused"
+    assert_refusing "$d" "trailing .. link"
+    command rm -f "$d/up"
+
+    # The scan reaches the deepest level examined (3): an escaping link there is
+    # refused too.
+    command ln -s "$shared/hop" "$d/sub/deeper/escape.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "an escaping link at depth 3 is refused"
+    assert_refusing "$d" "escaping link at depth 3"
+
+    # A link loop fails closed rather than hanging or passing. Both links pass
+    # the lexical rule (relative, no `..`), and symlinks_contained never
+    # resolves a link so it cannot spin — the refusal comes from the `find -L`
+    # entry scan erroring on the loop.
+    command rm -rf "$d/sub"
+    command ln -s loop-b.sh "$d/loop-a.sh"
+    command ln -s loop-a.sh "$d/loop-b.sh"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a symlink loop fails closed"
+    assert_refusing "$d" "symlink loop"
+
+    # Guard against over-refusal: with the escaping links gone, the same dir —
+    # holding a chained in-tree link (a -> b -> real file) — is trusted.
+    command rm -f "$d/loop-a.sh" "$d/loop-b.sh"
+    command ln -s real.sh "$d/b.sh"
+    command ln -s ./b.sh "$d/a.sh"
+    local got
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
+    assert_equals "$d" "$got" "a dir holding only in-tree (chained) links is trusted"
+    teardown
+}
+
+# An inherited CDPATH must not redirect the containment check's `cd`: with a
+# relative candidate and a CDPATH entry holding a same-named dir, a bare `cd`
+# would land elsewhere and echo it, corrupting the root and refusing a trusted
+# dir. (run_resolver's `env -i` would hide this, so CDPATH is passed in.)
+test_cdpath_does_not_redirect_containment() {
+    setup
+    local work="$TEST_DIR/work" got
+    make_scripts_dir "$work/rel"
+    command touch "$work/rel/real.sh"
+    command chmod 0644 "$work/rel/real.sh"
+    command ln -s real.sh "$work/rel/link.sh"
+    command mkdir -p "$TEST_DIR/cdpath/rel"
+    got="$(cd "$work" && run_resolver "CDPATH=$TEST_DIR/cdpath" "WORKFLOW_SCRIPTS_DIR=rel")"
+    assert_equals "rel" "$got" "a relative candidate is judged in place despite an inherited CDPATH"
+    teardown
+}
+
+# A newline in an entry name refuses the dir outright: the link list is
+# newline-delimited, and `$(...)` strips a TRAILING newline, so an escaping
+# `n<NL>` listed after a valid sibling `n` would otherwise read as `n` and go
+# unexamined (order-dependent — so the name is refused, not the split detected).
+test_newline_in_entry_name_refused() {
+    setup
+    local d="$TEST_DIR/newline" rc=0 nl=$'\n'
+    make_scripts_dir "$d"
+    command touch "$d/real.sh"
+    command chmod 0644 "$d/real.sh"
+    # The escaping target must EXIST: a dangling link is already refused by the
+    # pre-existing `find -L` scan, which would make this pass for the wrong reason.
+    command touch "$TEST_DIR/outside.sh"
+    command chmod 0644 "$TEST_DIR/outside.sh"
+    command ln -s real.sh "$d/n"
+    command ln -s "$TEST_DIR/outside.sh" "$d/n${nl}"
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a link whose name ends in a newline refuses the dir"
+    assert_refusing "$d" "newline-named link"
+
+    # The link case above is order-dependent without the name guard (it only
+    # fails open when listed last), so pin the guard deterministically: a plain
+    # FILE with a newline in its name is invisible to `-type l` and safe by
+    # mode, so nothing but the name guard refuses it.
+    command rm -f "$d/n" "$d/n${nl}"
+    command touch "$d/notes${nl}"
+    command chmod 0644 "$d/notes${nl}"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "any entry whose name holds a newline refuses the dir"
+    assert_refusing "$d" "newline in an entry name"
+    teardown
+}
+
+# A candidate reached through a symlink is scanned at its PHYSICAL root: find
+# does not descend a symlinked starting point without -L/-H, so scanning the
+# unresolved path would list no links and fail open. On Linux the link inode is
+# 0777, so the top-level mode check refuses a bare symlinked candidate first;
+# the trailing-slash spelling (which resolves through the link) gets past that
+# check, so the escaping link inside must be what refuses it. On BSD/macOS the
+# link mode follows umask and the bare spelling reaches the scan as well.
+test_symlinked_candidate_escaping_link_refused() {
+    setup
+    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got
+    make_scripts_dir "$real"
+    command ln -s "$real" "$link"
+    command touch "$real/real.sh"
+    command chmod 0644 "$real/real.sh"
+    command ln -s real.sh "$real/ok.sh"
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$link/")"
+    assert_equals "$link/" "$got" "a symlinked candidate holding only in-tree links is trusted"
+
+    command ln -s "$TEST_DIR/outside.sh" "$real/golem-status.sh"
+    command touch "$TEST_DIR/outside.sh"
+    command chmod 0644 "$TEST_DIR/outside.sh"
+    for cand in "$link" "$link/"; do
+        rc=0
+        run_resolver "WORKFLOW_SCRIPTS_DIR=$cand" >/dev/null 2>&1 || rc=$?
+        assert_not_equals "0" "$rc" "a symlinked candidate ($cand) holding an escaping link is refused"
+        assert_refusing "$cand" "escaping link behind a symlinked candidate"
+    done
     teardown
 }
 
 # A dangling link can't be judged by its target, so `find -L` reports the link
-# inode itself (0777) and the dir is refused: the gate fails closed.
+# inode itself (0777) and the dir is refused: the gate fails closed. The link is
+# relative so the #1045 containment rule passes it — only the -L scan refuses.
 test_dangling_symlink_refused() {
     setup
     local d="$TEST_DIR/dangling" rc=0
     make_scripts_dir "$d"
-    command ln -s "$TEST_DIR/does-not-exist" "$d/golem-status.sh"
+    command ln -s does-not-exist "$d/golem-status.sh"
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
     assert_not_equals "0" "$rc" "a dangling symlink inside the dir fails closed"
     assert_refusing "$d" "dangling symlink"
@@ -782,6 +995,10 @@ run_test test_untrusted_dev_mount_refused
 run_test test_writable_config_refused
 run_test test_writable_sibling_script_refused
 run_test test_symlink_to_writable_target_refused
+run_test test_symlink_escaping_dir_refused
+run_test test_cdpath_does_not_redirect_containment
+run_test test_newline_in_entry_name_refused
+run_test test_symlinked_candidate_escaping_link_refused
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary

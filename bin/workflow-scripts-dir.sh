@@ -52,6 +52,13 @@
 # the cache, $CLAUDE_PLUGIN_ROOT, the override, and the dev mount get no such
 # normalization, hence the per-entry check.
 #
+# Judging a symlink by its target's owner/mode says nothing about the dirs that
+# CONTAIN that target (#1045): a link to our own 0644 file in /tmp passes the
+# mode check, yet anyone can delete and re-plant that file. So every symlink
+# beneath the candidate must stay INSIDE it at every hop — its link text must be
+# relative with no `..` — or the whole dir is distrusted. Real candidates are
+# flat trees with no symlinks, so this costs nothing in practice.
+#
 # Usage: workflow-scripts-dir.sh        # prints the dir, or fails with guidance
 #        scripts="$(workflow-scripts-dir.sh)"
 set -euo pipefail
@@ -70,6 +77,51 @@ is_scripts_dir() {
 # primitives are common to GNU/BSD/busybox. `-perm -0020`/`-perm -0002` match
 # when the group-/other-write bit is set; a match means "writable" ⇒ distrusted.
 # The same rule is then applied to every entry beneath the dir (#1026).
+
+# Does every symlink beneath $1 stay inside $1's tree at EVERY hop? (#1045)
+# Checking only where a chain finally lands is not enough: a link that passes
+# through an out-of-tree hop (`x -> /tmp/hop -> back/in/tree`) or directory
+# (`x -> /tmp/evil/../real.sh`) and returns lands in-tree, yet whoever can
+# write that hop can repoint it. So each link's own TEXT must be relative and
+# carry no `..` component. Every link in the tree is held to the same rule, so
+# by induction no chain can leave the tree — no path resolution needed, and no
+# `readlink -f`/`realpath` (absent on older macOS / not universal). Stricter
+# than strictly necessary (an in-tree `sub/x -> ../y` is refused too) and
+# deliberately so: real candidates are flat trees with no symlinks at all.
+#
+# Without -L, `find -type l` lists the links themselves; the depth-4 probe in
+# is_trusted_dir already refuses any physical tree deeper than 3, so depth 3
+# reaches every link. It scans the PHYSICAL root: find does not descend a
+# symlinked starting point without -L/-H, which would list nothing and fail
+# OPEN. find's status is checked so an unreadable subdir fails closed.
+#
+# The link list is newline-delimited, so ANY entry whose name contains a newline
+# refuses the dir outright, before the list is read: a split name could hide a
+# link (and `$(...)` strips a TRAILING newline, so `n<NL>` listed last would read
+# as a sibling `n` and go unexamined). `-name` with a literal newline is plain
+# fnmatch, common to GNU/BSD/busybox find. The per-line rooted/`-L` checks below
+# stay as defense in depth.
+symlinks_contained() {
+    local dir="$1" root links link target nl=$'\n'
+    # CDPATH= : an inherited CDPATH would redirect a relative $dir (and make cd
+    # echo the new dir, corrupting $root) — a false refusal of a trusted dir.
+    root="$(CDPATH='' cd -P -- "$dir" 2>/dev/null && pwd -P)" || return 1
+    links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -name "*${nl}*" -print 2>/dev/null)" || return 1
+    [ -z "$links" ] || return 1
+    links="$(/usr/bin/find "$root" -mindepth 1 -maxdepth 3 -type l -print 2>/dev/null)" || return 1
+    [ -n "$links" ] || return 0
+    while IFS= read -r link; do
+        case "$link" in "$root"/*) ;; *) return 1 ;; esac
+        [ -L "$link" ] || return 1
+        target="$(command readlink -- "$link")" || return 1
+        # A bare `..` always names an ancestor, so the `find -L` scan already
+        # refuses it as a loop; its arm here is defense in depth.
+        case "$target" in
+            "" | /* | .. | ../* | */.. | */../*) return 1 ;;
+        esac
+    done <<<"$links"
+}
+
 is_trusted_dir() {
     local dir="${1:-}" owner hits
     [ -n "$dir" ] && [ -d "$dir" ] || return 1
@@ -95,7 +147,10 @@ is_trusted_dir() {
     # ...and nothing beyond that depth, so an entry the scan never examined can
     # never be trusted by default: a deeper tree fails closed, not open.
     hits="$(/usr/bin/find -L "$dir" -mindepth 4 -maxdepth 4 -print 2>/dev/null)" || return 1
-    [ -z "$hits" ]
+    [ -z "$hits" ] || return 1
+    # ...and no symlink escapes the tree, whose target's parent dirs the checks
+    # above never vetted (#1045).
+    symlinks_contained "$dir"
 }
 
 # Accept a candidate only when it both holds the bundled scripts AND is trusted.
@@ -105,7 +160,7 @@ accept() {
     local dir="${1:-}"
     is_scripts_dir "$dir" || return 1
     if ! is_trusted_dir "$dir"; then
-        command echo "workflow-scripts-dir: refusing $dir — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels; skipping (#667/#1026)." >&2
+        command echo "workflow-scripts-dir: refusing $dir — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink that is absolute or climbs out via ..; skipping (#667/#1026/#1045)." >&2
         return 1
     fi
     return 0
@@ -167,6 +222,6 @@ fi
 command echo "workflow-scripts-dir: could not locate a trusted librarian 'workflow' plugin scripts dir." >&2
 command echo "  Looked in: \$WORKFLOW_SCRIPTS_DIR, \$CLAUDE_PLUGIN_ROOT/scripts, $opt_librarian," >&2
 command echo "  $cache_base/*/scripts, and $dev_mount." >&2
-command echo "  A candidate must contain config.sh AND be owned by root or $(/usr/bin/id -un) and not group/world-writable — the dir and every entry in it, nested at most 3 levels deep (#667/#1026)." >&2
+command echo "  A candidate must contain config.sh AND be owned by root or $(/usr/bin/id -un) and not group/world-writable — the dir and every entry in it, nested at most 3 levels deep, with every symlink relative and free of .. (#667/#1026/#1045)." >&2
 command echo "  Install the librarian marketplace (see docs/claude-code/) or set WORKFLOW_SCRIPTS_DIR." >&2
 exit 1
