@@ -287,7 +287,11 @@ test_unresolvable_relative_root_bails_out_and_clears_snapshot() {
         }
         export -f cd
         export PROJECT_ROOT="."
-        export FS_CASE_STATE=sensitive
+        # insensitive, so a scan that wrongly ran past the bail-out would write
+        # core.ignorecase=true and fail the last assertion below — under
+        # sensitive the ignorecase check returns early and that assertion
+        # could never fire.
+        export FS_CASE_STATE=insensitive
         export FS_HEALTH_ENV_FILE
         { bash "$FS_HEALTH_SCRIPT" >/dev/null; } 2>&1
     ) || rc=$?
