@@ -765,6 +765,16 @@ test_unopenable_git_dir_report_keeps_at_cap_reason_whole() {
         "A reason exactly at the cap should be relayed whole, with no truncation mark"
 }
 
+# Fail unless LC_ALL=C.UTF-8 really gives bash character semantics. On an image
+# without that locale bash falls back to C with only a warning, and the
+# "C.UTF-8" iteration of a locale loop would silently re-run the C case.
+assert_utf8_locale_applies() {
+    local utf8_len
+    utf8_len=$(LC_ALL=C.UTF-8 bash -c 'x=$'"'"'\xc2\x9b'"'"'; command printf %s "${#x}"' 2>/dev/null)
+    assert_equals "1" "$utf8_len" \
+        "LC_ALL=C.UTF-8 must give character semantics, or the UTF-8 iteration tests nothing"
+}
+
 test_unopenable_git_dir_report_neutralizes_bidi_in_reason() {
     # [[:cntrl:]] does not match the Unicode bidi controls, so U+202E in a
     # planted path could visually reorder the log line (issue #1932), and under
@@ -774,17 +784,24 @@ test_unopenable_git_dir_report_neutralizes_bidi_in_reason() {
     local ws="$TEST_TEMP_DIR/ws-unopenable-bidi"
     local stub="$TEST_TEMP_DIR/bidi-git-stub"
     local reason_file="$TEST_TEMP_DIR/bidi-reason"
+    # All 32 C1 controls, U+0080-U+009F, as %b escapes of their UTF-8 pairs.
+    local c1="" c1_i c1_hex c1_marks
+    for ((c1_i = 0x80; c1_i <= 0x9f; c1_i++)); do
+        command printf -v c1_hex '%x' "$c1_i"
+        c1+="\\xc2\\x$c1_hex"
+    done
+    command printf -v c1_marks '?%.0s' {1..32}
     # Groups: U+202E (the issue's case) | U+061C | U+200E-F | U+202A-D |
-    # U+2066-9 | U+200B-D | U+2028-9 | U+2060 | U+FEFF | U+0080, U+0085,
-    # U+009B, U+009F.
-    command printf 'fatal: a\xe2\x80\xaeb|\xd8\x9c|\xe2\x80\x8e\xe2\x80\x8f|\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad|\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9|\xe2\x80\x8b\xe2\x80\x8c\xe2\x80\x8d|\xe2\x80\xa8\xe2\x80\xa9|\xe2\x81\xa0|\xef\xbb\xbf|\xc2\x80\xc2\x85\xc2\x9b\xc2\x9f|end\n' >"$reason_file"
+    # U+2066-9 | U+200B-D | U+2028-9 | U+2060 | U+FEFF | U+0080-U+009F.
+    command printf 'fatal: a\xe2\x80\xaeb|\xd8\x9c|\xe2\x80\x8e\xe2\x80\x8f|\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad|\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9|\xe2\x80\x8b\xe2\x80\x8c\xe2\x80\x8d|\xe2\x80\xa8\xe2\x80\xa9|\xe2\x81\xa0|\xef\xbb\xbf|%b|end\n' "$c1" >"$reason_file"
     make_reason_file_git_stub "$stub" "$reason_file"
     make_repo "$ws/victim"
 
+    assert_utf8_locale_applies
     local loc output
     for loc in C C.UTF-8; do
         output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
-        assert_equals "fatal: a?b|?|??|????|????|???|??|?|?|????|end" "$(relayed_git_reason "$output")" \
+        assert_equals "fatal: a?b|?|??|????|????|???|??|?|?|${c1_marks}|end" "$(relayed_git_reason "$output")" \
             "Every bidi, format and C1 control in git's reason should be relayed as '?' (LC_ALL=$loc)"
         assert_equals "0" "$(command printf '%s' "$output" | LC_ALL=C command grep -c $'\xc2[\x80-\x9f]\\|\xe2\x80[\x8b-\x8f\xa8-\xae]\\|\xe2\x81[\xa0\xa6-\xa9]\\|\xef\xbb\xbf\\|\xd8\x9c' || true)" \
             "No raw control byte sequence may reach the log (LC_ALL=$loc)"
@@ -804,6 +821,7 @@ test_unopenable_git_dir_report_caps_after_neutralizing() {
     make_reason_file_git_stub "$stub" "$reason_file"
     make_repo "$ws/victim"
 
+    assert_utf8_locale_applies
     local loc output
     for loc in C C.UTF-8; do
         output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)

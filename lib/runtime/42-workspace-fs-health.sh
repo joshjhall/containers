@@ -1180,6 +1180,9 @@ entry_git_dir_is_trusted() {
         # character before it was replaced: the pointer is attacker-writable,
         # and a planted path must not flood the log line. The cap counts
         # characters under a UTF-8 locale and bytes under C; either bounds it.
+        # Under C a cut can split an ordinary multibyte character, leaving an
+        # invalid fragment before the mark — cosmetic, since every control in
+        # the list is already a single '?' and a fragment cannot form one.
         if [ "${#rev_err}" -gt 300 ]; then
             rev_err="${rev_err:0:300}…"
         fi
