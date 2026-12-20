@@ -866,17 +866,18 @@ test_op_secrets_cache_no_interactive_guard() {
 }
 
 # Static: the 66 loader delegates to the shared safe loader (#1870), whose
-# _op_secrets_cache_trusted guard (#1904) requires a non-symlink, user-owned,
-# 0600 regular file before either reader sources the cache. Behaviour (with
-# mutation checks) is pinned by tests/unit/runtime/with-op-secrets.sh.
+# _op_secrets_cache_trusted guard (#1904) requires a regular (-f; a FIFO would
+# hang shell startup), non-symlink, user-owned, 0600 file before either reader
+# sources the cache. Behaviour (with mutation checks) is pinned by
+# tests/unit/runtime/with-op-secrets.sh.
 test_op_secrets_cache_ownership_check() {
     local loader="$PROJECT_ROOT/lib/features/lib/bashrc/op-secrets-cache.sh"
     local lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
     assert_file_contains "$loader" 'op_secrets_cache_load "/dev/shm/op-secrets-cache"' \
         "66 loader uses the safe loader instead of sourcing the cache"
     local guard
-    for guard in '[ ! -L "$_c" ] || return 1' '[ -O "$_c" ] || return 1' \
-        '[ "$_mode" = "600" ] || return 1'; do
+    for guard in '[ -f "$_c" ] || return 1' '[ ! -L "$_c" ] || return 1' \
+        '[ -O "$_c" ] || return 1' '[ "$_mode" = "600" ] || return 1'; do
         # -F: these guards are full of regex metacharacters ([ ] $).
         if command grep -Fq -- "$guard" "$lib"; then
             pass_test "trusted-cache guard has: $guard"
