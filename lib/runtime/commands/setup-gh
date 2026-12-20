@@ -159,6 +159,21 @@ if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] && [ -z "${GITHUB_TOKEN:-}" ] && c
 fi
 BASHRC
     fi
+    _warn_leftover_snippets "$rc"
+}
+
+# A superseded block that survived migration was hand-edited (only exact
+# blocks are removed, or the helper was unavailable). It still exports the
+# token by default, through the editor env probe (#1893), so say so loudly
+# rather than leaving the operator to believe the new default applies.
+_warn_leftover_snippets() {
+    local rc="$1" hdr
+    for hdr in '# setup-gh: GITHUB_TOKEN' \
+               '# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)'; do
+        if command grep -qxF "$hdr" "$rc" 2>/dev/null; then
+            _warn "${rc} still has a modified older token block ('${hdr}') that can export GITHUB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
+        fi
+    done
 }
 
 # Remove the exact superseded blocks from $1 via the shared rc-snippet helper

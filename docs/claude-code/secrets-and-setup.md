@@ -426,7 +426,9 @@ instead of overriding the provider — see
   into the editor's host-visible probe argv. Re-running `setup-gh` /
   `setup-glab` replaces an older snippet automatically. That covers both the
   pre-#1711 unconditional one and the #1711 "v2" one, which exported whenever
-  the CLI held a stored token (#1893)
+  the CLI held a stored token (#1893). Only an exact block is removed. A
+  hand-edited older block is left in place, and setup prints a `WARN:` naming
+  it, because that block still exports the token by default. Remove it by hand
 - `setup-glab` supports `GITLAB_HOST` for self-hosted GitLab instances
   (default: `gitlab.com`)
 

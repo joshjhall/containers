@@ -815,9 +815,30 @@ test_glab_v2_snippet_hand_edited_kept() {
         "A hand-edited v2 block is not reported removed"
     assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
     assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "The v3 block is still appended"
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has a modified older token block ('# setup-glab: GITLAB_TOKEN (v2" \
+        "A surviving hand-edited v2 block is warned about"
 }
 
-run_test_with_setup test_glab_v2_snippet_hand_edited_kept "#1893: hand-edited glab v2 block is left alone"
+run_test_with_setup test_glab_v2_snippet_hand_edited_kept "#1893: hand-edited glab v2 block is left alone and warned about"
+
+# #1893: an exact v2 migration warns about nothing, and with a stored token
+# present the script-level decision still takes the skip path.
+test_glab_stored_token_takes_skip_path() {
+    _write_glab_v2_rc
+    mkdir -p "$TEST_HOME/.config/glab-cli"
+    printf 'hosts:\n    gitlab.com:\n        token: glpat-x\n' >"$TEST_HOME/.config/glab-cli/config.yml"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
+        "Default skips the export even with a stored token"
+    assert_not_contains "$output" "still has a modified older token block" \
+        "An exact migration warns about nothing"
+    output=$(_run_setup_glab_authed FORGE_TOKEN_EXPORT=auto) || true
+    assert_contains "$output" "not exporting GITLAB_TOKEN into shells" \
+        "FORGE_TOKEN_EXPORT=auto skips the export even with a stored token"
+}
+
+run_test_with_setup test_glab_stored_token_takes_skip_path "#1893: stored token + default/auto takes the skip path; exact migration is silent"
 
 _write_glab_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'

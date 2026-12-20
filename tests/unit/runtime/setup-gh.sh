@@ -755,9 +755,50 @@ test_v2_snippet_hand_edited_kept() {
         "A hand-edited v2 block is not reported removed"
     assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
     assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "The v3 block is still appended"
+    # The kept block still exports, so the operator must be told.
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has a modified older token block ('# setup-gh: GITHUB_TOKEN (v2" \
+        "A surviving hand-edited v2 block is warned about"
+    mkdir -p "$TEST_HOME/.config/gh"
+    printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
+    assert_equals "stub" "$(_probe_token)" \
+        "The kept block still exports into the probe — which is why the warning exists"
 }
 
-run_test_with_setup test_v2_snippet_hand_edited_kept "#1893: hand-edited v2 block is left alone"
+run_test_with_setup test_v2_snippet_hand_edited_kept "#1893: hand-edited v2 block is left alone and warned about"
+
+# #1893: a clean migration warns about nothing; a $HOME carrying both the
+# pre-#1711 and v2 blocks loses both in one run.
+test_legacy_and_v2_snippets_both_migrated() {
+    _write_gh_legacy_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/legacy.rc"
+    _write_gh_v2_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/v2.rc"
+    command cat "$TEST_TEMP_DIR/legacy.rc" "$TEST_TEMP_DIR/v2.rc" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "removed pre-#1711 token snippet" "The pre-#1711 block is removed"
+    assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 block is removed"
+    assert_not_contains "$output" "still has a modified older token block" \
+        "An exact migration warns about nothing"
+    assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Only the v3 block remains"
+}
+
+# #1893: the script-level decision no longer reads hosts.yml — with a stored
+# token present, default and auto both take the skip path.
+test_stored_token_takes_skip_path() {
+    mkdir -p "$TEST_HOME/.config/gh"
+    printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
+        "Default skips the export even with a stored token"
+    output=$(_run_setup_gh_authed FORGE_TOKEN_EXPORT=auto) || true
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
+        "FORGE_TOKEN_EXPORT=auto skips the export even with a stored token"
+}
+
+run_test_with_setup test_stored_token_takes_skip_path "#1893: stored token + default/auto takes the skip path"
 
 _write_gh_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
@@ -983,5 +1024,7 @@ test_legacy_snippet_opt_fallback() {
 
 run_test_with_setup test_legacy_snippet_sibling_lookup "#1750: default lookup finds the sibling commands/../lib helper"
 run_test_with_setup test_legacy_snippet_opt_fallback "#1750: default lookup falls back to /opt/container-runtime/lib"
+
+run_test_with_setup test_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 blocks both removed in one run"
 
 generate_report
