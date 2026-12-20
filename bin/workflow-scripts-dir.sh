@@ -10,9 +10,9 @@
 #
 # `just` recipes run OUTSIDE Claude Code, where `${CLAUDE_PLUGIN_ROOT}` is unset,
 # so the thin-wrapper recipes need their own way to find that same directory.
-# This helper is that just-side analogue: it prints the absolute path to the
-# bundled `scripts/` dir on stdout (exit 0), or prints guidance to stderr and
-# exits 1 when the plugin can't be located.
+# This helper is that just-side analogue: it prints the absolute PHYSICAL path
+# (symlinks resolved — #1907) to the bundled `scripts/` dir on stdout (exit 0),
+# or prints guidance to stderr and exits 1 when the plugin can't be located.
 #
 # Resolution order (first hit wins):
 #   1. $WORKFLOW_SCRIPTS_DIR        explicit override (testing / unusual layouts)
@@ -58,6 +58,17 @@
 # beneath the candidate must stay INSIDE it at every hop — its link text must be
 # relative with no `..` — or the whole dir is distrusted. Real candidates are
 # flat trees with no symlinks, so this costs nothing in practice.
+#
+# Every candidate is resolved ONCE to its physical path (`cd -P` + `pwd -P`),
+# and that path is what every check judges AND what is printed (#1907). The
+# original spelling may route through a symlinked ANCESTOR ($CLAUDE_PLUGIN_ROOT,
+# a WORKFLOW_SCRIPTS_DIR component, the dev mount) that the checks never vet;
+# if such a link sits somewhere another principal can write, they could
+# repoint it after the gate passed and the justfile would exec a different
+# tree. Printing the physical path means the exec'd tree is the vetted one,
+# and all scans share one root. (Ancestor DIRS of the physical path are not
+# vetted: real ones such as a 0775 ~/.claude under a per-user group would
+# refuse legitimate installs.)
 #
 # Usage: workflow-scripts-dir.sh        # prints the dir, or fails with guidance
 #        scripts="$(workflow-scripts-dir.sh)"
@@ -153,28 +164,61 @@ is_trusted_dir() {
     symlinks_contained "$dir"
 }
 
+# Resolve $1 to its physical path (no symlink in any component) on stdout,
+# followed by a sentinel `x` so the caller's `$(...)` cannot strip a trailing
+# newline that is really part of the path. `cd -P` + `pwd -P` rather than
+# `readlink -f`/`realpath`, which are absent on older macOS and not universal on
+# busybox. CDPATH= : an inherited CDPATH would redirect a relative $1 and make
+# cd echo the new dir, corrupting the result.
+physical_dir() {
+    CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P && /usr/bin/printf x
+}
+
 # Accept a candidate only when it both holds the bundled scripts AND is trusted.
-# On a valid-but-distrusted dir, warn once and return non-zero so the caller
-# falls through to the next resolution source.
+# Every check runs on the candidate's PHYSICAL path, which is left in
+# $accepted_dir for the caller to print (#1907). On a valid-but-distrusted dir,
+# warn once and return non-zero so the caller falls through to the next
+# resolution source.
+accepted_dir=""
 accept() {
-    local dir="${1:-}"
-    is_scripts_dir "$dir" || return 1
-    if ! is_trusted_dir "$dir"; then
-        command echo "workflow-scripts-dir: refusing $dir — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink that is absolute or climbs out via ..; skipping (#667/#1026/#1045)." >&2
+    local dir="${1:-}" phys shown nl=$'\n'
+    accepted_dir=""
+    [ -n "$dir" ] || return 1
+    phys="$(physical_dir "$dir")" || return 1
+    phys="${phys%"${nl}x"}"
+    is_scripts_dir "$phys" || return 1
+    # A newline anywhere in the physical path would be mangled by the caller's
+    # `$(...)` (a trailing one is stripped outright), so the exec'd path would
+    # differ from the vetted one: refuse it, naming the real reason (`%q` keeps
+    # the path on one stderr line; the bash builtin, since BSD/busybox printf(1)
+    # lack %q).
+    case "$phys" in *"$nl"*)
+        builtin printf 'workflow-scripts-dir: refusing %q — its physical path contains a newline, which the caller cannot receive intact; skipping (#1907).\n' "$phys" >&2
+        return 1
+        ;;
+    esac
+    # %q the spelling too: it comes from the environment and may hold a newline
+    # (only the PHYSICAL path was refused for one above), which would otherwise
+    # forge extra stderr lines.
+    shown="$(builtin printf '%q' "$dir")"
+    [ "$phys" = "$dir" ] || shown="$shown (physically $(builtin printf '%q' "$phys"))"
+    if ! is_trusted_dir "$phys"; then
+        command echo "workflow-scripts-dir: refusing $shown — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink that is absolute or climbs out via ..; skipping (#667/#1026/#1045/#1907)." >&2
         return 1
     fi
+    accepted_dir="$phys"
     return 0
 }
 
 # 1. Explicit override.
 if [ -n "${WORKFLOW_SCRIPTS_DIR:-}" ] && accept "$WORKFLOW_SCRIPTS_DIR"; then
-    /usr/bin/printf '%s\n' "$WORKFLOW_SCRIPTS_DIR"
+    /usr/bin/printf '%s\n' "$accepted_dir"
     exit 0
 fi
 
 # 2. Inside Claude Code: the plugin root is injected.
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && accept "$CLAUDE_PLUGIN_ROOT/scripts"; then
-    /usr/bin/printf '%s\n' "$CLAUDE_PLUGIN_ROOT/scripts"
+    /usr/bin/printf '%s\n' "$accepted_dir"
     exit 0
 fi
 
@@ -182,7 +226,7 @@ fi
 #    (mainly so tests can keep the real /opt/librarian out of a hermetic run).
 opt_librarian="${WORKFLOW_OPT_LIBRARIAN:-/opt/librarian/plugins/workflow/scripts}"
 if accept "$opt_librarian"; then
-    /usr/bin/printf '%s\n' "$opt_librarian"
+    /usr/bin/printf '%s\n' "$accepted_dir"
     exit 0
 fi
 
@@ -204,7 +248,7 @@ if [ -d "$cache_base" ]; then
     while IFS= read -r ver; do
         [ -z "$ver" ] && continue
         if accept "$cache_base/$ver/scripts"; then
-            /usr/bin/printf '%s\n' "$cache_base/$ver/scripts"
+            /usr/bin/printf '%s\n' "$accepted_dir"
             exit 0
         fi
     done < <(/usr/bin/ls -1 "$cache_base" 2>/dev/null | "${version_sort[@]}")
@@ -215,7 +259,7 @@ fi
 #    last-resort probe at a controlled location); defaults to the compose mount.
 dev_mount="${WORKFLOW_DEV_MOUNT:-/workspace/librarian/plugins/workflow/scripts}"
 if accept "$dev_mount"; then
-    /usr/bin/printf '%s\n' "$dev_mount"
+    /usr/bin/printf '%s\n' "$accepted_dir"
     exit 0
 fi
 

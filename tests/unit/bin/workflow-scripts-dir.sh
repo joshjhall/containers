@@ -24,8 +24,12 @@ test_suite "workflow-scripts-dir.sh — bundled-scripts resolution"
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/bin/workflow-scripts-dir.sh"
 
+# The resolver prints the PHYSICAL path of what it accepts (#1907), so TEST_DIR
+# is canonicalised up front: on macOS mktemp lands under /var -> /private/var,
+# and an unresolved TEST_DIR would make every expected path differ.
 setup() {
     TEST_DIR="$(mktemp -d)"
+    TEST_DIR="$(cd -P -- "$TEST_DIR" && pwd -P)"
 }
 
 teardown() {
@@ -356,7 +360,9 @@ test_opt_librarian_default_matches_build_install() {
     # machine where the real install is trusted (a fixed image) it is the
     # resolved stdout; elsewhere it is named in the "Looked in" guidance.
     if [ "$rc" -eq 0 ]; then
-        assert_equals "$librarian_dir/plugins/workflow/scripts" "$out" \
+        # The resolver prints the PHYSICAL path (#1907); compare physically so
+        # an image whose /opt is a symlink to another volume still matches.
+        assert_equals "$(cd -P -- "$librarian_dir/plugins/workflow/scripts" && pwd -P)" "$out" \
             "the resolved default /opt/librarian candidate is the build's extracted scripts dir"
     else
         assert_contains "$err" "\$CLAUDE_PLUGIN_ROOT/scripts, $librarian_dir/plugins/workflow/scripts," \
@@ -572,7 +578,7 @@ test_cdpath_does_not_redirect_containment() {
     command ln -s real.sh "$work/rel/link.sh"
     command mkdir -p "$TEST_DIR/cdpath/rel"
     got="$(cd "$work" && run_resolver "CDPATH=$TEST_DIR/cdpath" "WORKFLOW_SCRIPTS_DIR=rel")"
-    assert_equals "rel" "$got" "a relative candidate is judged in place despite an inherited CDPATH"
+    assert_equals "$work/rel" "$got" "a relative candidate is judged in place despite an inherited CDPATH (and printed physically)"
     teardown
 }
 
@@ -610,23 +616,23 @@ test_newline_in_entry_name_refused() {
     teardown
 }
 
-# A candidate reached through a symlink is scanned at its PHYSICAL root: find
-# does not descend a symlinked starting point without -L/-H, so scanning the
-# unresolved path would list no links and fail open. On Linux the link inode is
-# 0777, so the top-level mode check refuses a bare symlinked candidate first;
-# the trailing-slash spelling (which resolves through the link) gets past that
-# check, so the escaping link inside must be what refuses it. On BSD/macOS the
-# link mode follows umask and the bare spelling reaches the scan as well.
+# A candidate reached through a symlink is resolved to its PHYSICAL path before
+# any check (#1907): find does not descend a symlinked starting point without
+# -L/-H, so scanning the unresolved path would list no links and fail open.
+# Both spellings (bare link, trailing slash) are judged — and printed — as the
+# physical dir, so the escaping link inside must be what refuses them.
 test_symlinked_candidate_escaping_link_refused() {
     setup
-    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got
+    local real="$TEST_DIR/real-cand" link="$TEST_DIR/link-cand" rc got cand
     make_scripts_dir "$real"
     command ln -s "$real" "$link"
     command touch "$real/real.sh"
     command chmod 0644 "$real/real.sh"
     command ln -s real.sh "$real/ok.sh"
-    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$link/")"
-    assert_equals "$link/" "$got" "a symlinked candidate holding only in-tree links is trusted"
+    for cand in "$link" "$link/"; do
+        got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$cand")"
+        assert_equals "$real" "$got" "a symlinked candidate ($cand) holding only in-tree links is trusted and printed physically"
+    done
 
     command ln -s "$TEST_DIR/outside.sh" "$real/golem-status.sh"
     command touch "$TEST_DIR/outside.sh"
@@ -637,6 +643,94 @@ test_symlinked_candidate_escaping_link_refused() {
         assert_not_equals "0" "$rc" "a symlinked candidate ($cand) holding an escaping link is refused"
         assert_refusing "$cand" "escaping link behind a symlinked candidate"
     done
+    teardown
+}
+
+# #1907: a symlinked ANCESTOR of the candidate is never vetted, so the resolver
+# must print the PHYSICAL path it vetted, not the spelling through the link. A
+# link in a world-writable dir can be repointed by anyone after the gate passes;
+# with the physical path printed, that repoint cannot change what gets exec'd.
+# Every resolution source goes through the same accept(), so each is driven
+# through the symlinked ancestor here.
+test_symlinked_ancestor_resolves_to_physical_path() {
+    setup
+    local shared="$TEST_DIR/shared" real="$TEST_DIR/real-root" evil="$TEST_DIR/evil-root" got err
+    local via="$TEST_DIR/shared/plugin/scripts" cache="$TEST_DIR/home/.claude/plugins/cache/librarian/workflow"
+    command mkdir -p "$shared" "$cache"
+    command chmod 0777 "$shared"
+    make_scripts_dir "$real/plugin/scripts"
+    command ln -s "$real/plugin" "$shared/plugin"
+    command ln -s "$shared/plugin" "$cache/1.0.0"
+
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via")"
+    assert_equals "$real/plugin/scripts" "$got" "override through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "CLAUDE_PLUGIN_ROOT=$shared/plugin")"
+    assert_equals "$real/plugin/scripts" "$got" "CLAUDE_PLUGIN_ROOT through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "WORKFLOW_OPT_LIBRARIAN=$via")"
+    assert_equals "$real/plugin/scripts" "$got" "opt-librarian through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "HOME=$TEST_DIR/home")"
+    assert_equals "$real/plugin/scripts" "$got" "a cache version through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "WORKFLOW_DEV_MOUNT=$via")"
+    assert_equals "$real/plugin/scripts" "$got" "dev mount through a symlinked ancestor prints the physical path"
+    assert_not_contains "$got" "$shared" "the printed path does not route through the repointable link"
+
+    # After the gate, an attacker repoints the shared link at their own tree.
+    # The repoint must really take effect on the link spelling (else the next
+    # assertion proves nothing), while the printed path, which names no link,
+    # keeps naming the vetted tree.
+    make_scripts_dir "$evil/plugin/scripts"
+    command ln -sfn "$evil/plugin" "$shared/plugin"
+    assert_equals "$evil/plugin/scripts" "$(cd -P -- "$via" && pwd -P)" "the repoint redirects the link spelling to the attacker's tree"
+    assert_equals "$real/plugin/scripts" "$(cd -P -- "$got" && pwd -P)" "the printed path still names the vetted tree after the repoint"
+    # A fresh resolution judges (and prints) the tree the link now names.
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via")"
+    assert_equals "$evil/plugin/scripts" "$got" "a fresh resolution judges the repointed tree, not a stale one"
+
+    # A refusal of a symlinked spelling names both the spelling and the
+    # physical dir actually judged, so the operator can see where it looked.
+    command chmod 0666 "$evil/plugin/scripts/config.sh"
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via" 2>&1 >/dev/null || true)"
+    assert_contains "$err" "refusing $via (physically $evil/plugin/scripts)" "stderr names the physical dir judged for a symlinked candidate"
+    teardown
+}
+
+# #1907: the printed path is consumed through `$(...)`, which would mangle a
+# newline in it (and strip a trailing one outright), so a candidate whose
+# physical path holds a newline is refused. The trailing-newline case has a
+# trusted same-named sibling WITHOUT the newline: were the newline lost while
+# resolving (no sentinel), the resolver would silently judge and print that
+# different dir instead of refusing the candidate it was given.
+test_newline_in_candidate_path_refused() {
+    setup
+    local nl=$'\n' rc=0 mid tail err
+    mid="$TEST_DIR/a${nl}b/scripts"
+    make_scripts_dir "$mid"
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$mid" 2>&1 >/dev/null)" || rc=$?
+    assert_not_equals "0" "$rc" "a candidate whose path holds a newline is refused"
+    # The refusal names the real reason, on one line (the path is %q-quoted).
+    assert_contains "$err" "physical path contains a newline" "stderr names the newline as the reason for refusal"
+    # Only the refusal line (the first; %q keeps it whole) — the generic
+    # not-found guidance after it legitimately mentions ownership/mode.
+    assert_not_contains "${err%%"${nl}"*}" "group/world-writable" "the newline refusal does not cite an unrelated ownership/mode reason"
+
+    tail="$TEST_DIR/t/scripts${nl}"
+    make_scripts_dir "$tail"
+    make_scripts_dir "$TEST_DIR/t/scripts"
+    rc=0
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$tail" 2>&1 >/dev/null)" || rc=$?
+    assert_not_equals "0" "$rc" "a candidate whose path ENDS in a newline is refused, not swapped for its sibling"
+    assert_contains "$err" "physical path contains a newline" "the trailing-newline candidate is refused for its newline"
+
+    # The SPELLING can hold a newline even when the physical path does not (a
+    # symlink named with one). Refusing such a distrusted candidate must not
+    # let that newline forge an extra, resolver-looking stderr line.
+    local bad="$TEST_DIR/bad/scripts"
+    make_scripts_dir "$bad"
+    command chmod 0666 "$bad/config.sh"
+    command ln -s "$bad" "$TEST_DIR/spell${nl}FORGED"
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$TEST_DIR/spell${nl}FORGED" 2>&1 >/dev/null || true)"
+    assert_contains "$err" "(physically $bad)" "the distrusted symlinked candidate is refused by the trust gate"
+    assert_not_contains "$err" "${nl}FORGED" "a newline in the candidate's spelling cannot start a forged stderr line"
     teardown
 }
 
@@ -822,6 +916,8 @@ run_test test_symlink_escaping_dir_refused
 run_test test_cdpath_does_not_redirect_containment
 run_test test_newline_in_entry_name_refused
 run_test test_symlinked_candidate_escaping_link_refused
+run_test test_symlinked_ancestor_resolves_to_physical_path
+run_test test_newline_in_candidate_path_refused
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary
