@@ -946,14 +946,15 @@ test_runner_mapping_emits_all_suites() {
         return 0
     fi
     want="$TESTS_DIR/unit/run-changed-tests-evidence.sh
+$TESTS_DIR/unit/run-changed-tests-test-libs.sh
 $TESTS_DIR/unit/run-changed-tests.sh"
 
     for f in tests/run_changed_tests.sh tests/lib/run-changed-tests-loaders.sh; do
         out=$(command printf '%s\n' "$f" | map_changed_files | command sort)
-        assert_equals "$want" "$out" "$f must collect exactly both runner suites"
+        assert_equals "$want" "$out" "$f must collect exactly every runner suite"
     done
 
-    for f in run-changed-tests.sh run-changed-tests-evidence.sh; do
+    for f in run-changed-tests.sh run-changed-tests-evidence.sh run-changed-tests-test-libs.sh; do
         out=$(command printf '%s\n' "tests/unit/$f" | map_changed_files)
         assert_equals "$TESTS_DIR/unit/$f" "$out" "tests/unit/$f must collect only itself"
     done
