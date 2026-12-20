@@ -130,6 +130,74 @@ test_named_non_repo_emits_no_empty_diagnostic() {
 }
 
 # ============================================================================
+# Relative PROJECT_ROOT in the cron snapshot (issue #1920)
+# ============================================================================
+# The boot run resolves `.` against its own cwd; the hourly cron leg starts from
+# a different one. The snapshot must therefore carry the absolute directory the
+# operator named, never the literal relative value.
+
+# Run the script from $1 with PROJECT_ROOT=$2 (relative). Returns stderr.
+run_fs_health_relative_root() {
+    (
+        cd "$1" || exit 1
+        export PROJECT_ROOT="$2"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        { bash "$FS_HEALTH_SCRIPT" >/dev/null; } 2>&1
+    )
+}
+
+# Read PROJECT_ROOT back out of the snapshot the way the cron leg does: by
+# sourcing it in a clean subshell, so the assertion sees the unescaped value.
+snapshot_project_root() {
+    (
+        unset PROJECT_ROOT
+        # shellcheck disable=SC1090
+        . "$FS_HEALTH_ENV_FILE"
+        command printf '%s' "${PROJECT_ROOT-<unset>}"
+    )
+}
+
+test_relative_project_root_is_persisted_absolute() {
+    run_fs_health_relative_root "$PROJECT_ROOT" "." >/dev/null
+
+    assert_file_exists "$FS_HEALTH_ENV_FILE" \
+        "A relative root that passed every gate still arms the cron leg"
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "The snapshot must hold the resolved absolute root, not '.' (issue #1920)"
+}
+
+test_relative_subdir_project_root_is_persisted_absolute() {
+    # A multi-component relative path, resolved from the PARENT of the repo —
+    # pins that resolution is against the run's cwd, not a basename guess.
+    run_fs_health_relative_root "$TEST_TEMP_DIR" "./project" >/dev/null
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A relative ./project root is persisted as its absolute path"
+}
+
+test_absolute_project_root_is_persisted_verbatim() {
+    # Absolute roots are NOT pwd -P'd: a symlinked mount must keep following
+    # its link on the hourly leg. Route the root through a symlink so a
+    # resolve-everything regression changes the stored value.
+    local link="$TEST_TEMP_DIR/project-link"
+    command ln -s "$PROJECT_ROOT" "$link"
+    (
+        export PROJECT_ROOT="$link"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    )
+
+    assert_equals "$link" "$(snapshot_project_root)" \
+        "An absolute PROJECT_ROOT is persisted exactly as the operator spelled it"
+}
+
+# ============================================================================
 # Run all tests
 # ============================================================================
 
@@ -138,6 +206,10 @@ run_test_with_setup test_exported_empty_project_root_is_reported "Exported-but-e
 run_test_with_setup test_exported_empty_project_root_exits_zero "Exported-but-empty PROJECT_ROOT still exits 0 (#917)"
 run_test_with_setup test_unset_project_root_emits_no_empty_diagnostic "Unset PROJECT_ROOT does not trip the empty diagnostic (#917)"
 run_test_with_setup test_named_non_repo_emits_no_empty_diagnostic "Named non-repo root does not trip the empty diagnostic (#917)"
+
+run_test_with_setup test_relative_project_root_is_persisted_absolute "Relative PROJECT_ROOT='.' is persisted absolute (#1920)"
+run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
+run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 
 # Generate test report
 generate_report
