@@ -366,8 +366,13 @@ test_submodule_path_with_symlinked_parent_is_refused() {
 
     command rm -rf "$PROJECT_ROOT/libs"
     command ln -s "$TEST_TEMP_DIR/elsewhere" "$PROJECT_ROOT/libs"
-    assert_equals "dir" "$([ -L "$PROJECT_ROOT/libs/vendor" ] && echo link || echo dir)" \
-        "Fixture: the leaf itself must not be a symlink"
+    # Both halves of the shape: the leaf is a real directory (not a symlink,
+    # and not missing), and it physically IS the victim, reached via `libs`.
+    assert_equals "dir" "$([ -d "$PROJECT_ROOT/libs/vendor" ] &&
+        [ ! -L "$PROJECT_ROOT/libs/vendor" ] && echo dir || echo other)" \
+        "Fixture: the leaf itself must be a real directory, not a symlink"
+    assert_equals "$(cd "$VICTIM_REPO" && pwd -P)" "$(cd "$PROJECT_ROOT/libs/vendor" && pwd -P)" \
+        "Fixture: the gitlink path must resolve to the victim through its parent"
 
     local output
     output=$(run_fs_health_stderr insensitive)
