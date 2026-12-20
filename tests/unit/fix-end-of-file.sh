@@ -76,6 +76,7 @@ test_trailing_blank_lines_collapsed() {
     assert_equals "1" "$rc" "trailing blank lines must count as a fix"
     assert_equals "$(printf 'a\nx')" "$(content_of "$d/blanks.txt")" \
         "trailing blank lines must collapse to one newline"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # A clean file listed after a dirty one must not mask the dirty exit code,
@@ -107,6 +108,7 @@ test_mode_preserved() {
     assert_equals "$(printf '#!/bin/sh\nx')" "$(content_of "$d/run.sh")" \
         "the fix must land"
     assert_equals "750" "$(mode_of "$d/run.sh")" "fixing a file must keep its mode"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # A read-only original must not block the temp-file write: a clean one
@@ -242,6 +244,7 @@ test_mktemp_failure_is_one_line() {
     assert_equals "fix-end-of-file: $d/keep.txt: cannot create temp file" "$out" \
         "a mktemp failure must be exactly one line naming the file"
     assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # An unreadable file is an error naming the file, not a silent "binary"
@@ -261,6 +264,7 @@ test_unreadable_file_is_an_error() {
     assert_equals "fix-end-of-file: $d/secret.txt: cannot read file" "$out" \
         "the error must name the unreadable file"
     assert_equals "ax" "$(content_of "$d/secret.txt")" "the file must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # The root-proof variant: grep reporting a read error (status 2) must not
@@ -318,6 +322,7 @@ STUB
     assert_equals "$(printf 'b\nx')" "$(content_of "$d/good.txt")" \
         "the later file's fix must land"
     assert_equals "ax" "$(content_of "$d/bad.txt")" "the failing file must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
 
 # The macOS host has BSD stat, which rejects `-c`. A PATH stub that refuses
@@ -385,7 +390,8 @@ test_non_octal_mode_is_an_error() {
 
 # A per-file subshell killed outright (status 137, so no ERR trap and no
 # die) must still fail the batch with a line naming the file. The awk stub
-# SIGKILLs its parent, which is the hook's per-file subshell.
+# SIGKILLs its parent, which is the hook's per-file subshell. No leftovers
+# check: SIGKILL skips the EXIT trap, so the temp file is stranded by design.
 test_killed_subshell_is_an_error() {
     local d stub rc=0 out
     d=$(new_dir killed)
@@ -419,13 +425,124 @@ test_cmp_error_is_an_error() {
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
+# A name with spaces must reach every command as one argument.
+test_filename_with_spaces() {
+    local d rc=0 out
+    d=$(new_dir spaces)
+    printf 'a' >"$d/my file.txt"
+    out=$(bash "$HOOK" "$d/my file.txt" 2>&1) || rc=$?
+    assert_equals "1" "$rc" "a spaced name must be fixed, exit 1 (output: $out)"
+    assert_equals "Fixed: $d/my file.txt" "$out" "the fix must report the full name"
+    assert_equals "$(printf 'a\nx')" "$(content_of "$d/my file.txt")" "the fix must land"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# Alone, with no dirty file to set the status, a missing path and a
+# directory are skipped: exit 0, no output.
+test_missing_path_and_directory_alone_exit_0() {
+    local d rc=0 out
+    d=$(new_dir skiponly)
+    command mkdir "$d/sub"
+    out=$(bash "$HOOK" "$d/nope.txt" "$d/sub" 2>&1) || rc=$?
+    assert_equals "0" "$rc" "skipped paths alone must exit 0 (output: $out)"
+    assert_equals "" "$out" "skipped paths must produce no output"
+}
+
+# Error wins over fixed whatever the order: a dirty file followed by a
+# failing one must exit 2, not the "fixed" 1. The grep stub fails bad.txt.
+test_fixed_then_error_exits_2() {
+    local d stub rc=0 out
+    d=$(new_dir fixthenerr)
+    stub=$(new_dir fixthenerr-stub)
+    command cat >"$stub/grep" <<STUB
+#!/bin/sh
+case "\$*" in *bad.txt*) exit 2 ;; esac
+exec $(command -v grep) "\$@"
+STUB
+    command chmod +x "$stub/grep"
+    printf 'a' >"$d/dirty.txt"
+    printf 'b' >"$d/bad.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/dirty.txt" "$d/bad.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "fixed-then-error must exit 2, not 1 (output: $out)"
+    assert_equals "$(printf 'Fixed: %s\nfix-end-of-file: %s: cannot read file (grep status 2)' "$d/dirty.txt" "$d/bad.txt")" \
+        "$out" "both the fix and the error must be reported, in order"
+    assert_equals "$(printf 'a\nx')" "$(content_of "$d/dirty.txt")" "the dirty file's fix must land"
+    assert_equals "bx" "$(content_of "$d/bad.txt")" "the failing file must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# awk fails after mktemp has created the temp file: exit 2 naming the file,
+# original untouched, and the EXIT trap must remove the half-made temp file.
+test_awk_failure_is_an_error() {
+    local d stub rc=0 out first want
+    d=$(new_dir awkerr)
+    stub=$(new_dir awkerr-stub)
+    printf '#!/bin/sh\nexit 1\n' >"$stub/awk"
+    command chmod +x "$stub/awk"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "an awk failure must exit 2, not the \"fixed\" 1 (output: $out)"
+    # $BASH_COMMAND carries the whole multi-line awk program; pin only the
+    # stable prefix of line one, so editing the program can't break the test.
+    want="fix-end-of-file: $d/keep.txt: command failed: command awk "
+    first=$(printf '%s\n' "$out" | command head -n 1)
+    assert_equals "$want" "${first:0:${#want}}" \
+        "the error must name the file and the failing command"
+    assert_not_contains "$out" "Fixed:" "an awk failure must not report a fix"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "the temp file must be removed on failure"
+}
+
+# An empty file is skipped before any work, so a logging grep stub must see
+# only the non-empty file. Logging mktemp would not discriminate: without
+# the `-s` skip, `grep -Iq ''` finds no line in an empty file and takes the
+# binary skip before mktemp. Nor can test_mixed_batch, since the output is
+# empty either way.
+test_empty_file_skipped_before_grep() {
+    local d stub rc=0
+    d=$(new_dir emptyskip)
+    stub=$(new_dir emptyskip-stub)
+    command cat >"$stub/grep" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >>"$stub/calls"
+exec $(command -v grep) "\$@"
+STUB
+    command chmod +x "$stub/grep"
+    : >"$d/empty.txt"
+    printf 'a\n' >"$d/clean.txt"
+    command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/empty.txt" "$d/clean.txt" \
+        >/dev/null 2>&1 || rc=$?
+    assert_equals "0" "$rc" "an empty and a clean file must exit 0"
+    assert_equals "-Iq  $d/clean.txt" "$(command cat "$stub/calls" 2>/dev/null)" \
+        "grep must run for the clean file only, never the empty one"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# Line numbers of non-comment lines in $1 that hardcode a tool path:
+# /bin, /sbin, /usr/bin, /usr/sbin, /usr/local/{s,}bin or /opt/homebrew.
+hardcoded_paths() {
+    command grep -nE '(^|[^[:alnum:]_])(/(usr/(local/)?)?s?bin/[a-z]+|/opt/homebrew/)' "$1" |
+        command grep -vE '^[0-9]+:[[:space:]]*#' | command cut -d: -f1 |
+        command tr '\n' ' ' || true
+}
+
 # The root cause: absolute coreutils paths that don't exist on macOS.
 test_no_hardcoded_coreutils_paths() {
-    local hits
-    hits=$(command grep -nE '(^|[^[:alnum:]_])/(usr/)?bin/[a-z]+' "$HOOK" |
-        command grep -vE '^[0-9]+:[[:space:]]*#' || true)
-    assert_equals "" "$hits" \
-        "hook must not hardcode /usr/bin or /bin paths — macOS lacks /usr/bin/rm (#1879)"
+    assert_equals "" "$(hardcoded_paths "$HOOK")" \
+        "hook must not hardcode tool paths — macOS lacks /usr/bin/rm (#1879)"
+}
+
+# The scan must catch every prefix it claims to: one hardcoded call per
+# prefix, each flagged, while comments and \`command\` calls are not.
+test_hardcoded_path_scan_catches_all_prefixes() {
+    local d
+    d=$(new_dir regex)
+    printf '%s\n' '#!/usr/bin/env bash' '# /usr/bin/rm in a comment is fine' \
+        '/bin/rm -f x' '/sbin/ip a' '/usr/bin/mv a b' '/usr/sbin/chown a b' \
+        '/usr/local/bin/gawk 1' '/usr/local/sbin/foo' 'x=$(/opt/homebrew/bin/gstat x)' \
+        'command rm -f x' >"$d/hook.sh"
+    assert_equals "3 4 5 6 7 8 9 " "$(hardcoded_paths "$d/hook.sh")" \
+        "lines 3-9 (one per prefix) must be flagged, and only those"
 }
 
 run_test test_clean_file_passes_untouched "clean file exits 0, unchanged, no temp file"
@@ -450,6 +567,12 @@ run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps origin
 run_test test_non_octal_mode_is_an_error "non-octal stat output exits 2 with one line"
 run_test test_killed_subshell_is_an_error "killed per-file subshell exits 2, names the file"
 run_test test_cmp_error_is_an_error "cmp error exits 2, keeps original"
+run_test test_filename_with_spaces "filename with spaces is fixed"
+run_test test_missing_path_and_directory_alone_exit_0 "missing path and directory alone exit 0"
+run_test test_fixed_then_error_exits_2 "dirty file then failing file exits 2"
+run_test test_awk_failure_is_an_error "awk failure exits 2, removes temp file"
+run_test test_empty_file_skipped_before_grep "empty file is skipped before grep"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
+run_test test_hardcoded_path_scan_catches_all_prefixes "hardcoded-path scan catches every prefix"
 
 generate_report
