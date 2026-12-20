@@ -10,8 +10,9 @@
 #
 # Sandbox: the bashrc is copied to scratch with its two absolute paths
 # rewritten — the cache (/dev/shm/op-secrets-cache → scratch) and op-usable.sh
-# (/opt/container-runtime → this repo). The live /dev/shm cache is never read
-# or written. Only OP_*_REF is exercised: OP_*_FILE_REF writes to /dev/shm.
+# (/opt/container-runtime → this repo), plus the FILE_REF files and the
+# op-fetch scratch dir (/dev/shm → scratch). The live /dev/shm cache is never
+# read or written.
 
 set -euo pipefail
 
@@ -19,72 +20,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../framework.sh"
 init_test_framework
 test_suite "op-cli bashrc op gating (behavioural)"
 
-BASHRC_SRC="$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh"
-OP_USABLE_SRC="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh"
-OP_SECRETS_LIB_SRC="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
-
-setup() {
-    TEST_TEMP_DIR="$TEST_SCRATCH_BASE/op-cli-bashrc-$$-$RANDOM"
-    command mkdir -p "$TEST_TEMP_DIR/bin" "$TEST_TEMP_DIR/whoami-cache"
-    CACHE_FILE="$TEST_TEMP_DIR/op-secrets-cache"
-    BASHRC="$TEST_TEMP_DIR/op-cli.sh"
-    : >"$TEST_TEMP_DIR/op.calls"
-}
-
-teardown() {
-    command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
-}
-
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
-# Copy the bashrc to scratch with its absolute paths sandboxed. Fails (and
-# prints why) if either rewrite matched nothing — a renamed line must not
-# silently fall through to the live /dev/shm cache.
-_sandbox_bashrc() {
-    command sed \
-        -e "s|^_OP_SECRETS_CACHE=\"/dev/shm/op-secrets-cache\"\$|_OP_SECRETS_CACHE=\"$CACHE_FILE\"|" \
-        -e "s|/opt/container-runtime/lib/op-usable.sh|$OP_USABLE_SRC|g" \
-        -e "s|/opt/container-runtime/lib/op-secrets-cache.sh|$OP_SECRETS_LIB_SRC|g" \
-        -e "s|/dev/shm/\${_file_name}|$TEST_TEMP_DIR/\${_file_name}|g" \
-        "$BASHRC_SRC" >"$BASHRC"
-    if ! command grep -qF "_OP_SECRETS_CACHE=\"$CACHE_FILE\"" "$BASHRC"; then
-        echo "sandbox: cache-path rewrite matched nothing"
-        return 1
-    fi
-    if command grep -qF "/opt/container-runtime" "$BASHRC" ||
-        ! command grep -qF ". $OP_USABLE_SRC" "$BASHRC"; then
-        echo "sandbox: op-usable.sh rewrite did not apply"
-        return 1
-    fi
-    if ! command grep -qF ". $OP_SECRETS_LIB_SRC" "$BASHRC"; then
-        echo "sandbox: op-secrets-cache.sh rewrite did not apply"
-        return 1
-    fi
-    if ! command grep -qF "$TEST_TEMP_DIR/\${_file_name}" "$BASHRC"; then
-        echo "sandbox: FILE_REF path rewrite did not apply"
-        return 1
-    fi
-    if command grep -qF "/dev/shm/op-secrets-cache" "$BASHRC"; then
-        echo "sandbox: live cache path still referenced"
-        return 1
-    fi
-}
-
-# Stub op: records every call; `whoami` exits $1; `read <ref>` prints secret:<ref>.
-_stub_op() {
-    {
-        printf '#!/bin/bash\n'
-        printf 'echo "$*" >>"%s/op.calls"\n' "$TEST_TEMP_DIR"
-        printf '[ "$1" = whoami ] && exit %s\n' "$1"
-        printf '[ "$1" = read ] && { printf "secret:%%s" "$2"; exit 0; }\n'
-        printf 'exit 0\n'
-    } >"$TEST_TEMP_DIR/bin/op"
-    command chmod +x "$TEST_TEMP_DIR/bin/op"
-}
+# Shared sandbox (#1917): BASHRC_SRC & co., setup/teardown,
+# run_test_with_setup, _sandbox_bashrc, _stub_op, _reset_run, _mutant.
+# shellcheck source=tests/lib/op-cli-bashrc-fixtures.sh
+source "$PROJECT_ROOT/tests/lib/op-cli-bashrc-fixtures.sh"
 
 _seed_cache() {
     {
@@ -125,30 +64,6 @@ _verdict() {
         cache=absent
     fi
     printf 'whoami=%s read=%s token=%s cache=%s' "$whoami" "$reads" "$token" "$cache"
-}
-
-# Reset per-run observable state so the same case can re-run on a mutant.
-_reset_run() {
-    : >"$TEST_TEMP_DIR/op.calls"
-    command rm -rf "$CACHE_FILE" "$TEST_TEMP_DIR/whoami-cache"
-    command mkdir -p "$TEST_TEMP_DIR/whoami-cache"
-}
-
-# Write a mutated copy of the sandboxed bashrc ($2 = sed script) to $1 and
-# fail if the mutation changed nothing (a stale anchor would make the
-# mutation check pass vacuously).
-_mutant() {
-    local out="$1" script="$2"
-    command sed -e "$script" "$BASHRC" >"$out"
-    if command cmp -s "$BASHRC" "$out"; then
-        echo "mutation did not apply: $script"
-        return 1
-    fi
-    # A mutant that no longer parses would "differ" for the wrong reason.
-    if ! bash -n "$out" 2>/dev/null; then
-        echo "mutation broke syntax: $script"
-        return 1
-    fi
 }
 
 # ----------------------------------------------------------------------------
@@ -423,137 +338,6 @@ test_cache_miss_resolves_without_exporting() {
         "Mutant (no subshell) is caught: secret exported into the shell"
 }
 
-# #1903: run $1 in a clean interactive bash under `umask 022` with a no-op
-# `chmod` first on PATH (so a post-hoc chmod cannot mask a wide creation mode),
-# resolving one OP_*_REF and one OP_*_FILE_REF. Prints the resulting modes and
-# the count of leftover temp files.
-_case_modes_umask022() {
-    _reset_run
-    command rm -f "$TEST_TEMP_DIR/gcp-creds.json"
-    printf '#!/bin/sh\nexit 0\n' >"$TEST_TEMP_DIR/bin/chmod"
-    command chmod +x "$TEST_TEMP_DIR/bin/chmod"
-    command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
-        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-        OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
-        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
-        OP_SERVICE_ACCOUNT_TOKEN=sa-token \
-        OP_GITHUB_TOKEN_REF="op://Dev/GitHub/token" \
-        OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
-        bash --norc --noprofile -i -c 'umask 022; . "$1"' _ "$1" \
-        </dev/null >/dev/null 2>&1 || true
-    command rm -f "$TEST_TEMP_DIR/bin/chmod"
-    local cache fileref left
-    cache=$(command stat -c '%a' "$CACHE_FILE" 2>/dev/null || echo absent)
-    fileref=$(command stat -c '%a' "$TEST_TEMP_DIR/gcp-creds.json" 2>/dev/null || echo absent)
-    left=$(command find "$TEST_TEMP_DIR" -maxdepth 1 \( -name 'op-secrets-cache.*' \
-        -o -name 'gcp-creds.json.*' \) | command wc -l | command tr -d ' ')
-    printf 'cache=%s fileref=%s leftovers=%s' "$cache" "$fileref" "$left"
-}
-
-test_secret_files_0600_from_creation() {
-    _sandbox_bashrc >/dev/null || {
-        assert_equals "" "sandbox failed" "sandbox"
-        return
-    }
-    _stub_op 0
-    assert_equals "cache=600 fileref=600 leftovers=0" \
-        "$(_case_modes_umask022 "$BASHRC")" \
-        "umask 022 + no chmod: cache and FILE_REF file are created 0600"
-    assert_file_contains "$TEST_TEMP_DIR/gcp-creds.json" \
-        "secret:op://Dev/GCP/creds.json" "FILE_REF file holds the secret"
-
-    # Mutation: the pre-#1903 predictable-name `>` writes (mode from umask).
-    local m="$TEST_TEMP_DIR/mutant.sh" err
-    err=$(_mutant "$m" 's|mktemp "${_OP_SECRETS_CACHE}.XXXXXX" 2>/dev/null|printf %s "${_OP_SECRETS_CACHE}.tmp.$$"|; s|mktemp "${_file_path}.XXXXXX" 2>/dev/null|printf %s "${_file_path}.tmp.$$"|') ||
-        {
-            assert_equals "" "$err" "mutation applies"
-            return
-        }
-    assert_equals "cache=644 fileref=644 leftovers=0" \
-        "$(_case_modes_umask022 "$m")" \
-        "Mutant (umask-mode temp write) is caught: files created 0644"
-}
-
-test_file_ref_planted_symlink_not_followed() {
-    _sandbox_bashrc >/dev/null || {
-        assert_equals "" "sandbox failed" "sandbox"
-        return
-    }
-    _stub_op 0
-    local victim="$TEST_TEMP_DIR/victim" link="$TEST_TEMP_DIR/gcp-creds.json"
-    _plant() {
-        command rm -f "$link"
-        : >"$victim"
-        command ln -s "$victim" "$link"
-        command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
-            PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-            OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
-            CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
-            OP_SERVICE_ACCOUNT_TOKEN=sa-token \
-            OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
-            bash --norc --noprofile -i -c '. "$1"' _ "$1" \
-            </dev/null >/dev/null 2>&1 || true
-        if [ -L "$link" ]; then echo link; else echo "regular:$(command wc -c <"$victim" | command tr -d ' ')"; fi
-    }
-    _reset_run
-    assert_equals "regular:0" "$(_plant "$BASHRC")" \
-        "Planted symlink replaced by a regular file; target never receives the secret"
-
-    # Mutation: write through the final path (the pre-#1903 `cat >"$_file_path"`).
-    local m="$TEST_TEMP_DIR/mutant.sh" err
-    err=$(_mutant "$m" 's|mv -fT "$_file_tmp" "$_file_path"|command cat "$_file_tmp" >"$_file_path"|') ||
-        {
-            assert_equals "" "$err" "mutation applies"
-            return
-        }
-    _reset_run
-    _plant "$m" >/dev/null
-    assert_file_contains "$victim" "secret:op://Dev/GCP/creds.json" \
-        "Mutant (write through final path) is caught: secret lands in symlink target"
-}
-
-# A directory planted at the FILE_REF path must make the write fail closed:
-# nothing moved inside it, and the path never recorded in the cache.
-test_file_ref_planted_directory_refused() {
-    _sandbox_bashrc >/dev/null || {
-        assert_equals "" "sandbox failed" "sandbox"
-        return
-    }
-    _stub_op 0
-    local dir="$TEST_TEMP_DIR/gcp-creds.json"
-    _plant_dir() {
-        _reset_run
-        command rm -rf "$dir"
-        command mkdir "$dir"
-        command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
-            PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-            OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
-            CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
-            OP_SERVICE_ACCOUNT_TOKEN=sa-token \
-            OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
-            bash --norc --noprofile -i -c '. "$1"' _ "$1" \
-            </dev/null >/dev/null 2>&1 || true
-        local inside exported=no left
-        inside=$(command find "$dir" -type f | command wc -l | command tr -d ' ')
-        command grep -q '^export GCP_CREDS=' "$CACHE_FILE" 2>/dev/null && exported=yes
-        left=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'gcp-creds.json.*' |
-            command wc -l | command tr -d ' ')
-        printf 'secret-inside=%s exported=%s leftovers=%s' "$inside" "$exported" "$left"
-    }
-    assert_equals "secret-inside=0 exported=no leftovers=0" "$(_plant_dir "$BASHRC")" \
-        "Planted directory: rename refused, nothing moved inside, path not cached"
-
-    # Mutation: drop -T (plain mv -f moves the temp into the directory).
-    local m="$TEST_TEMP_DIR/mutant.sh" err
-    err=$(_mutant "$m" 's|mv -fT "$_file_tmp"|mv -f "$_file_tmp"|') ||
-        {
-            assert_equals "" "$err" "mutation applies"
-            return
-        }
-    assert_equals "secret-inside=1 exported=yes leftovers=0" "$(_plant_dir "$m")" \
-        "Mutant (mv without -T) is caught: secret moved into the planted directory"
-}
-
 run_test_with_setup test_sandbox_rewrites_apply "Sandbox rewrites the cache + op-usable.sh paths"
 run_test_with_setup test_cache_hit_never_probes_op "Cache hit → op whoami never called (mutation-checked)"
 run_test_with_setup test_no_token_whoami_ok_resolves_and_caches "No token + whoami ok → secrets resolve, cache written (mutation-checked)"
@@ -563,8 +347,5 @@ run_test_with_setup test_token_fast_path_without_op_usable "No op-usable.sh: tok
 run_test_with_setup test_foreign_cache_not_sourced "Cache not owned by the user → not sourced (mutation-checked)"
 run_test_with_setup test_cache_hit_exports_only_non_secrets "Cache hit → only non-secret entries exported (#1870, mutation-checked)"
 run_test_with_setup test_cache_miss_resolves_without_exporting "Cache miss → secrets resolved into cache, not the shell (#1870, mutation-checked)"
-run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
-run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
-run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
 
 generate_report

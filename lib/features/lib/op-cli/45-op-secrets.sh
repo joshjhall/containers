@@ -139,25 +139,42 @@ _op_read_with_backoff() {
     local max_attempts="${OP_READ_MAX_ATTEMPTS:-3}"
     local delay="${OP_READ_RETRY_DELAY:-1}"
     local attempt=0
-    local stderr_file
+    # op and the backoff sleep run in the background and are waited on: bash
+    # defers a trapped signal until a foreground child exits, but `wait` is
+    # interruptible, so the fetch job's INT/TERM trap fires at once and can
+    # kill $_op_pid instead of blocking on a slow `op read` (#1917).
+    local stderr_file _op_pid="" _op_rc
     stderr_file=$(mktemp /dev/shm/op-stderr.XXXXXX 2>/dev/null) ||
         stderr_file=$(mktemp 2>/dev/null) ||
         stderr_file=""
     if [ -z "$stderr_file" ]; then
         # No tmpfile available — we can't inspect stderr to detect throttling,
         # so do a single attempt with no retry.
-        op read "$ref" 2>/dev/null
-        return $?
+        op read "$ref" 2>/dev/null &
+        _op_pid=$!
+        wait "$_op_pid"
+        _op_rc=$?
+        _op_pid=""
+        return "$_op_rc"
     fi
     while [ "$attempt" -lt "$max_attempts" ]; do
-        if op read "$ref" 2>"$stderr_file"; then
+        op read "$ref" 2>"$stderr_file" &
+        _op_pid=$!
+        wait "$_op_pid"
+        _op_rc=$?
+        _op_pid="" # reaped: the trap must not signal a recycled PID
+        if [ "$_op_rc" -eq 0 ]; then
             command rm -f "$stderr_file"
+            stderr_file=""
             return 0
         fi
         if command grep -iqE 'rate.?limit|too many|429|throttl' "$stderr_file" 2>/dev/null; then
             attempt=$((attempt + 1))
             if [ "$attempt" -lt "$max_attempts" ]; then
-                command sleep "$delay" 2>/dev/null
+                command sleep "$delay" 2>/dev/null &
+                _op_pid=$!
+                wait "$_op_pid"
+                _op_pid=""
                 delay=$((delay * 2))
                 : >"$stderr_file"
                 continue
@@ -166,6 +183,7 @@ _op_read_with_backoff() {
         break
     done
     command rm -f "$stderr_file"
+    stderr_file=""
     return 1
 }
 
@@ -197,20 +215,39 @@ _op_read_cached() {
     if _op_read_with_backoff "$ref" >"$tmp" && [ -s "$tmp" ]; then
         chmod 600 "$tmp" 2>/dev/null || true
         if mv -f "$tmp" "$cache_file" 2>/dev/null; then
+            tmp=""
             command cat "$cache_file"
         else
             command cat "$tmp"
             command rm -f "$tmp"
+            tmp=""
         fi
         return 0
     fi
     command rm -f "$tmp"
+    tmp=""
     return 1
 }
 
 # Shim: fetch via cache and write to a target file. Backgroundable with `&`
 # (bash functions inherit into backgrounded subshells).
+# Background subshells reset the parent's traps, so each fetch job installs its
+# own: on INT/TERM it stops its in-flight `op read`/sleep ($_op_pid) and removes
+# the secret-bearing temps it owns — the cache `tmp` from _op_read_cached and
+# the `stderr_file` from _op_read_with_backoff, both visible here through bash's
+# dynamic scoping and cleared once handed off — before dying (#1917).
+_op_fetch_cleanup() {
+    if [ -n "${_op_pid:-}" ]; then
+        # Reap it too, so the parent's wait on this job covers op itself.
+        kill -TERM "$_op_pid" 2>/dev/null
+        wait "$_op_pid" 2>/dev/null
+    fi
+    [ -n "${tmp:-}" ] && command rm -f "$tmp"
+    [ -n "${stderr_file:-}" ] && command rm -f "$stderr_file"
+}
 _fetch_to_file() {
+    trap '_op_fetch_cleanup; exit 130' INT
+    trap '_op_fetch_cleanup; exit 143' TERM
     _op_read_cached "$1" >"$2"
 }
 
@@ -235,6 +272,32 @@ _launch_fetch() {
 # Each op read runs as a background job; we wait for all to finish, then
 # read results back. This turns N sequential network round-trips into one
 # parallel batch (~0.8s total instead of N × 0.8s).
+
+# A signal between a secret temp's mktemp and its rename would otherwise
+# strand a 0600 secret under a random name in /dev/shm until restart (#1917).
+# Remove every in-flight secret temp, then die with the conventional status.
+# Installed before the first mktemp. A signal landing inside a mktemp
+# substitution can still fire before its variable is assigned; that strands at
+# most an empty 0600 file or dir, since content is only written afterwards.
+# Background fetch subshells reset these traps, so only this shell runs them.
+_op_tmp_dir="" _file_tmp="" _cache_tmp=""
+# The fetch jobs are stopped and reaped before their output dir is removed, so
+# none can still be writing into it, or keep calling op, after the exit. The
+# handlers exit 130/143 rather than re-raising the signal.
+_op_cleanup_inflight() {
+    local _jobs
+    _jobs=$(jobs -p)
+    if [ -n "$_jobs" ]; then
+        # shellcheck disable=SC2086 # one pid per word
+        kill -TERM $_jobs 2>/dev/null
+        wait 2>/dev/null
+    fi
+    [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+    [ -n "${_cache_tmp:-}" ] && command rm -f "$_cache_tmp"
+    [ -n "${_op_tmp_dir:-}" ] && command rm -rf "$_op_tmp_dir"
+}
+trap '_op_cleanup_inflight; exit 130' INT
+trap '_op_cleanup_inflight; exit 143' TERM
 
 _op_tmp_dir=$(mktemp -d /dev/shm/op-fetch.XXXXXX)
 chmod 700 "$_op_tmp_dir"
@@ -307,13 +370,18 @@ for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
         # renames over the final path; -T (no-target-directory) replaces a
         # planted symlink — even one to a directory — instead of following it,
         # and fails on a planted directory rather than moving the secret into
-        # it. Export the path only once it holds our content (#1903).
+        # it. Export the path only once it holds our content (#1903). -T is
+        # GNU coreutils; lib/features/op-cli.sh fails the build without it.
+        # On failure warn with the name and path only — never the value (#1917).
+        _file_tmp=""
         if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
             command cat "$_result_file" >"$_file_tmp" &&
             mv -fT "$_file_tmp" "$_file_path"; then
             export "${_target_var}=${_file_path}"
         else
             [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+            printf 'op-secrets: could not write %s to %s; not exported\n' \
+                "$_target_var" "$_file_path" >&2
         fi
         _file_tmp=""
     fi
@@ -339,9 +407,14 @@ rm -rf "$_op_tmp_dir"
 
 # Write secrets cache for interactive shells
 # mktemp creates the temp 0600 with an unpredictable name (#1903): no umask
-# window, no guessable path in world-writable /dev/shm. Skip the write if it fails.
+# window, no guessable path in world-writable /dev/shm. If any step fails, the
+# temp is removed, the old cache (if any) is left alone, and a warning names
+# the path (#1917).
 _cache_file="/dev/shm/op-secrets-cache"
-if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
+if ! _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
+    _cache_tmp=""
+    printf 'op-secrets: could not create a temp for %s; cache not written\n' "$_cache_file" >&2
+else
     {
         for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
             _target_var="${_ref_var#OP_}"
@@ -359,9 +432,13 @@ if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
         done
         printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-Devcontainer}"
         printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-devcontainer@localhost}"
-    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_cache_file" ||
+    } >"$_cache_tmp" && mv -fT "$_cache_tmp" "$_cache_file" || {
         command rm -f "$_cache_tmp"
+        printf 'op-secrets: could not write %s; cache not written\n' "$_cache_file" >&2
+    }
+    _cache_tmp=""
 fi
+trap - INT TERM
 unset _cache_file _cache_tmp _file_tmp
 
 # Restore xtrace state
@@ -369,7 +446,8 @@ if [ "$_xtrace_was_on" = true ]; then set -x; fi
 unset _xtrace_was_on
 
 # Clean up helper scaffolding
-unset -f _op_read_with_backoff _op_read_cached _fetch_to_file _launch_fetch 2>/dev/null
+unset -f _op_read_with_backoff _op_read_cached _fetch_to_file _launch_fetch \
+    _op_cleanup_inflight _op_fetch_cleanup 2>/dev/null
 unset _op_secret_cache_dir
 
 exit 0

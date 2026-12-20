@@ -184,6 +184,21 @@ log_command "Creating container startup directory" \
 install -m 755 /tmp/build-scripts/features/lib/op-cli/45-op-secrets.sh \
     /etc/container/startup/45-op-secrets.sh
 
+# The secret writes in 45-op-secrets.sh and the bashrc rename their 0600 temp
+# into place with `mv -fT` (#1903). Without -T (no-target-directory) every
+# secret write would fail closed at runtime, so refuse the build instead (#1917).
+# GNU coreutils has it; check before adding op-cli to a non-GNU image.
+_mv_probe_dir=$(mktemp -d)
+: >"${_mv_probe_dir}/src"
+if ! mv -fT "${_mv_probe_dir}/src" "${_mv_probe_dir}/dst" 2>/dev/null ||
+    [ ! -f "${_mv_probe_dir}/dst" ]; then
+    rm -rf "$_mv_probe_dir"
+    log_error "mv does not support -T; the 1Password secret writes require it (GNU coreutils)"
+    exit 1
+fi
+rm -rf "$_mv_probe_dir"
+unset _mv_probe_dir
+
 # ============================================================================
 # Verification Script
 # ============================================================================
