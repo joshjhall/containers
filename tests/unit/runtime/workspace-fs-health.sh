@@ -767,24 +767,48 @@ test_unopenable_git_dir_report_keeps_at_cap_reason_whole() {
 
 test_unopenable_git_dir_report_neutralizes_bidi_in_reason() {
     # [[:cntrl:]] does not match the Unicode bidi controls, so U+202E in a
-    # planted path could visually reorder the log line (issue #1932). Every
-    # listed control must come back as '?', under a C locale as well as UTF-8:
-    # the runtime's locale is whatever the container was started with.
+    # planted path could visually reorder the log line (issue #1932), and under
+    # a C locale it does not match the UTF-8 C1 controls (CSI U+009B, NEL
+    # U+0085) either. Every listed control must come back as '?', under C as
+    # well as UTF-8: the runtime's locale is whatever the container started with.
     local ws="$TEST_TEMP_DIR/ws-unopenable-bidi"
     local stub="$TEST_TEMP_DIR/bidi-git-stub"
     local reason_file="$TEST_TEMP_DIR/bidi-reason"
-    # U+202E first (the issue's case), then U+061C, U+200E-F, U+202A-D, U+2066-9.
-    command printf 'fatal: a\xe2\x80\xaeb|\xd8\x9c|\xe2\x80\x8e\xe2\x80\x8f|\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad|\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9|end\n' >"$reason_file"
+    # Groups: U+202E (the issue's case) | U+061C | U+200E-F | U+202A-D |
+    # U+2066-9 | U+200B-D | U+2028-9 | U+2060 | U+FEFF | U+0080, U+0085,
+    # U+009B, U+009F.
+    command printf 'fatal: a\xe2\x80\xaeb|\xd8\x9c|\xe2\x80\x8e\xe2\x80\x8f|\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad|\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9|\xe2\x80\x8b\xe2\x80\x8c\xe2\x80\x8d|\xe2\x80\xa8\xe2\x80\xa9|\xe2\x81\xa0|\xef\xbb\xbf|\xc2\x80\xc2\x85\xc2\x9b\xc2\x9f|end\n' >"$reason_file"
     make_reason_file_git_stub "$stub" "$reason_file"
     make_repo "$ws/victim"
 
     local loc output
     for loc in C C.UTF-8; do
         output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
-        assert_equals "fatal: a?b|?|??|????|????|end" "$(relayed_git_reason "$output")" \
-            "Every bidi control in git's reason should be relayed as '?' (LC_ALL=$loc)"
-        assert_equals "0" "$(command printf '%s' "$output" | LC_ALL=C command grep -c $'\xe2\x80[\x8e\x8f\xaa-\xae]\|\xe2\x81[\xa6-\xa9]\|\xd8\x9c' || true)" \
-            "No raw bidi control byte sequence may reach the log (LC_ALL=$loc)"
+        assert_equals "fatal: a?b|?|??|????|????|???|??|?|?|????|end" "$(relayed_git_reason "$output")" \
+            "Every bidi, format and C1 control in git's reason should be relayed as '?' (LC_ALL=$loc)"
+        assert_equals "0" "$(command printf '%s' "$output" | LC_ALL=C command grep -c $'\xc2[\x80-\x9f]\\|\xe2\x80[\x8b-\x8f\xa8-\xae]\\|\xe2\x81[\xa0\xa6-\xa9]\\|\xef\xbb\xbf\\|\xd8\x9c' || true)" \
+            "No raw control byte sequence may reach the log (LC_ALL=$loc)"
+    done
+}
+
+test_unopenable_git_dir_report_caps_after_neutralizing() {
+    # A control straddling the cap: under C the cap counts bytes, so capping
+    # BEFORE neutralizing would cut U+202E's three bytes apart and leave a
+    # fragment. Neutralized first, it is one '?' that lands exactly at 300.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-straddle"
+    local stub="$TEST_TEMP_DIR/straddle-git-stub"
+    local reason_file="$TEST_TEMP_DIR/straddle-reason"
+    local head
+    head="fatal: $(command printf 'C%.0s' $(command seq 292))"
+    command printf '%s\xe2\x80\xaeTAIL\n' "$head" >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local loc output
+    for loc in C C.UTF-8; do
+        output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+        assert_equals "${head}?…" "$(relayed_git_reason "$output")" \
+            "A control straddling the cap should be neutralized, then the reason cut at 300 (LC_ALL=$loc)"
     done
 }
 
@@ -2006,6 +2030,7 @@ run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The u
 run_test_with_setup test_unopenable_git_dir_report_caps_git_reason "The unopenable report caps git's reason"
 run_test_with_setup test_unopenable_git_dir_report_keeps_at_cap_reason_whole "The unopenable report keeps an at-cap reason whole"
 run_test_with_setup test_unopenable_git_dir_report_neutralizes_bidi_in_reason "The unopenable report neutralizes bidi controls"
+run_test_with_setup test_unopenable_git_dir_report_caps_after_neutralizing "The unopenable report caps after neutralizing"
 run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
 run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"

@@ -1157,13 +1157,24 @@ entry_git_dir_is_trusted() {
         # visually reorder the rest of the line in a terminal. They are spelled
         # as their UTF-8 bytes, not $'\u…': that escape only encodes under a
         # UTF-8 locale, while a byte pattern matches under C and UTF-8 alike.
-        # U+061C, U+200E-U+200F, U+202A-U+202E, U+2066-U+2069.
-        local rev_bidi
-        for rev_bidi in $'\xd8\x9c' \
-            $'\xe2\x80\x8e' $'\xe2\x80\x8f' \
-            $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae' \
-            $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' $'\xe2\x81\xa9'; do
-            rev_err="${rev_err//"$rev_bidi"/?}"
+        # Bidi: U+061C, U+200E-U+200F, U+202A-U+202E, U+2066-U+2069. Invisible
+        # or line-breaking format: U+200B-U+200D, U+2028-U+2029, U+2060, U+FEFF.
+        local rev_fmt rev_i rev_hex
+        local -a rev_fmts=($'\xd8\x9c'
+            $'\xe2\x80\x8b' $'\xe2\x80\x8c' $'\xe2\x80\x8d' $'\xe2\x80\x8e' $'\xe2\x80\x8f'
+            $'\xe2\x80\xa8' $'\xe2\x80\xa9'
+            $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae'
+            $'\xe2\x81\xa0' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' $'\xe2\x81\xa9'
+            $'\xef\xbb\xbf')
+        # The C1 controls U+0080-U+009F (CSI, OSC, NEL…) are [[:cntrl:]] only
+        # under a UTF-8 locale; under C their UTF-8 pairs are two plain bytes.
+        for ((rev_i = 0x80; rev_i <= 0x9f; rev_i++)); do
+            command printf -v rev_hex '%x' "$rev_i"
+            command printf -v rev_fmt '%b' "\\xc2\\x$rev_hex"
+            rev_fmts+=("$rev_fmt")
+        done
+        for rev_fmt in "${rev_fmts[@]}"; do
+            rev_err="${rev_err//"$rev_fmt"/?}"
         done
         # Capped AFTER neutralizing, so a cut can never split a control
         # character before it was replaced: the pointer is attacker-writable,
