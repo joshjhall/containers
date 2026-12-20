@@ -352,6 +352,23 @@ test_unreadable_mode_is_an_error() {
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
+# stat exiting 0 with non-octal output (GNU `stat -f` prints a filesystem
+# status block) must be rejected before it reaches chmod (#1896).
+test_non_octal_mode_is_an_error() {
+    local d stub rc=0 out
+    d=$(new_dir badmode)
+    stub=$(new_dir badmode-stub)
+    printf '#!/bin/sh\nprintf "  File: x\\n    ID: 0 Namelen: 255\\n"\n' >"$stub/stat"
+    command chmod +x "$stub/stat"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "a non-octal mode must exit 2"
+    assert_equals "fix-end-of-file: $d/keep.txt: cannot read file mode" "$out" \
+        "a non-octal mode must be one clear line, not chmod's error"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
+}
+
 # A cmp error (status 2) is not "differs": the hook must exit 2 and leave
 # the original alone rather than overwrite it and report a fix.
 test_cmp_error_is_an_error() {
@@ -396,6 +413,7 @@ run_test test_option_like_filenames "-x.txt and a=b.txt are processed as files"
 run_test test_error_names_file_and_batch_continues "error names file, batch continues, exit 2"
 run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
 run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps original"
+run_test test_non_octal_mode_is_an_error "non-octal stat output exits 2 with one line"
 run_test test_cmp_error_is_an_error "cmp error exits 2, keeps original"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
