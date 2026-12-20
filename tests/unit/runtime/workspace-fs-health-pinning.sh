@@ -226,6 +226,8 @@ test_pointer_swapped_before_ls_files_cannot_redirect_enumeration() {
         run_fs_health_workspace "$ws" sensitive)
 
     assert_file_exists "$SWAP_MARKER" "The swap must have fired before the enumeration"
+    assert_contains "$(command cat "$ws/wt/.git")" "gitdir: $VICTIM_REPO/.git" \
+        "Fixture: the swap must actually have repointed the worktree at the victim"
     assert_not_contains "$output" "VICTIM.md" \
         "A pointer swapped before ls-files must not redirect the symlink refresh"
     assert_not_contains "$output" "vendor" \
@@ -245,6 +247,8 @@ test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect() {
     git -C "$VICTIM_REPO" add -A >/dev/null 2>&1
     git -C "$VICTIM_REPO" commit -qm "victim link" >/dev/null 2>&1
     git -C "$PROJECT_ROOT" init -q --separate-git-dir "$TEST_TEMP_DIR/sep-git-ls" >/dev/null 2>&1
+    assert_equals "file" "$([ -f "$PROJECT_ROOT/.git" ] && echo file || echo other)" \
+        "Fixture: the root's .git must be a pointer file"
     command ln -s f.txt "$PROJECT_ROOT/AGENTS.md"
     echo "content" >"$PROJECT_ROOT/f.txt"
     git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
@@ -260,7 +264,12 @@ test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect() {
     output=$(FS_HEALTH_STAT="$(stale_stat_stub 'AGENTS.md|VICTIM.md')" \
         run_fs_health_stderr sensitive)
 
+    # The marker is written before the action runs and its exit status is
+    # ignored, so it proves only that the swap was attempted. The pointer's
+    # content proves it landed.
     assert_file_exists "$SWAP_MARKER" "The swap must have fired before the enumeration"
+    assert_contains "$(command cat "$PROJECT_ROOT/.git")" "gitdir: $VICTIM_REPO/.git" \
+        "Fixture: the swap must actually have repointed the root at the victim"
     assert_not_contains "$output" "VICTIM.md" \
         "A single-scope pointer swap must not redirect the enumeration"
     assert_contains "$output" "refreshed AGENTS.md" \
@@ -291,6 +300,8 @@ test_pointer_swapped_before_worktree_list_cannot_redirect_walk() {
     # which is skipped silently, so "no refusal" would prove nothing. What a
     # redirect DOES do is drop both of the owner's worktrees from the walk.
     assert_file_exists "$SWAP_MARKER" "The swap must have fired before the worktree walk"
+    assert_contains "$(command cat "$PROJECT_ROOT/.git")" "gitdir: $VICTIM_REPO/.git" \
+        "Fixture: the swap must actually have repointed the main checkout at the victim"
     assert_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
         "The walk must enumerate the worktrees of the repo that was pinned"
     assert_contains "$output" "refreshed .worktrees/y/AGENTS.md" \
@@ -502,6 +513,12 @@ test_submodule_pointed_at_sibling_worktree_module_is_refused() {
     # the per-root narrowing refuses it (cf. #1921 for the worktree pointer).
     local origin="$TEST_TEMP_DIR/sub-origin-xy"
     make_committed_repo "$origin"
+    # A tracked link in the submodule: a refusal that only LOGGED and then
+    # repaired x anyway would write through y's module dir — invisible to an
+    # ignorecase check on y — but would refresh x's own copy of this link.
+    command ln -s f.txt "$origin/AGENTS.md"
+    git -C "$origin" add -A >/dev/null 2>&1
+    git -C "$origin" commit -qm "origin link" >/dev/null 2>&1
     git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
         submodule add -q "$origin" vendor >/dev/null 2>&1
     git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
@@ -517,9 +534,16 @@ test_submodule_pointed_at_sibling_worktree_module_is_refused() {
         "Fixture: y's submodule git dir must live under y's admin dir"
     plant_git_pointer "$PROJECT_ROOT/.worktrees/x/vendor" "$module_y"
     git -C "$PROJECT_ROOT/.worktrees/y/vendor" config --unset core.ignorecase 2>/dev/null || true
+    assert_file_exists "$PROJECT_ROOT/.worktrees/x/vendor/AGENTS.md" \
+        "Fixture: x's submodule must carry the tracked link"
 
     local output
-    output=$(run_fs_health_stderr insensitive)
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr insensitive)
+
+    assert_not_contains "$output" "refreshed .worktrees/x/vendor/AGENTS.md" \
+        "A refused submodule must not be repaired through the sibling's module dir"
+    assert_contains "$output" "refreshed .worktrees/y/vendor/AGENTS.md" \
+        "The sibling's own submodule must be repaired through its own walk"
 
     assert_contains "$output" ".worktrees/x/vendor: submodule git dir" \
         "A submodule pointed at a sibling worktree's module dir must be refused"
