@@ -38,3 +38,52 @@ pub fn with_cwd<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
     std::env::set_current_dir(dir).unwrap();
     f()
 }
+
+/// Env var that turns a [`write_exec_stub`] script into a no-op, so its
+/// readiness probe has no side effects.
+#[cfg(unix)]
+const STUB_PROBE_ENV: &str = "STIBBONS_STUB_PROBE";
+
+/// Writes a `/bin/sh` script at `path` running `body` (args in `$@`), sets
+/// `mode`, and returns only once the script can be exec'd without `ETXTBSY`.
+///
+/// Every stub a test execs must come through here. While one test has its
+/// stub open for writing, a parallel test's `fork()` copies that write fd, and
+/// until the child execs, the stub has a writer: exec'ing it then fails with
+/// "Text file busy" (Linux only — macOS lets the exec through; see the memory
+/// `etxtbsy-held-fd-linux-only`). So after writing, this probes the stub with
+/// [`STUB_PROBE_ENV`] set — which makes it exit before `body` — retrying on
+/// `ExecutableFileBusy`. Our own fd is already closed, so once a probe execs
+/// no writer remains and none can appear: the test's own execs cannot hit
+/// `ETXTBSY`. Any other probe error (e.g. a deliberately non-executable
+/// `mode`) ends the probe; the test then meets that error itself.
+#[cfg(unix)]
+pub fn write_exec_stub(path: &Path, body: &str, mode: u32) {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    std::fs::write(path, format!("#!/bin/sh\n[ -n \"${STUB_PROBE_ENV}\" ] && exit 0\n{body}\n"))
+        .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    for _ in 0..500 {
+        let spawned = Command::new(path)
+            .env(STUB_PROBE_ENV, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match spawned {
+            Ok(mut child) => {
+                child.wait().unwrap();
+                return;
+            }
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return,
+        }
+    }
+    panic!("stub {} stayed busy (ETXTBSY) for 5s", path.display());
+}
