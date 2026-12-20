@@ -67,6 +67,35 @@ has_runtime_tree_copy() {
         command grep -qE '^RUN cp -r /tmp/build-scripts/runtime /opt/container-runtime( |$)' "$1"
 }
 
+# lib/runtime/lib/op-secrets-cache.sh is not excluded from the build context by
+# a .dockerignore pattern matching it or any ancestor dir. Conservative: bash
+# glob `*` also crosses `/`, and `!` re-includes are ignored, so anything that
+# might exclude the lib is reported. `**/` prefixes are stripped (match
+# anywhere), as is a leading or trailing `/`.
+lib_not_dockerignored() {
+    local pat cand anywhere
+    while IFS= read -r pat || [ -n "$pat" ]; do
+        pat="${pat%$'\r'}"
+        case "$pat" in '' | '#'* | '!'*) continue ;; esac
+        pat="${pat#/}"
+        anywhere=false
+        while [[ "$pat" == '**/'* ]]; do
+            pat="${pat#'**/'}"
+            anywhere=true
+        done
+        pat="${pat%/}"
+        for cand in lib lib/runtime lib/runtime/lib "$CACHE_LIB_SRC"; do
+            # $pat is a glob on purpose; `**/X` also matches X under any dir.
+            # shellcheck disable=SC2053
+            if [[ "$cand" == $pat ]] ||
+                { [ "$anywhere" = true ] && [[ "$cand" == */$pat ]]; }; then
+                return 1
+            fi
+        done
+    done <"$1"
+    return 0
+}
+
 # FILE has a line equal to LINE once leading indentation is stripped.
 # Fixed-string + whole-line: assert_file_contains is an unanchored regex, so
 # the `[` and `.` in these lines would match loosely or not at all.
@@ -83,7 +112,7 @@ has_line() {
 # which would read as "caught" without catching anything.
 mutant_or_fail() {
     local rc=0
-    MUTANT=$(mutate "$1" "$2") || rc=$?
+    MUTANT=$(mutate "$@") || rc=$?
     assert_equals "0" "$rc" "Mutation '$1' applied to a scratch copy"
     [ "$rc" = "0" ]
 }
@@ -95,14 +124,15 @@ rc_of() {
     echo "$rc"
 }
 
-# Copy the Dockerfile to scratch, apply a sed mutation, and prove the copy
-# actually changed — a sed that matched nothing must not pass as "caught".
+# Copy SRC (default: the Dockerfile) to scratch, apply a sed mutation, and prove
+# the copy actually changed — a sed that matched nothing must not pass as
+# "caught".
 mutate() {
-    local name="$1" expr="$2" out="$SCRATCH/$1.Dockerfile"
-    /usr/bin/cp "$DOCKERFILE" "$out"
+    local name="$1" expr="$2" src="${3:-$DOCKERFILE}" out="$SCRATCH/$1.mutant"
+    /usr/bin/cp "$src" "$out"
     /usr/bin/sed -i -e "$expr" "$out"
-    if /usr/bin/cmp -s "$DOCKERFILE" "$out"; then
-        echo "mutation '$name' did not change the Dockerfile" >&2
+    if /usr/bin/cmp -s "$src" "$out"; then
+        echo "mutation '$name' did not change $src" >&2
         return 1
     fi
     echo "$out"
@@ -128,11 +158,11 @@ test_runtime_tree_copied() {
 
 test_cache_lib_under_runtime_dir() {
     # Under the copy chain above, this source path is what lands at
-    # $CACHE_LIB_DEST.
+    # $CACHE_LIB_DEST — provided the build context does not drop it.
     assert_file_exists "$PROJECT_ROOT/$CACHE_LIB_SRC" \
         "op-secrets-cache.sh sits under lib/runtime/lib/"
-    assert_equals "$CACHE_LIB_DEST" "/opt/container-runtime/${CACHE_LIB_SRC#lib/runtime/}" \
-        "Source path maps to the consumers' install path"
+    assert_equals "0" "$(rc_of lib_not_dockerignored "$PROJECT_ROOT/.dockerignore")" \
+        ".dockerignore does not exclude $CACHE_LIB_SRC"
 }
 
 test_consumers_point_at_installed_lib() {
@@ -180,6 +210,36 @@ test_mutant_runtime_dir_moved_caught() {
         "Mutant (runtime tree copied elsewhere) is caught"
 }
 
+test_mutant_no_lib_copy_caught() {
+    # The other half of has_runtime_tree_copy: lib/ never reaches
+    # /tmp/build-scripts, so there is no runtime tree to copy.
+    mutant_or_fail no-lib-copy '\#^COPY lib /tmp/build-scripts$#d' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_runtime_tree_copy "$df")" \
+        "Mutant (COPY lib dropped) is caught"
+}
+
+test_mutant_lib_dockerignored_caught() {
+    # Each pattern shape that would drop the lib from the build context.
+    local pat df
+    for pat in 'lib/runtime/lib/' '**/op-secrets-cache.sh' '/lib/runtime'; do
+        mutant_or_fail dockerignored "\$a $pat" "$PROJECT_ROOT/.dockerignore" || return 0
+        df="$MUTANT"
+        assert_equals "1" "$(rc_of lib_not_dockerignored "$df")" \
+            "Mutant (.dockerignore gains '$pat') is caught"
+    done
+}
+
+test_mutant_consumer_path_caught() {
+    # has_line must reject a loader whose sourced path drifted.
+    local df
+    mutant_or_fail loader-drift 's#^\(    \. \)/opt/container-runtime/lib/#\1/opt/elsewhere/lib/#' \
+        "$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh" || return 0
+    df="$MUTANT"
+    assert_equals "1" "$(rc_of has_line "$df" ". $CACHE_LIB_DEST")" \
+        "Mutant (loader sources a moved path) is caught"
+}
+
 # Run tests
 run_test test_launcher_copied "with-op-secrets COPY present"
 run_test test_launcher_chmodded "with-op-secrets chmod 755 present"
@@ -189,6 +249,9 @@ run_test test_consumers_point_at_installed_lib "Launcher + bashrc loaders use th
 run_test test_mutant_no_copy_caught "Mutation: dropped COPY is caught"
 run_test test_mutant_no_chmod_caught "Mutation: dropped chmod is caught"
 run_test test_mutant_runtime_dir_moved_caught "Mutation: moved runtime dir is caught"
+run_test test_mutant_no_lib_copy_caught "Mutation: dropped COPY lib is caught"
+run_test test_mutant_lib_dockerignored_caught "Mutation: .dockerignore exclusion is caught"
+run_test test_mutant_consumer_path_caught "Mutation: drifted loader path is caught"
 
 # Generate test report
 generate_report
