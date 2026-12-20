@@ -165,20 +165,24 @@ test_cache_lib_under_runtime_dir() {
         ".dockerignore does not exclude $CACHE_LIB_SRC"
 }
 
-test_consumers_point_at_installed_lib() {
-    # The launcher's default lib path.
-    local launcher="$PROJECT_ROOT/lib/runtime/commands/with-op-secrets"
-    assert_equals "0" "$(rc_of has_line "$launcher" "_lib=\"\${OP_SECRETS_CACHE_LIB:-$CACHE_LIB_DEST}\"")" \
-        "Launcher defaults OP_SECRETS_CACHE_LIB to $CACHE_LIB_DEST"
+# Every consumer line that hard-codes the installed lib path, as
+# "repo-relative-file|exact line (indent-stripped)": the launcher's default,
+# and each bashrc loader's `[ -f ]` guard and `.` of the same path. One table
+# drives both the real assertions and their per-entry mutants below.
+CONSUMER_CHECKS=(
+    "lib/runtime/commands/with-op-secrets|_lib=\"\${OP_SECRETS_CACHE_LIB:-$CACHE_LIB_DEST}\""
+    "lib/features/lib/bashrc/op-secrets-cache.sh|if [ -f $CACHE_LIB_DEST ]; then"
+    "lib/features/lib/bashrc/op-secrets-cache.sh|. $CACHE_LIB_DEST"
+    "lib/features/lib/bashrc/op-cli.sh|if [ -f $CACHE_LIB_DEST ]; then"
+    "lib/features/lib/bashrc/op-cli.sh|. $CACHE_LIB_DEST"
+)
 
-    # The bashrc loaders: a `[ -f ]` guard and a `.` of the same path.
-    local loader
-    for loader in op-secrets-cache.sh op-cli.sh; do
-        loader="$PROJECT_ROOT/lib/features/lib/bashrc/$loader"
-        assert_equals "0" "$(rc_of has_line "$loader" "if [ -f $CACHE_LIB_DEST ]; then")" \
-            "$(basename "$loader") guards on $CACHE_LIB_DEST"
-        assert_equals "0" "$(rc_of has_line "$loader" ". $CACHE_LIB_DEST")" \
-            "$(basename "$loader") sources $CACHE_LIB_DEST"
+test_consumers_point_at_installed_lib() {
+    local entry file want
+    for entry in "${CONSUMER_CHECKS[@]}"; do
+        file="${entry%%|*}" want="${entry#*|}"
+        assert_equals "0" "$(rc_of has_line "$PROJECT_ROOT/$file" "$want")" \
+            "$file has: $want"
     done
 }
 
@@ -190,6 +194,14 @@ test_mutant_no_copy_caught() {
     local df="$MUTANT"
     assert_equals "1" "$(rc_of has_launcher_copy "$df")" \
         "Mutant (COPY line dropped) is caught"
+}
+
+test_mutant_duplicate_copy_caught() {
+    # has_launcher_copy demands exactly one COPY; a duplicate must fail it.
+    mutant_or_fail dup-copy '\#^COPY lib/runtime/commands/with-op-secrets #p' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_launcher_copy "$df")" \
+        "Mutant (COPY line duplicated) is caught"
 }
 
 test_mutant_no_chmod_caught() {
@@ -231,13 +243,28 @@ test_mutant_lib_dockerignored_caught() {
 }
 
 test_mutant_consumer_path_caught() {
-    # has_line must reject a loader whose sourced path drifted.
-    local df
-    mutant_or_fail loader-drift 's#^\(    \. \)/opt/container-runtime/lib/#\1/opt/elsewhere/lib/#' \
-        "$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh" || return 0
-    df="$MUTANT"
-    assert_equals "1" "$(rc_of has_line "$df" ". $CACHE_LIB_DEST")" \
-        "Mutant (loader sources a moved path) is caught"
+    # Per CONSUMER_CHECKS entry: move the path on exactly that line of a
+    # scratch copy, and has_line must reject it. The awk exits non-zero when
+    # no line matched, so a stale table entry cannot pass as "caught".
+    local entry file want out i=0
+    for entry in "${CONSUMER_CHECKS[@]}"; do
+        file="${entry%%|*}" want="${entry#*|}" out="$SCRATCH/consumer-$i"
+        i=$((i + 1))
+        local rc=0
+        WANT="$want" DEST="$CACHE_LIB_DEST" /usr/bin/awk '
+            { t = $0; sub(/^[[:space:]]+/, "", t) }
+            t == ENVIRON["WANT"] {
+                d = ENVIRON["DEST"]; k = index($0, d)
+                $0 = substr($0, 1, k - 1) "/opt/elsewhere/lib/op-secrets-cache.sh" substr($0, k + length(d))
+                n++
+            }
+            { print }
+            END { exit (n == 0) }' "$PROJECT_ROOT/$file" >"$out" || rc=$?
+        assert_equals "0" "$rc" "Mutation applied to $file: $want"
+        [ "$rc" = "0" ] || continue
+        assert_equals "1" "$(rc_of has_line "$out" "$want")" \
+            "Mutant ($file path drifted) is caught: $want"
+    done
 }
 
 # Run tests
@@ -247,11 +274,12 @@ run_test test_runtime_tree_copied "lib/runtime copied to /opt/container-runtime"
 run_test test_cache_lib_under_runtime_dir "op-secrets-cache.sh under the copied runtime dir"
 run_test test_consumers_point_at_installed_lib "Launcher + bashrc loaders use the installed lib path"
 run_test test_mutant_no_copy_caught "Mutation: dropped COPY is caught"
+run_test test_mutant_duplicate_copy_caught "Mutation: duplicated COPY is caught"
 run_test test_mutant_no_chmod_caught "Mutation: dropped chmod is caught"
 run_test test_mutant_runtime_dir_moved_caught "Mutation: moved runtime dir is caught"
 run_test test_mutant_no_lib_copy_caught "Mutation: dropped COPY lib is caught"
 run_test test_mutant_lib_dockerignored_caught "Mutation: .dockerignore exclusion is caught"
-run_test test_mutant_consumer_path_caught "Mutation: drifted loader path is caught"
+run_test test_mutant_consumer_path_caught "Mutation: drifted consumer paths are caught"
 
 # Generate test report
 generate_report
