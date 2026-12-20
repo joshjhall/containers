@@ -365,7 +365,7 @@ environment if set, otherwise from the 1Password secrets cache. For example:
 Resolved `OP_*_REF` secrets are no longer exported into shells (#1870). On
 startup, `claude-setup` re-adds any of these servers that was configured with
 an `-e 'VAR=${VAR}'` entry before issue #1870. See
-[Secrets & Setup](secrets-and-setup.md#resolved-secrets-are-not-exported-into-shells).
+[Resolved Secrets Are Not Exported Into Shells](op-secrets-consumers.md).
 
 `codegraph` is a **default-on, local-binary** MCP (no npm/uvx install): a
 code knowledge graph served from a per-project index. It is installed by the
