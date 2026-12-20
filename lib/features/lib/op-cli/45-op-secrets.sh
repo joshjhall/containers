@@ -301,9 +301,19 @@ for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
             *) _file_ext="" ;;
         esac
         _file_path="/dev/shm/${_file_name}${_file_ext}"
-        command cat "$_result_file" >"$_file_path"
-        chmod 600 "$_file_path"
-        export "${_target_var}=${_file_path}"
+        # mktemp creates the file 0600 under an unpredictable name, so the
+        # secret is never readable under a permissive umask and a symlink
+        # planted at a guessable name cannot redirect the write. mv -f then
+        # renames over the final path (replacing, never following, a planted
+        # symlink). Export the path only once it holds our content (#1903).
+        if _file_tmp=$(mktemp "${_file_path}.XXXXXX" 2>/dev/null) &&
+            command cat "$_result_file" >"$_file_tmp" &&
+            mv -f "$_file_tmp" "$_file_path"; then
+            export "${_target_var}=${_file_path}"
+        else
+            [ -n "${_file_tmp:-}" ] && command rm -f "$_file_tmp"
+        fi
+        _file_tmp=""
     fi
 done
 
@@ -326,29 +336,31 @@ rm -rf "$_op_tmp_dir"
 [ -z "${GIT_USER_EMAIL:-}" ] && export GIT_USER_EMAIL="devcontainer@localhost"
 
 # Write secrets cache for interactive shells
+# mktemp creates the temp 0600 with an unpredictable name (#1903): no umask
+# window, no guessable path in world-writable /dev/shm. Skip the write if it fails.
 _cache_file="/dev/shm/op-secrets-cache"
-_cache_tmp="${_cache_file}.tmp.$$"
-{
-    for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
-        _target_var="${_ref_var#OP_}"
-        _target_var="${_target_var%_REF}"
-        [ -z "$_target_var" ] && continue
-        [ -z "${!_target_var:-}" ] && continue
-        printf 'export %s=%q\n' "$_target_var" "${!_target_var}"
-    done
-    for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
-        _target_var="${_ref_var#OP_}"
-        _target_var="${_target_var%_FILE_REF}"
-        [ -z "$_target_var" ] && continue
-        [ -z "${!_target_var:-}" ] && continue
-        printf 'export %s=%q\n' "$_target_var" "${!_target_var}"
-    done
-    printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-Devcontainer}"
-    printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-devcontainer@localhost}"
-} >"$_cache_tmp"
-chmod 600 "$_cache_tmp"
-mv "$_cache_tmp" "$_cache_file"
-unset _cache_file _cache_tmp
+if _cache_tmp=$(mktemp "${_cache_file}.XXXXXX" 2>/dev/null); then
+    {
+        for _ref_var in $(compgen -v | command grep '^OP_.\+_REF$' | command grep -v '_FILE_REF$'); do
+            _target_var="${_ref_var#OP_}"
+            _target_var="${_target_var%_REF}"
+            [ -z "$_target_var" ] && continue
+            [ -z "${!_target_var:-}" ] && continue
+            printf 'export %s=%q\n' "$_target_var" "${!_target_var}"
+        done
+        for _ref_var in $(compgen -v | command grep '^OP_.\+_FILE_REF$'); do
+            _target_var="${_ref_var#OP_}"
+            _target_var="${_target_var%_FILE_REF}"
+            [ -z "$_target_var" ] && continue
+            [ -z "${!_target_var:-}" ] && continue
+            printf 'export %s=%q\n' "$_target_var" "${!_target_var}"
+        done
+        printf 'export GIT_USER_NAME=%q\n' "${GIT_USER_NAME:-Devcontainer}"
+        printf 'export GIT_USER_EMAIL=%q\n' "${GIT_USER_EMAIL:-devcontainer@localhost}"
+    } >"$_cache_tmp"
+    mv -f "$_cache_tmp" "$_cache_file" || command rm -f "$_cache_tmp"
+fi
+unset _cache_file _cache_tmp _file_tmp
 
 # Restore xtrace state
 if [ "$_xtrace_was_on" = true ]; then set -x; fi

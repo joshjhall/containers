@@ -482,7 +482,7 @@ test_op_file_ref_in_bashrc() {
     local source_file="$PROJECT_ROOT/lib/features/lib/op-cli/45-op-secrets.sh"
     assert_file_contains "$source_file" "_FILE_REF" "45-op-secrets.sh contains _FILE_REF pattern"
     assert_file_contains "$source_file" "/dev/shm/" "45-op-secrets.sh writes file secrets to /dev/shm"
-    assert_file_contains "$source_file" "chmod 600" "45-op-secrets.sh sets 0600 permissions on secret files"
+    assert_file_contains "$source_file" 'mktemp "${_file_path}.XXXXXX"' "45-op-secrets.sh creates file secrets 0600 via mktemp (#1903)"
 }
 
 # Static analysis: _FILE_REF pattern in startup script
@@ -491,7 +491,7 @@ test_op_file_ref_in_startup_script() {
     # Verify the extracted startup script contains _FILE_REF loop
     assert_file_contains "$source_file" "_FILE_REF" "45-op-secrets.sh contains _FILE_REF loop"
     assert_file_contains "$source_file" "/dev/shm/" "45-op-secrets.sh uses /dev/shm for file secrets"
-    assert_file_contains "$source_file" "chmod 600" "45-op-secrets.sh applies chmod 600"
+    assert_file_contains "$source_file" 'mv -f "$_file_tmp" "$_file_path"' "45-op-secrets.sh renames file secrets into place (#1903)"
 }
 
 # Static analysis: _REF loop excludes _FILE_REF in source code
@@ -689,26 +689,26 @@ test_cache_startup_writes_cache() {
     assert_file_contains "$source_file" "op-secrets-cache" "45-op-secrets.sh writes op-secrets-cache"
 }
 
-# Static: cache has chmod 600
+# Static: cache is created 0600 by mktemp, never written under the umask and
+# chmod'd afterwards (#1903). Mode-under-umask-022 behaviour is covered in
+# tests/unit/features/lib/{bashrc/op-cli.sh,op-cli/45-op-secrets.sh}.
 test_cache_permissions_bashrc() {
     local source_file="$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh"
-    # The _op_write_cache function must set 0600 on the cache file
     local body
     body=$(command grep -A 30 '_op_write_cache()' "$source_file" || true)
-    if command grep -q 'chmod 600' <<<"$body"; then
-        pass_test "bashrc _op_write_cache sets chmod 600 on cache"
+    if command grep -Fq 'mktemp "${_OP_SECRETS_CACHE}.XXXXXX"' <<<"$body"; then
+        pass_test "bashrc _op_write_cache creates the cache temp with mktemp (0600)"
     else
-        fail_test "bashrc _op_write_cache should set chmod 600 on cache"
+        fail_test "bashrc _op_write_cache should create the cache temp with mktemp"
     fi
 }
 
 test_cache_permissions_startup() {
     local source_file="$PROJECT_ROOT/lib/features/lib/op-cli/45-op-secrets.sh"
-    # The cache write block must include chmod 600 on _cache_tmp
-    if command grep -q 'chmod 600 "\$_cache_tmp"' "$source_file"; then
-        pass_test "45-op-secrets.sh sets chmod 600 on cache"
+    if command grep -Fq 'mktemp "${_cache_file}.XXXXXX"' "$source_file"; then
+        pass_test "45-op-secrets.sh creates the cache temp with mktemp (0600)"
     else
-        fail_test "45-op-secrets.sh should set chmod 600 on cache"
+        fail_test "45-op-secrets.sh should create the cache temp with mktemp"
     fi
 }
 
@@ -722,34 +722,35 @@ test_cache_ownership_check() {
     fi
 }
 
-# Static: atomic write pattern (.tmp + mv)
+# Static: atomic write pattern (unpredictable mktemp temp + mv -f). A
+# predictable `.tmp.$$` name in world-writable /dev/shm is a symlink target (#1903).
 test_cache_atomic_write_bashrc() {
     local source_file="$PROJECT_ROOT/lib/features/lib/bashrc/op-cli.sh"
     if command grep -Fq '.tmp.$$' "$source_file"; then
-        pass_test "bashrc uses .tmp.\$\$ for atomic cache write"
+        fail_test "bashrc still uses a predictable .tmp.\$\$ cache temp"
     else
-        fail_test "bashrc should use .tmp.\$\$ for atomic cache write"
+        pass_test "bashrc uses no predictable .tmp.\$\$ cache temp"
     fi
     local body
     body=$(command grep -A 30 '_op_write_cache()' "$source_file" || true)
-    if command grep -q 'mv .*_cache_tmp.*_OP_SECRETS_CACHE' <<<"$body"; then
-        pass_test "bashrc _op_write_cache uses mv for atomic rename"
+    if command grep -Fq 'mv -f "$_cache_tmp" "$_OP_SECRETS_CACHE"' <<<"$body"; then
+        pass_test "bashrc _op_write_cache uses mv -f for atomic rename"
     else
-        fail_test "bashrc _op_write_cache should use mv for atomic rename"
+        fail_test "bashrc _op_write_cache should use mv -f for atomic rename"
     fi
 }
 
 test_cache_atomic_write_startup() {
     local source_file="$PROJECT_ROOT/lib/features/lib/op-cli/45-op-secrets.sh"
     if command grep -Fq '.tmp.$$' "$source_file"; then
-        pass_test "45-op-secrets.sh uses .tmp.\$\$ for atomic cache write"
+        fail_test "45-op-secrets.sh still uses a predictable .tmp.\$\$ cache temp"
     else
-        fail_test "45-op-secrets.sh should use .tmp.\$\$ for atomic cache write"
+        pass_test "45-op-secrets.sh uses no predictable .tmp.\$\$ cache temp"
     fi
-    if command grep -q 'mv .*_cache_tmp.*_cache_file' "$source_file"; then
-        pass_test "45-op-secrets.sh uses mv for atomic rename"
+    if command grep -Fq 'mv -f "$_cache_tmp" "$_cache_file"' "$source_file"; then
+        pass_test "45-op-secrets.sh uses mv -f for atomic rename"
     else
-        fail_test "45-op-secrets.sh should use mv for atomic rename"
+        fail_test "45-op-secrets.sh should use mv -f for atomic rename"
     fi
 }
 
@@ -834,11 +835,11 @@ test_cache_uses_dev_shm() {
 
 run_test test_cache_bashrc_references_cache_file "Cache: bashrc references op-secrets-cache"
 run_test test_cache_startup_writes_cache "Cache: 45-op-secrets.sh writes cache"
-run_test test_cache_permissions_bashrc "Cache: bashrc sets chmod 600"
-run_test test_cache_permissions_startup "Cache: startup sets chmod 600"
+run_test test_cache_permissions_bashrc "Cache: bashrc creates cache 0600 via mktemp"
+run_test test_cache_permissions_startup "Cache: startup creates cache 0600 via mktemp"
 run_test test_cache_ownership_check "Cache: bashrc checks ownership with -O"
-run_test test_cache_atomic_write_bashrc "Cache: bashrc atomic write (.tmp + mv)"
-run_test test_cache_atomic_write_startup "Cache: startup atomic write (.tmp + mv)"
+run_test test_cache_atomic_write_bashrc "Cache: bashrc atomic write (mktemp + mv -f)"
+run_test test_cache_atomic_write_startup "Cache: startup atomic write (mktemp + mv -f)"
 run_test_with_setup test_cache_printf_q_escaping "Cache: printf %q escapes special characters"
 run_test_with_setup test_cache_functional_sourcing "Cache: sourcing mock cache exports variables"
 run_test test_cache_git_identity_early_return "Cache: git identity early return when cached"
