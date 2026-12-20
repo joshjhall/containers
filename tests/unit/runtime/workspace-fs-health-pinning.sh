@@ -190,12 +190,26 @@ test_pointer_swapped_before_ls_files_cannot_redirect_enumeration() {
     git -C "$VICTIM_REPO" commit -qm "victim link + gitlink" >/dev/null 2>&1
     assert_contains "$(git -C "$VICTIM_REPO" ls-files -s vendor)" "160000" \
         "Fixture: the victim's vendor must be a gitlink"
+    # The owner tracks a gitlink of its own (`lib`, carrying a stale link), so
+    # the walk has a legitimate positive: its absence would mean the walk did
+    # not run, which the `vendor` assertion alone cannot tell apart.
+    local owned="$TEST_TEMP_DIR/sub-owned-ls"
+    make_committed_repo "$owned"
+    command ln -s f.txt "$owned/AGENTS.md"
+    git -C "$owned" add -A >/dev/null 2>&1
+    git -C "$owned" commit -qm "owned link" >/dev/null 2>&1
     make_committed_repo "$owner"
     command ln -s f.txt "$owner/AGENTS.md"
+    git -C "$owner" -c protocol.file.allow=always \
+        submodule add -q "$owned" lib >/dev/null 2>&1
     git -C "$owner" add -A >/dev/null 2>&1
-    git -C "$owner" commit -qm "owner link" >/dev/null 2>&1
+    git -C "$owner" commit -qm "owner link + gitlink" >/dev/null 2>&1
     command mkdir -p "$ws"
     git -C "$owner" worktree add -q "$ws/wt" -b ls-branch >/dev/null 2>&1
+    git -C "$ws/wt" -c protocol.file.allow=always \
+        submodule update --init -q >/dev/null 2>&1
+    assert_file_exists "$ws/wt/lib/AGENTS.md" \
+        "Fixture: the owner's submodule must be initialized in the worktree"
     command ln -s f.txt "$ws/wt/VICTIM.md"
     make_committed_repo "$ws/wt/vendor"
     command ln -s f.txt "$ws/wt/vendor/AGENTS.md"
@@ -217,7 +231,9 @@ test_pointer_swapped_before_ls_files_cannot_redirect_enumeration() {
     assert_not_contains "$output" "vendor" \
         "A pointer swapped before ls-files must not redirect the gitlink walk"
     assert_contains "$output" "refreshed $ws/wt/AGENTS.md" \
-        "The enumeration must read the index the gate validated"
+        "The symlink refresh must read the index the gate validated"
+    assert_contains "$output" "refreshed $ws/wt/lib/AGENTS.md" \
+        "The gitlink walk must still run against the index the gate validated"
 }
 
 test_pointer_swapped_before_worktree_list_cannot_redirect_walk() {
