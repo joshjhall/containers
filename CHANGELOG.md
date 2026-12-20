@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.23.4] - 2026-12-20
+
+### Changed
+
+- Split the root-gated ownership block out of workflow-scripts-dir.sh (#1930)
+
+### Fixed
+
+- Bump serde to 1.0.230 (1.0.229 yanked) (#1889)
+- Require the r-base-core row in the R CRAN-origin guard (#1890)
+- Vendor node libatomic-on-amd64 and alpine 3.23 GCC 15 floor (#1895)
+- End-anchor the CRAN suffix match in r_packages_all_cran (#1898)
+- Make end-of-file-fixer portable to the macOS host (#1892)
+- Also require the r-recommended row in the R CRAN-origin guard (#1902)
+- Stop exporting resolved OP_*_REF secrets into shells (#1899)
+- Refuse scripts-dir symlinks that leave the candidate at any hop (#1905)
+- Retry status-less gh/glab network failures once (#1912)
+- Pin the validated git dir through every fs-health repair (#1915)
+- Create the secrets cache and FILE_REF files 0600 from creation (#1916)
+- Harden end-of-file-fixer error handling and edge cases (#1923)
+- Stop setup-gh/setup-glab exporting the forge token by default (#1925)
+- Report unopenable git dirs and scan under a symlinked workspace root (#1924)
+
+### Miscellaneous
+
+- Update compatibility matrix for v4.23.3 (#1885)
+
+### Testing
+
+- Probe script stubs past ETXTBSY before tests exec them (#1908)
+- Assert R packages are CRAN builds in the r-dev integration test (#1910)
+- Cover foreign-owned nested and symlinked entries in the scripts-dir gate (#1911)
+- Line-anchor the fetch-release-asset gh-call assertions (#1914)
+- Close coverage gaps in fix-end-of-file hook tests (#1926)
+
 ## [4.23.3] - 2026-12-13
 
 ### Added
@@ -51,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update compatibility matrix for v4.23.2 (#1797)
 - Drop the stale GHSA-qwgh-2vcv-g2f7 suppression (#1816)
 - Migrate .osv-scanner.toml ignoreUntil to effectiveUntil (#1818)
+- Automated version updates to v4.23.3
 
 ### Testing
 
@@ -3096,6 +3132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix prettier and markdownlint formatting in README
 - Format TLS documentation files
 
+[4.23.4]: https://github.com/joshjhall/containers/compare/v4.23.3...v4.23.4
 [4.23.3]: https://github.com/joshjhall/containers/compare/v4.23.2...v4.23.3
 [4.23.2]: https://github.com/joshjhall/containers/compare/v4.23.1...v4.23.2
 [4.23.1]: https://github.com/joshjhall/containers/compare/v4.23.0...v4.23.1

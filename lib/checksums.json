@@ -233,6 +233,11 @@
           "sha256": "d7fbfd1646214edea8a1db521df5a2c50d4d8cd60e6214a652b4e062e2af75e9",
           "url": "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-cli/4.2.0/spring-boot-cli-4.2.0-bin.tar.gz",
           "added": "2026-11-25"
+        },
+        "4.2.1": {
+          "sha256": "c502f1fa4e1fa0246a60f99adad3d8323840c798e0f535881a1b4eb3fa09809a",
+          "url": "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-cli/4.2.1/spring-boot-cli-4.2.1-bin.tar.gz",
+          "added": "2026-12-20"
         }
       }
     },
@@ -389,6 +394,19 @@
             }
           },
           "added": "2026-11-29"
+        },
+        "0.25.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "a2d476b8091d655b8d4b5097935a01849938d16864548ac2cfd4191ebe240752",
+              "url": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "116f1fc17f8eb68a41c2fb80222b6a5ff6c864403b224b7da71eb98264df6db8",
+              "url": "https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-12-20"
         }
       }
     },
@@ -998,6 +1016,19 @@
             }
           },
           "added": "2026-12-13"
+        },
+        "2.3.3": {
+          "checksums": {
+            "amd64": {
+              "sha256": "bea48e8c288466c8cd8a4dfbda120ccbab011c69d1b567f799f9f439f1df62f8",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_Linux_x86_64.gz"
+            },
+            "arm64": {
+              "sha256": "fe05b520e4f56b548d11c628d3b6d10728d2f685e9f14456ee0d0e5e2de2b967",
+              "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_Linux_aarch64.gz"
+            }
+          },
+          "added": "2026-12-20"
         }
       }
     },
@@ -1270,6 +1301,19 @@
             }
           },
           "added": "2026-11-09"
+        },
+        "2.8.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494",
+              "url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64"
+            },
+            "arm64": {
+              "sha256": "ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63",
+              "url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_arm64"
+            }
+          },
+          "added": "2026-12-20"
         }
       }
     },
@@ -1364,6 +1408,19 @@
             }
           },
           "added": "2026-11-09"
+        },
+        "1.60.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131",
+              "url": "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz"
+            },
+            "arm64": {
+              "sha256": "0f87f3faa0b6de4316e75e599543d9011476299702015191ad085870466125ca",
+              "url": "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-aarch64-unknown-linux-musl.tar.gz"
+            }
+          },
+          "added": "2026-12-20"
         }
       }
     },
@@ -1874,7 +1931,7 @@
     }
   },
   "metadata": {
-    "generated": "2026-12-13T15:23:38Z",
+    "generated": "2026-12-20T07:31:34Z",
     "description": "Pinned checksums for language runtime downloads",
     "note": "This file is automatically updated by check-versions.sh and should grow over time. Old checksums are never deleted to strengthen security for older versions and enable reproducible builds."
   }
