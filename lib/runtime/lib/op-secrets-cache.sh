@@ -25,10 +25,26 @@
 #                                   - print one cached value on stdout (no
 #                                     export); returns 1 when absent/empty.
 #
-# Both read the cache only when it exists and is owned by the current user, and
-# both disable xtrace while a secret may be in flight.
+# Both read the cache only when _op_secrets_cache_trusted accepts it (a regular
+# file, not a symlink, owned by the current user, mode 0600), and both disable
+# xtrace while a secret may be in flight.
 
 _OP_SECRETS_CACHE_DEFAULT="/dev/shm/op-secrets-cache"
+
+# Succeed only for a cache that is safe to source (#1904). Sourcing EXECUTES the
+# file, so a symlink (which could point anywhere the user owns) or a cache that
+# others could have written (any mode but 0600) is refused. 45-op-secrets.sh
+# creates the cache 0600 via mktemp, so a genuine cache always passes. One check
+# per line keeps each independently mutation-testable.
+_op_secrets_cache_trusted() {
+    local _c="$1" _mode
+    [ -f "$_c" ] || return 1
+    [ ! -L "$_c" ] || return 1
+    [ -O "$_c" ] || return 1
+    # -L: judge the file's own mode, leaving symlinks to the ! -L check above.
+    _mode=$(command stat -L -c %a -- "$_c" 2>/dev/null) || return 1
+    [ "$_mode" = "600" ] || return 1
+}
 
 # Print the value of NAME from the cache. The cache is sourced inside a
 # subshell, so nothing it exports reaches the caller's environment.
@@ -37,7 +53,7 @@ op_secrets_cache_get() {
     case "$_name" in
         '' | *[!A-Za-z0-9_]* | [0-9]*) return 2 ;;
     esac
-    [ -f "$_cache" ] && [ -O "$_cache" ] || return 1
+    _op_secrets_cache_trusted "$_cache" || return 1
     (
         set +x
         # shellcheck source=/dev/null
@@ -49,7 +65,7 @@ op_secrets_cache_get() {
 
 op_secrets_cache_load() {
     local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
-    [ -f "$_cache" ] && [ -O "$_cache" ] || return 0
+    _op_secrets_cache_trusted "$_cache" || return 0
 
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)

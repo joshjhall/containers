@@ -73,6 +73,11 @@ _mutant() {
     }
 }
 
+# sed scripts that delete one line of _op_secrets_cache_trusted (#1904).
+_MUT_SYMLINK='/\[ ! -L "\$_c" \] || return 1/d'
+_MUT_OWNER='/\[ -O "\$_c" \] || return 1/d'
+_MUT_MODE='/\[ "\$_mode" = "600" \] || return 1/d'
+
 test_name_resolves_from_cache() {
     assert_equals "KAGI_API_KEY=kagi-from-cache|" \
         "$(_run "$LAUNCHER_SRC" -- KAGI_API_KEY -- bash -c "$_PRINT" _ KAGI_API_KEY)" \
@@ -150,30 +155,41 @@ test_foreign_cache_ignored() {
         skip_test "running as root: every file passes -O"
         return
     fi
-    # /etc/os-release is root-owned AND shell-sourceable (it sets ID=...), so
-    # without the -O guard the launcher WOULD inject ID — the assertion
-    # discriminates (mutation-checked against a copy without `[ -O ]`).
-    if [ ! -O /etc/os-release ] && command grep -q '^ID=' /etc/os-release 2>/dev/null; then
-        command rm -f "$CACHE_FILE"
-        command ln -s /etc/os-release "$CACHE_FILE"
+    # A REGULAR root-owned, shell-sourceable file (it sets ID=...) passed
+    # directly as the cache — not via a symlink, so the ! -L check (#1904)
+    # cannot be what rejects it. It is 0644, so the mode check also rejects
+    # it; mutant A (mode check dropped, -O kept) proves -O alone still blocks
+    # it, and mutant B (both dropped) proves the file WOULD otherwise be
+    # sourced, so the assertions discriminate.
+    local foreign
+    foreign=$(command readlink -f /etc/os-release 2>/dev/null) || foreign=""
+    if [ -n "$foreign" ] && [ -f "$foreign" ] && [ ! -L "$foreign" ] && [ ! -O "$foreign" ] &&
+        command grep -q '^ID=' "$foreign" 2>/dev/null; then
+        local host_id
+        host_id=$(
+            . "$foreign" 2>/dev/null
+            printf '%s' "${ID:-}"
+        )
         assert_equals "ID=<unset>|" \
-            "$(_run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "$(CACHE_FILE="$foreign" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
             "Cache not owned by the user is never sourced"
-        local m="$TEST_TEMP_DIR/lib-no-owner.sh" err
-        err=$(_mutant "$m" 's/ \&\& \[ -O "\$_cache" \]//' "$LIB_SRC") || {
+        local ma="$TEST_TEMP_DIR/lib-no-mode.sh" mb="$TEST_TEMP_DIR/lib-no-owner-no-mode.sh" err
+        err=$(_mutant "$ma" "$_MUT_MODE" "$LIB_SRC") || {
             assert_equals "" "$err" "mutation applies"
             return
         }
-        local host_id
-        host_id=$(
-            . /etc/os-release 2>/dev/null
-            printf '%s' "${ID:-}"
-        )
+        assert_equals "ID=<unset>|" \
+            "$(CACHE_FILE="$foreign" LIB_SRC="$ma" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "Mode check removed: -O alone still rejects the foreign cache"
+        err=$(_mutant "$mb" "$_MUT_OWNER;$_MUT_MODE" "$LIB_SRC") || {
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
         assert_equals "ID=${host_id}|" \
-            "$(LIB_SRC="$m" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
-            "Mutant (no -O guard) is caught: foreign cache sourced"
+            "$(CACHE_FILE="$foreign" LIB_SRC="$mb" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "Mutant (no -O, no mode guard) is caught: foreign cache sourced"
     else
-        skip_test "no foreign-owned sourceable /etc/os-release on this host"
+        skip_test "no regular foreign-owned sourceable os-release on this host"
     fi
 }
 
@@ -264,13 +280,63 @@ test_xtrace_no_leak_and_restored() {
     assert_contains "$out" "kagi-from-cache" "Mutant (lib keeps xtrace) is caught: secret traced"
 }
 
+# A symlinked cache is refused even when its target is the user's own 0600
+# cache: sourcing follows the link, so the link could aim anywhere (#1904).
+test_cache_symlink_rejected() {
+    local link="$TEST_TEMP_DIR/cache-link"
+    command ln -s "$CACHE_FILE" "$link"
+    assert_equals "[rc=1]" "$(_lib "op_secrets_cache_get KAGI_API_KEY '$link'" | command tail -n1)" \
+        "get: symlinked cache returns 1"
+    assert_equals "<unset>[rc=0]" \
+        "$(_lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
+        "load: symlinked cache exports nothing"
+    local m="$TEST_TEMP_DIR/lib-no-symlink.sh" err
+    err=$(_mutant "$m" "$_MUT_SYMLINK" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "kagi-from-cache[rc=0]" \
+        "$(LIB_SRC="$m" _lib "op_secrets_cache_get KAGI_API_KEY '$link'" | command tr -d '\n')" \
+        "Mutant (no symlink guard) is caught: get reads through the link"
+    assert_equals "Cached User[rc=0]" \
+        "$(LIB_SRC="$m" _lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
+        "Mutant (no symlink guard) is caught: load reads through the link"
+}
+
+# A cache others could have written (anything but 0600) is refused (#1904).
+test_cache_mode_rejected() {
+    command chmod 644 "$CACHE_FILE"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tail -n1)" \
+        "get: 0644 cache returns 1"
+    assert_equals "<unset>[rc=0]" \
+        "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "load: 0644 cache exports nothing"
+    command chmod 640 "$CACHE_FILE"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tail -n1)" \
+        "get: 0640 cache returns 1"
+    command chmod 644 "$CACHE_FILE"
+    local m="$TEST_TEMP_DIR/lib-no-mode.sh" err
+    err=$(_mutant "$m" "$_MUT_MODE" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "kagi-from-cache[rc=0]" \
+        "$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tr -d '\n')" \
+        "Mutant (no mode guard) is caught: get reads a 0644 cache"
+    assert_equals "Cached User[rc=0]" \
+        "$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "Mutant (no mode guard) is caught: load reads a 0644 cache"
+}
+
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
 run_test_with_setup test_dest_src_mapping "DEST=SRC maps the cache entry"
 run_test_with_setup test_env_wins_over_cache "Environment beats the cache"
 run_test_with_setup test_quoted_value_round_trips "Quoted values round-trip"
 run_test_with_setup test_only_requested_names_leak "Only requested names reach the child (mutation-checked)"
 run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
-run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored"
+run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
+run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutation-checked)"
+run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_usage_errors "Usage errors exit 2"
 run_test_with_setup test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
 run_test_with_setup test_cache_get_returns "op_secrets_cache_get return codes + verbatim value"
