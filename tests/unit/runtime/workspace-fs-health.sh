@@ -623,20 +623,61 @@ test_unopenable_git_dir_at_workspace_root_is_reported() {
         "A broken root .git must not stop discovery of the repos under it"
 }
 
+# The script's own log prefix, read from its source rather than hard-coded, so
+# a planted name forges a line indistinguishable from a real one and the
+# forged-line checks below follow the prefix if it is ever renamed.
+# test_log_prefix_matches_the_script_output pins that this read is not empty.
+fs_health_log_prefix() {
+    command sed -n 's/^LOG_PREFIX="\(.*\)"$/\1/p' "$FS_HEALTH_SCRIPT"
+}
+
+# The number of lines of output $1 that open with "<LOG_PREFIX> FORGED" — a log
+# line forged by a newline in a planted name. Compared as a literal string, not
+# a regex: the prefix carries brackets.
+count_forged_lines() {
+    local output="$1" forged line n=0
+    forged="$(fs_health_log_prefix) FORGED"
+    while IFS= read -r line; do
+        if [[ "$line" == "$forged"* ]]; then
+            n=$((n + 1))
+        fi
+    done <<<"$output"
+    command echo "$n"
+}
+
+test_log_prefix_matches_the_script_output() {
+    # The forged-line checks are only as good as the prefix they look for: an
+    # empty or stale read would make every one of them pass vacuously.
+    local prefix
+    prefix=$(fs_health_log_prefix)
+    assert_not_empty "$prefix" "LOG_PREFIX should be readable from the script source"
+
+    local output
+    output=$(run_fs_health_workspace "$TEST_TEMP_DIR/no-such-workspace" insensitive)
+    assert_contains "$output" "$prefix workspace root" \
+        "The prefix read from the source should be the one the script prints"
+}
+
 test_unopenable_git_dir_report_escapes_the_name() {
     # The name is chosen by whoever can write under the workspace. Printed raw,
     # an embedded newline would forge a log line of the attacker's choosing;
     # %q keeps the whole name on the refusal's own line.
     local ws="$TEST_TEMP_DIR/ws-unopenable-forge"
-    local name=$'orphan\n[workspace-fs-health] FORGED'
+    local name
+    name=$'orphan\n'"$(fs_health_log_prefix) FORGED"
     plant_git_pointer "$ws/$name" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
 
     local output
     output=$(run_fs_health_workspace "$ws" insensitive)
 
-    assert_contains "$output" "git cannot open its git dir" \
-        "The unopenable entry should still be reported"
-    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+    # The escaped name itself, not just the message: a refusal that dropped or
+    # blanked the name would still say "git cannot open" — anonymously (#923).
+    assert_contains "$output" "$(command printf '%q' "$ws_real/$name"): git cannot open its git dir" \
+        "The unopenable entry should be reported under its %q-escaped name"
+    assert_equals "0" "$(count_forged_lines "$output")" \
         "An embedded newline must not start a forged log line"
 }
 
@@ -659,7 +700,7 @@ test_unopenable_git_dir_report_neutralizes_git_reason() {
 if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
     n=\$(( \$(command cat "$counter" 2>/dev/null || command echo 0) + 1 ))
     command echo "\$n" >"$counter"
-    command printf 'fatal: bad \\033[31mred call %s\\n[workspace-fs-health] FORGED\\n' "\$n" >&2
+    command printf 'fatal: bad \\033[31mred call %s\\n$(fs_health_log_prefix) FORGED\\n' "\$n" >&2
     exit 128
 fi
 exec "$real_git" "\$@"
@@ -672,7 +713,7 @@ REASON_STUB_EOF
 
     assert_contains "$output" "(git: fatal: bad ?[31mred call 1)" \
         "git's first line, from the failing run itself, should be relayed with control characters neutralized"
-    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+    assert_equals "0" "$(count_forged_lines "$output")" \
         "A second line of git's reason must not reach the log as a forged line"
     assert_equals "0" "$(command printf '%s' "$output" | command grep -c $'\e' || true)" \
         "No raw ESC byte from git's reason may reach the log"
@@ -875,6 +916,92 @@ test_unopenable_git_dir_report_without_scratch_file() {
         "A missing scratch file should be named, not passed off as git saying nothing"
 }
 
+test_unopenable_git_dir_report_falls_back_to_the_first_line() {
+    # With no `fatal:` line at all, the reason is git's FIRST line — not
+    # nothing, and not the "no error output" default reserved for silence.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-nofatal"
+    local stub="$TEST_TEMP_DIR/nofatal-git-stub"
+    local reason_file="$TEST_TEMP_DIR/nofatal-reason"
+    command printf 'error: x\nerror: second line\n' >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "victim: git cannot open its git dir — not repairing (git: error: x)" \
+        "Without a fatal: line the relayed reason should be git's first line"
+}
+
+test_unopenable_git_dir_report_names_empty_stderr() {
+    # git failing with nothing on stderr is reported as exactly that, rather
+    # than as an empty "(git: )" that reads like a dropped reason.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-silent"
+    local stub="$TEST_TEMP_DIR/silent-git-stub"
+    local reason_file="$TEST_TEMP_DIR/silent-reason"
+    : >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "victim: git cannot open its git dir — not repairing (git: no error output)" \
+        "A git that fails silently should be reported as giving no error output"
+}
+
+test_trust_gate_closes_its_scratch_descriptor_per_entry() {
+    # Each trust-gate call opens a descriptor on its scratch file. If it is not
+    # closed per entry, every scanned repo leaks one, and git — which inherits
+    # the descriptors — sees the count climb. A stub records the count it
+    # inherits on every trust-gate rev-parse; across several repos it must not
+    # grow. Every repo here is healthy, so each call takes the same path.
+    local ws="$TEST_TEMP_DIR/ws-fd-leak"
+    local stub="$TEST_TEMP_DIR/fdcount-git-stub"
+    local counts="$TEST_TEMP_DIR/fdcount-log"
+    local real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<FDCOUNT_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command ls /proc/\$\$/fd | command wc -l >>"$counts"
+fi
+exec "$real_git" "\$@"
+FDCOUNT_STUB_EOF
+    command chmod +x "$stub"
+    local i
+    for i in 1 2 3 4 5; do
+        make_repo "$ws/repo$i"
+    done
+
+    FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive >/dev/null
+
+    assert_equals "5" "$(command wc -l <"$counts" | command tr -d ' ')" \
+        "The stub should have seen one trust-gate rev-parse per repo"
+    assert_equals "1" "$(command sort -u "$counts" | command wc -l | command tr -d ' ')" \
+        "The descriptor count git inherits must not grow from one repo to the next"
+}
+
+test_unopenable_git_dir_report_when_scratch_file_cannot_be_opened() {
+    # The other half of "no scratch file": mktemp succeeds but the descriptor
+    # cannot be opened on it. bash allocates {var} descriptors from 10 up, so a
+    # descriptor limit of 10 fails exactly that exec while mktemp, rm and git
+    # (all under it) still run. The refusal must still happen with the
+    # not-captured reason, and the scratch file must not be left in TMPDIR.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-noexec"
+    local tmp="$TEST_TEMP_DIR/noexec-tmpdir"
+    command mkdir -p "$tmp"
+    plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local output
+    output=$(ulimit -n 10 && TMPDIR="$tmp" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "orphan: git cannot open its git dir — not repairing (git: reason not captured: no scratch file)" \
+        "A scratch file that cannot be opened should be named, not passed off as git saying nothing"
+    assert_equals "" "$(command ls -A "$tmp")" \
+        "A scratch file that could not be opened must still be removed"
+}
+
 test_killed_scan_leaves_no_scratch_file() {
     # The scan can be killed while git runs (a stalled bind mount, a container
     # stopped mid-boot). The scratch file holding git's stderr must already be
@@ -930,19 +1057,30 @@ test_trust_gate_refusals_escape_planted_names() {
     # symlink, and the entry plus the git dir its planted pointer names. None
     # may let an embedded newline start a forged log line.
     local ws="$TEST_TEMP_DIR/ws-refusal-forge"
+    local prefix link_name ptr_name
+    prefix=$(fs_health_log_prefix)
+    link_name=$'link\n'"$prefix FORGED-LINK"
+    ptr_name=$'evil\n'"$prefix FORGED-PTR"
     seed_outside_repo
     command mkdir -p "$ws"
-    command ln -s "$OUTSIDE_REPO" "$ws/"$'link\n[workspace-fs-health] FORGED-LINK'
-    plant_git_pointer "$ws/"$'evil\n[workspace-fs-health] FORGED-PTR' "$OUTSIDE_REPO/.git"
+    command ln -s "$OUTSIDE_REPO" "$ws/$link_name"
+    plant_git_pointer "$ws/$ptr_name" "$OUTSIDE_REPO/.git"
+
+    # Discovery walks the resolved root, and the gate is handed the resolved
+    # entry, so both refusals name paths under it.
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
 
     local output
     output=$(run_fs_health_workspace "$ws" insensitive)
 
-    assert_contains "$output" "is a symlink" \
-        "The planted symlink should still be refused"
+    assert_contains "$output" "$(command printf '%q' "$ws_real/$link_name") is a symlink" \
+        "The planted symlink should be refused under its %q-escaped name"
+    assert_contains "$output" "$(command printf '%q' "$ws_real/$ptr_name"): git dir " \
+        "The planted pointer's refusal should carry its %q-escaped name"
     assert_contains "$output" "is neither this entry's own .git" \
         "The planted pointer should reach the neither-own-nor-registered refusal"
-    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+    assert_equals "0" "$(count_forged_lines "$output")" \
         "No refusal may let an embedded newline start a forged log line"
 }
 
@@ -951,7 +1089,8 @@ test_trust_gate_refusal_escapes_planted_git_dir_path() {
     # git dir whose own path carries a newline must not forge a log line
     # through the "%q" git-dir slot of the refusal.
     local ws="$TEST_TEMP_DIR/ws-gitdir-forge"
-    local victim="$TEST_TEMP_DIR/"$'victim\n[workspace-fs-health] FORGED-GITDIR'
+    local victim
+    victim="$TEST_TEMP_DIR/"$'victim\n'"$(fs_health_log_prefix) FORGED-GITDIR"
     make_repo "$victim"
     command mkdir -p "$ws"
     plant_git_pointer "$ws/evil" "$victim/.git"
@@ -961,7 +1100,7 @@ test_trust_gate_refusal_escapes_planted_git_dir_path() {
 
     assert_contains "$output" "is neither this entry's own .git" \
         "The pointer at the newline-named git dir should reach the refusal whose git-dir slot this pins"
-    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+    assert_equals "0" "$(count_forged_lines "$output")" \
         "A newline in the planted git-dir path must not forge a log line"
 }
 
@@ -1081,14 +1220,21 @@ test_registered_to_refusal_escapes_planted_name() {
 
     local wt_gitdir
     wt_gitdir=$(git -C "$ws/real-wt" rev-parse --absolute-git-dir 2>/dev/null)
-    plant_git_pointer "$ws/"$'impostor\n[workspace-fs-health] FORGED-REG' "$wt_gitdir"
+    local name
+    name=$'impostor\n'"$(fs_health_log_prefix) FORGED-REG"
+    plant_git_pointer "$ws/$name" "$wt_gitdir"
+
+    local ws_real
+    ws_real=$(cd "$ws" && pwd -P)
 
     local output
     output=$(run_fs_health_workspace "$ws" sensitive)
 
+    assert_contains "$output" "$(command printf '%q' "$ws_real/$name"): git dir " \
+        "The registered-to refusal should carry the impostor's %q-escaped name"
     assert_contains "$output" "is registered to" \
         "The newline-named impostor should reach the registered-to refusal"
-    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+    assert_equals "0" "$(count_forged_lines "$output")" \
         "The registered-to refusal must not let an embedded newline forge a log line"
 }
 
@@ -2070,6 +2216,7 @@ run_test_with_setup test_separate_git_dir_is_refused_by_discovery "Discovery ref
 run_test_with_setup test_separate_git_dir_repaired_in_single_scope "Single scope still repairs a --separate-git-dir repo"
 run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "A pointer at a non-.git-named victim is refused"
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
+run_test_with_setup test_log_prefix_matches_the_script_output "The derived log prefix is the one the script prints"
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
 run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
@@ -2081,6 +2228,10 @@ run_test_with_setup test_unopenable_git_dir_report_neutralizes_bidi_in_reason "T
 run_test_with_setup test_unopenable_git_dir_report_caps_after_neutralizing "The unopenable report caps after neutralizing"
 run_test_with_setup test_unopenable_git_dir_report_escapes_bidi_in_the_name "The unopenable report escapes bidi in the name"
 run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
+run_test_with_setup test_unopenable_git_dir_report_falls_back_to_the_first_line "Without a fatal: line the report relays git's first line"
+run_test_with_setup test_unopenable_git_dir_report_names_empty_stderr "The unopenable report names silent git stderr"
+run_test_with_setup test_trust_gate_closes_its_scratch_descriptor_per_entry "The trust gate leaks no descriptor per repo"
+run_test_with_setup test_unopenable_git_dir_report_when_scratch_file_cannot_be_opened "The unopenable report names an unopenable scratch file"
 run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
 run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
