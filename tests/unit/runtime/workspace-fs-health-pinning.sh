@@ -395,6 +395,46 @@ test_worktree_missing_back_pointer_is_refused() {
         "A worktree pinned to an orphaned admin dir must not be repaired"
 }
 
+test_worktree_back_pointer_not_naming_dot_git_is_refused() {
+    # A record must name a `.git`; anything else is not a worktree registration.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$PROJECT_ROOT/.worktrees/x/notgit" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A back-pointer not naming a .git must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned through a non-.git record must not be repaired"
+}
+
+test_worktree_back_pointer_refusal_escapes_hostile_path() {
+    # The resolved back-pointer is printed in the refusal, and its directory
+    # name is chosen by whoever can write under the workspace: an ESC in it
+    # must reach the log escaped, never raw.
+    seed_two_worktrees
+    local admin_y hostile
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    hostile="$TEST_TEMP_DIR/evil"$'\e'"[31mred"
+    command mkdir -p "$hostile"
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$hostile/.git" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "not to this worktree — not repairing" \
+        "Fixture: the hostile back-pointer must reach the refusal"
+    assert_not_contains "$output" $'\e' \
+        "A hostile back-pointer must not reach the log as a raw escape"
+    assert_contains "$output" '\E[31mred' \
+        "The hostile name must be printed in its escaped form"
+}
+
 test_worktree_relative_back_pointer_still_repaired() {
     # worktree.useRelativePaths (git 2.48+) records the path relative to the
     # admin dir (<common>/worktrees/x). Planted directly so the test does not
@@ -499,6 +539,8 @@ run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree point
 run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
 run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
 run_test_with_setup test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
+run_test_with_setup test_worktree_back_pointer_not_naming_dot_git_is_refused "Back-pointer not naming a .git is refused"
+run_test_with_setup test_worktree_back_pointer_refusal_escapes_hostile_path "Back-pointer refusal prints a hostile path escaped"
 run_test_with_setup test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
 run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
 run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
