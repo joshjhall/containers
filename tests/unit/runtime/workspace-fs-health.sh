@@ -718,6 +718,56 @@ test_unopenable_git_dir_report_without_scratch_file() {
         "A missing scratch file should be named, not passed off as git saying nothing"
 }
 
+test_killed_scan_leaves_no_scratch_file() {
+    # The scan can be killed while git runs (a stalled bind mount, a container
+    # stopped mid-boot). The scratch file holding git's stderr must already be
+    # gone from $TMPDIR by then, or every such kill leaves one behind.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-kill"
+    local tmp="$TEST_TEMP_DIR/kill-tmpdir"
+    local started="$TEST_TEMP_DIR/kill-git-started"
+    local stub="$TEST_TEMP_DIR/hanging-git-stub"
+    local real_git
+    real_git=$(command -v git)
+    command mkdir -p "$tmp"
+    command cat >"$stub" <<HANG_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command printf '%s\n' "\$\$" >"$started"
+    exec /usr/bin/sleep 30
+fi
+exec "$real_git" "\$@"
+HANG_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    (
+        unset PROJECT_ROOT 2>/dev/null || true
+        export WORKSPACE_ROOT="$ws" FS_CASE_STATE=insensitive TMPDIR="$tmp"
+        export SKIP_CASE_CHECK=false SKIP_CASE_FIX=false FS_HEALTH_ENV_FILE
+        export FS_HEALTH_STAT=/usr/bin/stat FS_HEALTH_GIT="$stub" FS_HEALTH_XATTR_PROBE=""
+        exec bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    ) &
+    local scan_pid=$!
+
+    local _
+    for _ in $(command seq 1 100); do
+        [ -s "$started" ] && break
+        /usr/bin/sleep 0.1
+    done
+    assert_file_exists "$started" "The stub git should be running when the scan is killed"
+
+    local left_while_running
+    left_while_running=$(command ls -A "$tmp")
+    kill -TERM "$scan_pid" 2>/dev/null || true
+    wait "$scan_pid" 2>/dev/null || true
+    kill -TERM "$(command cat "$started" 2>/dev/null)" 2>/dev/null || true
+
+    assert_equals "" "$left_while_running" \
+        "No scratch file may exist in TMPDIR while git runs"
+    assert_equals "" "$(command ls -A "$tmp")" \
+        "Killing the scan mid-git must leave no scratch file behind"
+}
+
 test_trust_gate_refusals_escape_planted_names() {
     # The sibling refusals print names an attacker chooses too: the depth-1
     # symlink, and the entry plus the git dir its planted pointer names. None
@@ -1869,6 +1919,7 @@ run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopena
 run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
 run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
 run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
+run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
 run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"

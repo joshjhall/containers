@@ -1105,17 +1105,29 @@ entry_git_dir_is_trusted() {
     # pointer in between and the log describe a state that was never refused.
     # If no scratch file can be made the refusal still happens; it just says
     # the reason was not captured rather than claiming git gave none.
-    local rev_err="" rev_errf rev_rc=0
-    rev_errf=$(command mktemp 2>/dev/null) || rev_errf=""
-    git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>"${rev_errf:-/dev/null}") || rev_rc=$?
-    if [ -n "$rev_errf" ]; then
+    #
+    # The file is opened on a descriptor and unlinked BEFORE git runs, so a
+    # scan killed while git hangs (a stalled bind mount, a container stop
+    # mid-boot) leaves nothing behind in $TMPDIR — no trap needed, which
+    # matters because a trap here would clobber the caller's. It is read back
+    # through /dev/fd/N, which on Linux reopens the unlinked file at offset 0.
+    local rev_err="" rev_errf rev_errfd="" rev_rc=0
+    if rev_errf=$(command mktemp 2>/dev/null); then
+        # Braces keep the 2>/dev/null temporary: on a bare `exec` it would
+        # silence the whole script's stderr from here on.
+        { exec {rev_errfd}<>"$rev_errf"; } 2>/dev/null || rev_errfd=""
+        command rm -f "$rev_errf"
+    fi
+    if [ -n "$rev_errfd" ]; then
+        git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>&"$rev_errfd") || rev_rc=$?
         if [ "$rev_rc" -ne 0 ]; then
-            rev_err=$(command grep -m 1 '^fatal:' "$rev_errf" 2>/dev/null) ||
-                rev_err=$(command head -n 1 "$rev_errf" 2>/dev/null) || true
+            rev_err=$(command grep -m 1 '^fatal:' "/dev/fd/$rev_errfd" 2>/dev/null) ||
+                rev_err=$(command head -n 1 "/dev/fd/$rev_errfd" 2>/dev/null) || true
             rev_err="${rev_err:-no error output}"
         fi
-        command rm -f "$rev_errf"
+        exec {rev_errfd}>&-
     else
+        git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null) || rev_rc=$?
         rev_err="reason not captured: no scratch file"
     fi
     if [ "$rev_rc" -ne 0 ]; then
