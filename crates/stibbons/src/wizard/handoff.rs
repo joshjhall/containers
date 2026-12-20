@@ -704,15 +704,13 @@ Wizard selections:
     #[cfg(unix)] // shell-script stubs and Unix permission bits
     #[test]
     fn system_claude_probe_rejects_bad_output() {
-        use std::os::unix::fs::PermissionsExt;
         for (body, want) in [
             ("echo nope; exit 0", "printed unexpected output"),
             ("echo denied >&2; exit 1", "failed: denied"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let stub = dir.path().join("claude");
-            std::fs::write(&stub, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_exec_stub(&stub, body, 0o755);
             let err = SystemClaude { bin: Some(stub) }.librarian().unwrap_err().to_string();
             assert!(
                 err.starts_with("`claude plugin marketplace list --json` ") && err.contains(want),
@@ -749,21 +747,19 @@ Wizard selections:
     #[cfg(unix)] // shell-script stubs and Unix permission bits
     #[test]
     fn system_claude_install_runs_the_exact_argv() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("argv.log");
         let stub = dir.path().join("claude");
-        std::fs::write(
+        crate::test_support::write_exec_stub(
             &stub,
-            format!(
-                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\nprintf '\\n' >> '{}'\n\
-                 [ \"$2\" = enable ] && exit 3\nexit 0\n",
+            &format!(
+                "printf '%s|' \"$@\" >> '{}'\nprintf '\\n' >> '{}'\n\
+                 [ \"$2\" = enable ] && exit 3\nexit 0",
                 log.display(),
                 log.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         let mut cli = SystemClaude { bin: Some(stub) };
 
         cli.install(Install::Marketplace).unwrap();

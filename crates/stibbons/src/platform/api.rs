@@ -206,8 +206,6 @@ pub fn http_status(stderr: &str) -> Option<u16> {
 
 #[cfg(all(test, unix))]
 mod cli_tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use serde_json::json;
 
     use super::*;
@@ -220,8 +218,7 @@ mod cli_tests {
     fn stub_with_mode(body: &str, mode: u32) -> (tempfile::TempDir, CliApi) {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("fakecli");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        crate::test_support::write_exec_stub(&path, body, mode);
         let program: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
         (dir, CliApi { program, timeout: DEFAULT_CLI_TIMEOUT })
     }
