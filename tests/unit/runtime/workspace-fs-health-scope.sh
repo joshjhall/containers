@@ -180,6 +180,40 @@ test_relative_subdir_project_root_is_persisted_absolute() {
         "A relative ./project root is persisted as its absolute path"
 }
 
+test_relative_root_under_symlinked_cwd_is_persisted_physical() {
+    # Both fixtures above are plain directories, so `pwd` and `pwd -P` agree
+    # there. Enter through a symlink so the two differ: the persisted value must
+    # be the physical path, which is what the denylist also compared.
+    local link="$TEST_TEMP_DIR/cwd-link"
+    command ln -s "$PROJECT_ROOT" "$link"
+    run_fs_health_relative_root "$link" "." >/dev/null
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A relative root reached through a symlinked cwd is persisted physically"
+}
+
+test_relative_root_ignores_inherited_cdpath() {
+    # With CDPATH set, bash's `cd project` searches CDPATH and prints the match,
+    # so resolution could land on a decoy instead of the cwd-relative repo the
+    # .git gate tested — or capture a two-line value.
+    make_repo "$TEST_TEMP_DIR/decoy/project"
+    (
+        cd "$TEST_TEMP_DIR" || exit 1
+        export CDPATH="$TEST_TEMP_DIR/decoy"
+        export PROJECT_ROOT="project"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    )
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "An inherited CDPATH must not redirect the persisted root to a decoy"
+}
+
 test_absolute_project_root_is_persisted_verbatim() {
     # Absolute roots are NOT pwd -P'd: a symlinked mount must keep following
     # its link on the hourly leg. Route the root through a symlink so a
@@ -209,6 +243,8 @@ run_test_with_setup test_named_non_repo_emits_no_empty_diagnostic "Named non-rep
 
 run_test_with_setup test_relative_project_root_is_persisted_absolute "Relative PROJECT_ROOT='.' is persisted absolute (#1920)"
 run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
+run_test_with_setup test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
+run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 
 # Generate test report
