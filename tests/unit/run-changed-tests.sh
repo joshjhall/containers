@@ -212,6 +212,8 @@ test_runtime_mapping_emits_all_siblings() {
         "fragment-loading sibling suite must be included (#1090)"
     assert_contains "$out" "workspace-fs-health-signing.sh" \
         "fixture signing-override sibling suite must be included (#1794)"
+    assert_contains "$out" "workspace-fs-health-pinning.sh" \
+        "git-dir pinning sibling suite must be included (#922)"
 
     # Every emitted path must be a real file — a stale glob would otherwise
     # feed a nonexistent path to the runner.
@@ -222,8 +224,8 @@ test_runtime_mapping_emits_all_siblings() {
         assert_file_exists "$path" "mapped test path must exist: $path"
     done <<<"$out"
 
-    assert_equals "9" "$count" \
-        "exactly the nine known workspace-fs-health suites must be mapped"
+    assert_equals "10" "$count" \
+        "exactly the ten known workspace-fs-health suites must be mapped"
 }
 
 test_runtime_mapping_keeps_prefixed_suites() {
@@ -420,6 +422,7 @@ $TESTS_DIR/unit/bin/check-versions.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-cron-entry.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-fragment.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-index-lock.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-pinning.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-scope.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-signing.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-submodules.sh

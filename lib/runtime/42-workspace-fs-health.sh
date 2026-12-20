@@ -235,16 +235,26 @@ esac
 #
 # An unresolvable root is left to the existing "does not exist" report below
 # rather than rejected here, so a simple typo keeps its clearer diagnostic.
-if [ "$FS_HEALTH_ROOT_REJECTED" != "true" ]; then
-    FS_HEALTH_ROOT_RESOLVED=$(cd "$WORKSPACE_ROOT" 2>/dev/null && pwd -P) || FS_HEALTH_ROOT_RESOLVED=""
+#
+# Shared by BOTH scopes (issue #922): #916 added this for WORKSPACE_ROOT only,
+# so `PROJECT_ROOT=/` walked straight past it. Single scope applies the
+# denylist, but NOT the absolute-path rule above — `workspace-fs-health .` is a
+# supported on-demand call, and an operator at a terminal naming "." means the
+# directory they are in, not a guess.
+#
+# Args: $1 = variable name (for the report), $2 = its value.
+# Returns 1, after reporting, when the value names a root this script refuses.
+fs_health_root_is_scannable() {
+    local name="$1" value="$2" resolved candidate
 
+    resolved=$(cd "$value" 2>/dev/null && pwd -P) || resolved=""
     # Collapse repeated leading slashes before comparing. `pwd -P` does NOT do
     # this for the two-slash case: POSIX explicitly permits an implementation to
     # treat a leading `//` as distinct, and this one does — measured, `cd // &&
     # pwd -P` prints `//`, so a bare `= "/"` comparison still let `//` through
     # and the sweep proceeded.
-    while [ "$FS_HEALTH_ROOT_RESOLVED" != "${FS_HEALTH_ROOT_RESOLVED#//}" ]; do
-        FS_HEALTH_ROOT_RESOLVED="${FS_HEALTH_ROOT_RESOLVED#/}"
+    while [ "$resolved" != "${resolved#//}" ]; do
+        resolved="${resolved#/}"
     done
 
     # Refuse the filesystem root AND the well-known system trees, which #916
@@ -277,21 +287,26 @@ if [ "$FS_HEALTH_ROOT_REJECTED" != "true" ]; then
     #
     # Matching the literal too closes both, and costs nothing: a path spelled
     # exactly as a system root is refused whether or not it can be resolved.
-    for FS_HEALTH_ROOT_CANDIDATE in "$FS_HEALTH_ROOT_RESOLVED" "${WORKSPACE_ROOT%/}"; do
-        [ -n "$FS_HEALTH_ROOT_CANDIDATE" ] || continue
-        case "$FS_HEALTH_ROOT_CANDIDATE" in
+    for candidate in "$resolved" "${value%/}"; do
+        [ -n "$candidate" ] || continue
+        case "$candidate" in
             '/')
-                command echo "$LOG_PREFIX refusing to scan WORKSPACE_ROOT='${WORKSPACE_ROOT}' — it resolves to the filesystem root" >&2
-                FS_HEALTH_ROOT_REJECTED=true
-                break
+                command echo "$LOG_PREFIX refusing to scan ${name}='${value}' — it resolves to the filesystem root" >&2
+                return 1
                 ;;
             /home | /root | /etc | /usr | /var | /opt | /srv | /tmp | /boot | /dev | /proc | /sys | /run | /bin | /sbin | /lib | /lib32 | /lib64 | /mnt | /media | /usr/bin | /usr/sbin | /usr/lib | /usr/lib32 | /usr/lib64 | /usr/local)
-                command echo "$LOG_PREFIX refusing to scan WORKSPACE_ROOT='${WORKSPACE_ROOT}' — '${FS_HEALTH_ROOT_CANDIDATE}' is a system directory, not a workspace" >&2
-                FS_HEALTH_ROOT_REJECTED=true
-                break
+                command echo "$LOG_PREFIX refusing to scan ${name}='${value}' — '${candidate}' is a system directory, not a workspace" >&2
+                return 1
                 ;;
         esac
     done
+
+    return 0
+}
+
+if [ "$FS_HEALTH_ROOT_REJECTED" != "true" ] &&
+    ! fs_health_root_is_scannable WORKSPACE_ROOT "$WORKSPACE_ROOT"; then
+    FS_HEALTH_ROOT_REJECTED=true
 fi
 
 # Neutralize an inherited git environment before ANY git runs (issue #886).
@@ -500,23 +515,22 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT \
     GIT_CONFIG_PARAMETERS
 
-# Injection seam for the RESOLUTION PROBES in repair_linked_worktrees (#886).
+# Injection seam for EVERY git call this script makes (#886, widened in #922).
 #
-# SCOPE, stated precisely because the name reads broader than the wiring: this
-# substitutes the four git calls in repair_linked_worktrees (the three
-# `rev-parse` probes and the `worktree list` enumeration) — NOT every git call
-# in the file. check_ignorecase and check_symlinks (now in the sourced
-# lib/workspace-fs-health-repo-tree.sh, #1090) keep calling `git` directly,
-# because their failure modes are already observable through the config and the
-# index, so they need no seam to be testable. Widen this only if a specific test
-# needs it; a seam nothing drives is dead weight.
+# SCOPE. It began as a seam for the four resolution probes in
+# repair_linked_worktrees alone. Issue #922 routed every repair through fs_git
+# (lib/workspace-fs-health-repo-tree.sh), which pins the validated git dir and
+# calls git through this seam — so a test can now also make a git call SWAP a
+# `.git` pointer mid-run, which is the only way to win the gate-to-write race
+# on demand and prove the pin holds. Bare `git` survives only in log text.
 #
-# WHY THOSE FOUR. They are guarded by `|| return 0` by design — this script must
-# never be why a container fails to start — which makes their failure path
-# invisible: exactly how the git-2.31 `--path-format=absolute` regression
-# no-opped the whole #882 feature on Debian 11 (git 2.30.2) with no diagnostic
-# — that distro is gone (#933), but the silent-failure shape it exposed is not.
-# Substituting the binary is the only way to drive such a failure on demand.
+# WHY THE PROBES NEEDED IT FIRST. They are guarded by `|| return 0` by design —
+# this script must never be why a container fails to start — which makes their
+# failure path invisible: exactly how the git-2.31 `--path-format=absolute`
+# regression no-opped the whole #882 feature on Debian 11 (git 2.30.2) with no
+# diagnostic — that distro is gone (#933), but the silent-failure shape it
+# exposed is not. Substituting the binary is the only way to drive such a
+# failure on demand.
 #
 # A PATH-shadowed stub does NOT work here: /etc/bash_env rebuilds PATH for
 # non-interactive bash, so the stub is silently ignored inside this script's own
@@ -691,7 +705,8 @@ unset _fs_health_repo_tree_lib
 repair_linked_worktrees() {
     local project_root="$1"
     local root_prefix="${2:-}"
-    local main_toplevel wt wt_listed rel label saved_state
+    local pinned_git_dir="$3"
+    local main_toplevel wt wt_listed wt_git_dir rel label saved_state
 
     # ONLY enumerate from the main worktree. `git worktree list` is repo-GLOBAL:
     # asked from inside a linked worktree it returns the whole set, including
@@ -719,9 +734,13 @@ repair_linked_worktrees() {
     #      resolves symlinks on both sides — so a PROJECT_ROOT reached through a
     #      symlinked path component (exactly the environment this script exists
     #      for) cannot produce a false mismatch between the two forms.
+    #
+    # Every probe goes through fs_git with the PINNED git dir (issue #922): a
+    # `.git` swapped after the gate would otherwise make `worktree list`
+    # enumerate — and this walk then repair — another repository's worktrees.
     local git_dir common_dir
-    git_dir=$("$FS_HEALTH_GIT" -C "$project_root" rev-parse --git-dir 2>/dev/null) || return 0
-    common_dir=$("$FS_HEALTH_GIT" -C "$project_root" rev-parse --git-common-dir 2>/dev/null) || return 0
+    git_dir=$(fs_git "$project_root" "$pinned_git_dir" rev-parse --git-dir 2>/dev/null) || return 0
+    common_dir=$(fs_git "$project_root" "$pinned_git_dir" rev-parse --git-common-dir 2>/dev/null) || return 0
 
     # Relative outputs are relative to the repo root, so resolve from there.
     git_dir=$(cd "$project_root" 2>/dev/null && cd "$git_dir" 2>/dev/null && pwd -P) || return 0
@@ -738,7 +757,7 @@ repair_linked_worktrees() {
     # the main root would simply be walked a second time, mislabeled with an
     # absolute path — but it is a confusing duplicate diagnostic for the very
     # root the run already covered, so both sides are resolved the same way.
-    main_toplevel=$("$FS_HEALTH_GIT" -C "$project_root" rev-parse --show-toplevel 2>/dev/null) || return 0
+    main_toplevel=$(fs_git "$project_root" "$pinned_git_dir" rev-parse --show-toplevel 2>/dev/null) || return 0
     main_toplevel=$(cd "$main_toplevel" 2>/dev/null && pwd -P) || return 0
 
     # `worktree list --porcelain` emits stanzas whose first line is
@@ -797,6 +816,23 @@ repair_linked_worktrees() {
         # bare and once labeled, which is the duplicate-and-mislabel symptom the
         # ledger exists to prevent, arriving by the other route.
         fs_health_seen "$wt" && continue
+
+        # Pin the worktree's git dir ONCE, and only if it is one of THIS repo's
+        # worktree admin dirs (issue #922). The worktree's `.git` is a pointer
+        # file in a directory this scan does not control; the registration that
+        # `worktree list` reported lives in our common dir, so a git dir anywhere
+        # else means the pointer no longer agrees with the registration.
+        wt_git_dir=$(fs_health_git_dir_of "$wt") || continue
+        case "$wt_git_dir" in
+            "${common_dir}/worktrees/"*) ;;
+            *)
+                command echo "$LOG_PREFIX ${label%/}: worktree git dir '$wt_git_dir' is not registered under '$common_dir' — not repairing" >&2
+                continue
+                ;;
+        esac
+
+        # Claimed only AFTER the pin is accepted: a refused worktree is left for
+        # depth-1 discovery to judge on its own, rather than blocking it.
         fs_health_mark_scanned "$wt"
 
         # A worktree INSIDE the project root is on the project's mount by
@@ -823,7 +859,7 @@ repair_linked_worktrees() {
         # on a shell FUNCTION has scoping that differs between bash modes, so
         # leaking the downgraded verdict into later roots is a real risk.
         if [ "$rel" != "$wt" ]; then
-            repair_repo_tree "$wt" "$label" 0
+            repair_repo_tree "$wt" "$label" 0 "$wt_git_dir"
         else
             # ANNOUNCE the out-of-tree root before repairing it (issue #886).
             #
@@ -853,10 +889,10 @@ repair_linked_worktrees() {
 
             saved_state="$FS_CASE_STATE"
             FS_CASE_STATE=unknown
-            repair_repo_tree "$wt" "$label" 0
+            repair_repo_tree "$wt" "$label" 0 "$wt_git_dir"
             FS_CASE_STATE="$saved_state"
         fi
-    done < <("$FS_HEALTH_GIT" -C "$project_root" worktree list --porcelain 2>/dev/null |
+    done < <(fs_git "$project_root" "$pinned_git_dir" worktree list --porcelain 2>/dev/null |
         /usr/bin/awk '/^worktree / { print substr($0, 10) }')
 
     return 0
@@ -901,7 +937,12 @@ fs_health_mark_scanned() {
 # and its submodules, then walk its linked worktrees.
 #
 # Args: $1 = repo root, $2 = display prefix for log lines ("" for a top-level
-#       root; a submodule/worktree prefix is supplied by the walks themselves)
+#       root; a submodule/worktree prefix is supplied by the walks themselves),
+#       $3 = the git dir discovery's trust gate validated for this root. Empty
+#       in single scope, where there is no gate and it is pinned here instead.
+#
+# Every repair below operates on that ONE git dir (issue #922) — see fs_git in
+# the repo-tree fragment for the race this closes and the residual it accepts.
 #
 # SKIPS a root already covered earlier in this run. Depth-1 discovery and the
 # two in-repo walks can legitimately name the same directory: when WORKSPACE_ROOT
@@ -921,16 +962,20 @@ fs_health_mark_scanned() {
 # the same directory look like two — the same normalization, for the same
 # reason, that repair_linked_worktrees applies to its own comparisons.
 scan_root() {
-    local root="$1" label_prefix="${2:-}"
+    local root="$1" label_prefix="${2:-}" git_dir="${3:-}"
     local resolved
 
     resolved=$(fs_health_resolve "$root")
     fs_health_seen "$resolved" && return 0
     fs_health_mark_scanned "$resolved"
 
+    if [ -z "$git_dir" ]; then
+        git_dir=$(fs_health_git_dir_of "$root") || return 0
+    fi
+
     detect_case_state "$root"
-    repair_repo_tree "$root" "$label_prefix" 0
-    repair_linked_worktrees "$root" "$label_prefix"
+    repair_repo_tree "$root" "$label_prefix" 0 "$git_dir"
+    repair_linked_worktrees "$root" "$label_prefix" "$git_dir"
 
     return 0
 }
@@ -1011,19 +1056,35 @@ entry_is_gitlink_of_parent() {
         /usr/bin/awk -F'\t' '$1 ~ /^160000 / { found = 1 } END { exit !found }'
 }
 
+#
+# ON ACCEPT, sets FS_HEALTH_TRUSTED_GIT_DIR to the git dir it judged (issue
+# #922). That value — not the entry's `.git`, re-read later — is what every
+# repair then operates on, so the thing validated and the thing written are the
+# same thing. A global rather than stdout because the refusals below already
+# report on stderr and the callers test the return code.
+FS_HEALTH_TRUSTED_GIT_DIR=""
 entry_git_dir_is_trusted() {
     local entry="$1"
     local git_dir back_pointer entry_resolved back_resolved
 
+    FS_HEALTH_TRUSTED_GIT_DIR=""
+
+    # Resolve the entry BEFORE asking git where its git dir is, and run git
+    # against that resolved path (issue #922). The other order — ask git, then
+    # resolve the entry to compare — let the two disagree: swap the entry for a
+    # symlink to a victim between them and both sides name the victim, so the
+    # comparison matched and the gate ACCEPTED it. In this order a swap makes
+    # git's realpath differ from the path resolved first, which rejects.
+    entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || return 1
+
     # An unreadable or non-repo entry is not a rejection — discover_repos has
     # already established the .git exists, so a failure here means git itself
     # would not open it, and there is nothing to repair either way.
-    git_dir=$("$FS_HEALTH_GIT" -C "$entry" rev-parse --absolute-git-dir 2>/dev/null) || return 1
-
-    entry_resolved=$(fs_health_resolve "$entry")
+    git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null) || return 1
 
     # Ordinary repo: the git dir is the entry's own .git.
     if [ "$git_dir" = "${entry_resolved}/.git" ]; then
+        FS_HEALTH_TRUSTED_GIT_DIR="$git_dir"
         return 0
     fi
 
@@ -1036,6 +1097,7 @@ entry_git_dir_is_trusted() {
         # Trailing newline is part of the file; strip it before comparing.
         back_resolved="${back_resolved%$'\n'}"
         if [ "$back_resolved" = "${entry_resolved}/.git" ]; then
+            FS_HEALTH_TRUSTED_GIT_DIR="$git_dir"
             return 0
         fi
         # A back-pointer naming a DIFFERENT entry is the clearest rejection
@@ -1104,10 +1166,19 @@ entry_git_dir_is_trusted() {
 # What IS an error, and is reported rather than skipped silently, is an entry
 # that looks like a repo but whose git dir this run will not follow — see
 # entry_git_dir_is_trusted (issue #916).
+#
+# OUTPUT (issue #922): NUL-delimited triples, `<label>\0<root>\0<git dir>\0`.
+#   label    the entry as found under WORKSPACE_ROOT — what log lines print
+#   root     its physical path, resolved ONCE — what the repairs run in
+#   git dir  the one the trust gate validated — what every git call pins
+# Handing the validated values forward is the point: the consumer never
+# re-derives either from the entry path, so nothing between the gate and the
+# write can change what the write targets.
 discover_repos() {
-    local entry
+    local entry name ws_resolved entry_resolved
 
     [ -d "$WORKSPACE_ROOT" ] || return 0
+    ws_resolved=$(cd "$WORKSPACE_ROOT" 2>/dev/null && pwd -P) || return 0
 
     # The root gets the SAME trust gate as a depth-1 entry (issue #916). It is
     # the identical shape — a `.git` that may be a pointer — and exempting it
@@ -1118,8 +1189,8 @@ discover_repos() {
     # No symlink check here, deliberately: WORKSPACE_ROOT is the operator's own
     # input, so a symlinked workspace root is a configuration they chose, not a
     # link discovered inside a directory this scan was pointed at.
-    if [ -e "${WORKSPACE_ROOT}/.git" ] && entry_git_dir_is_trusted "$WORKSPACE_ROOT"; then
-        command printf '%s\n' "$WORKSPACE_ROOT"
+    if [ -e "${ws_resolved}/.git" ] && entry_git_dir_is_trusted "$ws_resolved"; then
+        command printf '%s\0%s\0%s\0' "$WORKSPACE_ROOT" "$ws_resolved" "$FS_HEALTH_TRUSTED_GIT_DIR"
     fi
 
     # `find -mindepth 1 -maxdepth 1` rather than a `for entry in "$ROOT"/*`
@@ -1141,12 +1212,25 @@ discover_repos() {
             continue
         fi
 
-        [ -d "$entry" ] || continue
-        [ -e "${entry}/.git" ] || continue
+        # ONE dereference decides, and everything after uses its result (issue
+        # #922). `[ -L ]` above and a later `[ -d ]` are separate syscalls, so
+        # an entry swapped for a symlink between them passed the first as a
+        # directory and was followed by the second. Resolving once and requiring
+        # the result to be exactly <workspace>/<name> refuses that swap no matter
+        # when it lands — a symlink resolves somewhere else — and the RESOLVED
+        # path is what the gate, the .git test and the repairs all use.
+        name="${entry##*/}"
+        entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || continue
+        if [ "$entry_resolved" != "${ws_resolved}/${name}" ]; then
+            command echo "$LOG_PREFIX ${entry} is a symlink — not following it" >&2
+            continue
+        fi
 
-        entry_git_dir_is_trusted "$entry" || continue
+        [ -e "${entry_resolved}/.git" ] || continue
 
-        command printf '%s\n' "$entry"
+        entry_git_dir_is_trusted "$entry_resolved" || continue
+
+        command printf '%s\0%s\0%s\0' "$entry" "$entry_resolved" "$FS_HEALTH_TRUSTED_GIT_DIR"
     done < <(/usr/bin/find "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
 
     return 0
@@ -1178,11 +1262,22 @@ if [ "$FS_HEALTH_SCOPE" = "single" ]; then
         remove_env_snapshot
         exit 0
     fi
+    # Same `/`-and-system-directory refusal the workspace scope gets (issue
+    # #922) — checked BEFORE the .git test, so `PROJECT_ROOT=/` is reported
+    # rather than silently exiting because / happens to have no .git today.
+    # Clears the snapshot like the other single-scope bail-outs: the hourly leg
+    # must not inherit a root this run refused.
+    if ! fs_health_root_is_scannable PROJECT_ROOT "$PROJECT_ROOT"; then
+        remove_env_snapshot
+        exit 0
+    fi
     if [ ! -e "${PROJECT_ROOT}/.git" ]; then
         remove_env_snapshot
         exit 0
     fi
 
+    # No git dir passed: single scope has no discovery gate (the operator named
+    # the root), so scan_root pins it itself.
     scan_root "$PROJECT_ROOT"
 elif [ "$FS_HEALTH_ROOT_REJECTED" = "true" ]; then
     # The root was refused above and already reported. Scan nothing, and do NOT
@@ -1192,8 +1287,10 @@ elif [ "$FS_HEALTH_ROOT_REJECTED" = "true" ]; then
     :
 else
     FS_HEALTH_REPO_COUNT=0
-    while IFS= read -r fs_health_repo; do
-        [ -n "$fs_health_repo" ] || continue
+    while IFS= read -r -d '' fs_health_repo &&
+        IFS= read -r -d '' fs_health_repo_root &&
+        IFS= read -r -d '' fs_health_repo_git_dir; do
+        [ -n "$fs_health_repo_root" ] && [ -n "$fs_health_repo_git_dir" ] || continue
         FS_HEALTH_REPO_COUNT=$((FS_HEALTH_REPO_COUNT + 1))
 
         # Label every line with the repo it came from (issue #828). The symlink
@@ -1208,7 +1305,11 @@ else
         # it is interpolated as "${label_prefix}${rel}", and it composes with the
         # submodule/worktree prefixes appended beneath it —
         # "/workspace/app/.worktrees/issue-1/AGENTS.md".
-        scan_root "$fs_health_repo" "${fs_health_repo%/}/"
+        #
+        # The repairs run in the RESOLVED root against the VALIDATED git dir
+        # discovery handed over (issue #922); only the label keeps the path as
+        # the operator's workspace spells it.
+        scan_root "$fs_health_repo_root" "${fs_health_repo%/}/" "$fs_health_repo_git_dir"
     done < <(discover_repos)
 
     if [ "$FS_HEALTH_REPO_COUNT" -eq 0 ]; then

@@ -3,7 +3,8 @@
 #
 # SOURCE-ONLY. Sourced by lib/runtime/42-workspace-fs-health.sh, never executed
 # directly and never sourced by anything else. Split out of that script in issue
-# #1090 purely for size; the code below is unchanged by the move.
+# #1090 purely for size. Since #922 every check takes the root's PINNED git dir
+# and calls git only through fs_git (below).
 #
 # Everything here acts on ONE repo root and then recurses into its submodules:
 # the two repairs (core.ignorecase, stale symlink attributes), the two
@@ -13,7 +14,7 @@
 #
 # Reads these from the caller, all defined before the source line:
 #   LOG_PREFIX, FIX_ENABLED, FS_CASE_STATE, FS_HEALTH_MAX_DEPTH
-#   FS_HEALTH_STAT, FS_HEALTH_XATTR_PROBE      (injection seams)
+#   FS_HEALTH_GIT, FS_HEALTH_STAT, FS_HEALTH_XATTR_PROBE   (injection seams)
 #   fs_health_resolve, fs_health_seen, fs_health_mark_scanned
 #                                              (called at run time, not load time)
 #
@@ -23,10 +24,88 @@
 # shellcheck disable=SC2154  # globals are owned by the sourcing script
 
 # ============================================================================
+# Pinned git access (issue #922)
+# ============================================================================
+#
+# Every git call below goes through fs_git with a git dir that was resolved ONCE
+# — by discovery's trust gate, by scan_root in single scope, or by the
+# containment check a walk applies to a submodule or linked worktree — instead
+# of `git -C "$root"`, which re-reads "$root/.git" on every call.
+#
+# THE RACE THIS CLOSES. #916's gate validated where an entry's `.git` pointed,
+# then every repair re-derived it from the same PATH. Anyone able to write
+# under the shared workspace could leave a legitimate `.git` in place for the
+# gate and swap in a `gitdir: /victim/.git` pointer before the repair ran, and
+# the unattended `git config` write landed in the victim. With the git dir
+# pinned, the pointer file is never read again after it was judged.
+#
+# `rev-parse --absolute-git-dir` returns a REALPATH (measured: both a symlinked
+# `.git` and a symlinked root resolve to the physical target), so the pinned
+# value carries no symlink that could later be retargeted.
+#
+# --work-tree pins the other half: with --git-dir alone git would take the
+# work tree from core.worktree in that git dir's config, a value the shared
+# mount can also write.
+#
+# RESIDUAL, ACCEPTED. A path is all the git CLI can be given, so this cannot
+# pin an inode: replacing the pinned git dir DIRECTORY itself (rename it, put a
+# symlink in its place) between pinning and use is still a redirect. That is a
+# narrower act than #922's pointer swap — it must replace a whole directory,
+# not edit a one-line file — and check_ignorecase re-verifies the pin
+# immediately before its write (fs_health_pin_still_holds), which shrinks the
+# window to the gap between two adjacent process spawns. The work-tree side
+# (`ln -sfn` in check_symlinks) is not pinned at all, and needs no pin: it
+# rewrites a link with the target it already has, so redirecting it changes
+# nothing a reader can observe.
+#
+# Routed through the FS_HEALTH_GIT seam (not bare `git`) so a test can
+# simulate the swap deterministically — the race cannot be won on demand
+# otherwise.
+#
+# Args: $1 = work tree root, $2 = pinned git dir, rest = git arguments
+fs_git() {
+    local root="$1" git_dir="$2"
+    shift 2
+    "$FS_HEALTH_GIT" -C "$root" --git-dir="$git_dir" --work-tree="$root" "$@"
+}
+
+# Resolve a root's git dir once, physically. Echoes it; non-zero when git will
+# not open the root (nothing to repair either way).
+#
+# Args: $1 = root
+fs_health_git_dir_of() {
+    "$FS_HEALTH_GIT" -C "$1" rev-parse --absolute-git-dir 2>/dev/null
+}
+
+# True while the pinned git dir is still the directory it was pinned as — no
+# path component has since been replaced with a symlink. See the residual note
+# above: this narrows the window before a write, it cannot close it.
+#
+# Args: $1 = pinned git dir
+fs_health_pin_still_holds() {
+    local now
+    now=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+    [ "$now" = "$1" ]
+}
+
+# The owning repo's common dir — where a submodule's module dir or a linked
+# worktree's admin dir must live for the walks to accept it. Physical, so it
+# compares directly against a pinned git dir.
+#
+# Args: $1 = root, $2 = pinned git dir
+fs_health_common_dir_of() {
+    local common
+    common=$(fs_git "$1" "$2" rev-parse --git-common-dir 2>/dev/null) || return 1
+    # Relative output is relative to the root git was started in.
+    (cd "$1" 2>/dev/null && cd "$common" 2>/dev/null && pwd -P)
+}
+
+# ============================================================================
 # Repair 1: align git core.ignorecase with the actual filesystem
 # ============================================================================
 
-# Args: $1 = repo root (superproject or a submodule worktree)
+# Args: $1 = repo root (superproject or a submodule worktree),
+#       $2 = its pinned git dir (see fs_git)
 #
 # The filesystem verdict is deliberately NOT re-detected per submodule: a
 # submodule lives inside the superproject's worktree, so it is on the same
@@ -34,14 +113,14 @@
 # aligns — a submodule carries its own core.ignorecase, cloned from wherever it
 # came from, and is equally wrong on a case-insensitive mount (#827).
 check_ignorecase() {
-    local root="$1"
+    local root="$1" git_dir="$2"
 
     if [ "$FS_CASE_STATE" != "insensitive" ]; then
         return 0
     fi
 
     local current
-    current=$(git -C "$root" config --get core.ignorecase 2>/dev/null) || true
+    current=$(fs_git "$root" "$git_dir" config --get core.ignorecase 2>/dev/null) || true
 
     # Already correct — say nothing.
     if [ "$current" = "true" ]; then
@@ -58,7 +137,15 @@ check_ignorecase() {
         return 0
     fi
 
-    if git -C "$root" config core.ignorecase true 2>/dev/null; then
+    # Last look at the pin before the one git-level WRITE this script makes
+    # (issue #922). Refused loudly: a git dir that moved under a running scan
+    # is exactly what an operator should hear about.
+    if ! fs_health_pin_still_holds "$git_dir"; then
+        command echo "$LOG_PREFIX Warning: git dir '$git_dir' changed during the scan — not writing core.ignorecase" >&2
+        return 0
+    fi
+
+    if fs_git "$root" "$git_dir" config core.ignorecase true 2>/dev/null; then
         command echo "$LOG_PREFIX set core.ignorecase=true (opt out with SKIP_CASE_FIX=true)" >&2
     else
         command echo "$LOG_PREFIX Warning: could not write core.ignorecase (read-only .git?)" >&2
@@ -118,9 +205,9 @@ symlink_stale_reason() {
 
 # Args: $1 = repo root, $2 = display prefix for log lines ("" for the
 #       superproject, "containers/" for a submodule) so a path is unambiguous
-#       once several roots are in play.
+#       once several roots are in play, $3 = pinned git dir (see fs_git).
 check_symlinks() {
-    local root="$1" label_prefix="$2"
+    local root="$1" label_prefix="$2" git_dir="$3"
     local rel path target reason
 
     # Enumerate tracked symlinks straight from the index (mode 120000). Far
@@ -162,7 +249,7 @@ check_symlinks() {
         else
             command echo "$LOG_PREFIX Warning: could not refresh ${label_prefix}${rel} (read-only mount?)" >&2
         fi
-    done < <(git -C "$root" ls-files -s 2>/dev/null |
+    done < <(fs_git "$root" "$git_dir" ls-files -s 2>/dev/null |
         /usr/bin/awk -F'\t' '$1 ~ /^120000 / { print $2 }')
 
     return 0
@@ -197,9 +284,10 @@ check_symlinks() {
 # link. Folding this into symlink_stale_reason() would therefore misclassify it
 # AND trigger a rewrite that cannot fix it.
 #
-# Args: $1 = repo root, $2 = display prefix for log lines.
+# Args: $1 = repo root, $2 = display prefix for log lines,
+#       $3 = pinned git dir (see fs_git).
 check_symlink_xattr() {
-    local root="$1" label_prefix="$2"
+    local root="$1" label_prefix="$2" git_dir="$3"
     local rel candidate rc=0
 
     # Probing ONE symlink is enough — the condition belongs to the mount, not to
@@ -221,7 +309,7 @@ check_symlink_xattr() {
             rel="$candidate"
             break
         fi
-    done < <(git -C "$root" ls-files -s 2>/dev/null |
+    done < <(fs_git "$root" "$git_dir" ls-files -s 2>/dev/null |
         /usr/bin/awk -F'\t' '$1 ~ /^120000 / { print $2 }')
 
     # No tracked symlink is live on disk — nothing this condition could affect.
@@ -299,14 +387,15 @@ FS_HEALTH_INDEX_LOCK_STALE_SECS=600
 # Age, not pgrep, decides "stale": the hourly cron leg cannot attribute a git
 # process to one repo, and the mtime answers the question on both legs.
 #
-# Args: $1 = repo root. No display prefix: the lock path is reported absolute.
+# Args: $1 = repo root, $2 = its pinned git dir. No display prefix: the lock
+#       path is reported absolute.
 check_stale_index_lock() {
-    local root="$1"
-    local git_dir lock quoted qroot mtime now age
+    local root="$1" git_dir="$2"
+    local lock quoted qroot mtime now age
 
-    # --absolute-git-dir, not "$root/.git": in a linked worktree or submodule
+    # The pinned git dir, not "$root/.git": in a linked worktree or submodule
     # .git is a FILE, and the lock lives in the git dir it points at.
-    git_dir=$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null) || return 0
+    [ -n "$git_dir" ] || return 0
     lock="${git_dir}/index.lock"
     [ -e "$lock" ] || return 0
 
@@ -345,7 +434,8 @@ check_stale_index_lock() {
 
 # Run both repairs against one root, then recurse into its submodules.
 #
-# Args: $1 = repo root, $2 = display prefix for log lines, $3 = current depth
+# Args: $1 = repo root, $2 = display prefix for log lines, $3 = current depth,
+#       $4 = the root's pinned git dir (see fs_git)
 #
 # Written as a manual gitlink walk rather than `git submodule foreach
 # --recursive` on purpose: foreach spawns a shell per submodule, and both its
@@ -354,16 +444,21 @@ check_stale_index_lock() {
 # reuses the same `ls-files -s` idiom the symlink repair already relies on and
 # keeps every failure path a local `continue`.
 repair_repo_tree() {
-    local root="$1" label_prefix="$2" depth="$3"
-    local rel sub_root sub_resolved
+    local root="$1" label_prefix="$2" depth="$3" git_dir="$4"
+    local rel sub_root sub_resolved sub_git_dir common_dir
 
-    check_ignorecase "$root"
-    check_symlinks "$root" "$label_prefix"
-    check_symlink_xattr "$root" "$label_prefix"
-    check_stale_index_lock "$root"
+    check_ignorecase "$root" "$git_dir"
+    check_symlinks "$root" "$label_prefix" "$git_dir"
+    check_symlink_xattr "$root" "$label_prefix" "$git_dir"
+    check_stale_index_lock "$root" "$git_dir"
 
     # Containment backstop, not an expected condition.
     [ "$depth" -lt "$FS_HEALTH_MAX_DEPTH" ] || return 0
+
+    # Where this repo keeps its submodules' git dirs. Resolved once per root, and
+    # from the PINNED git dir, so the containment check below measures against
+    # the repo that was validated rather than whatever "$root/.git" says now.
+    common_dir=$(fs_health_common_dir_of "$root" "$git_dir") || common_dir=""
 
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
@@ -384,10 +479,42 @@ repair_repo_tree() {
         # duplicate to chance.
         sub_resolved=$(fs_health_resolve "$sub_root")
         fs_health_seen "$sub_resolved" && continue
+
+        # Pin the submodule's git dir ONCE, and only if it belongs to this repo
+        # (issue #922). A submodule's `.git` is a `gitdir:` pointer sitting in
+        # the superproject's work tree — the same file-plant #916 gated at depth
+        # 1, reached here with no gate at all before. Its git dir is legitimately
+        # one of exactly two shapes:
+        #
+        #   <sub>/.git                    an old-style, never-absorbed submodule
+        #   <git dir>/modules/<name>      absorbed; nested ones stack modules/
+        #   <common>/modules/<name>       the same, seen from a linked worktree
+        #                                 whose submodule was absorbed by the
+        #                                 main checkout
+        #
+        # (A submodule initialized INSIDE a linked worktree keeps its module dir
+        # under that worktree's own git dir — <common>/worktrees/<id>/modules —
+        # which is why the per-root git dir is accepted, not only the common one.)
+        #
+        # Anything else is a pointer out of the repo that owns the gitlink, and
+        # following it would hand the write to whatever it names.
+        sub_git_dir=$(fs_health_git_dir_of "$sub_root") || continue
+        case "$sub_git_dir" in
+            "${sub_resolved}/.git") ;;
+            "${git_dir}/modules/"*) ;;
+            "${common_dir:-/nonexistent}/modules/"*) ;;
+            *)
+                command echo "$LOG_PREFIX ${label_prefix}${rel}: submodule git dir '$sub_git_dir' is outside the repo that owns it — not repairing" >&2
+                continue
+                ;;
+        esac
+
+        # Claimed only AFTER the pin is accepted, so a refusal here does not
+        # also stop depth-1 discovery from judging the same directory itself.
         fs_health_mark_scanned "$sub_resolved"
 
-        repair_repo_tree "$sub_root" "${label_prefix}${rel}/" "$((depth + 1))"
-    done < <(git -C "$root" ls-files -s 2>/dev/null |
+        repair_repo_tree "$sub_root" "${label_prefix}${rel}/" "$((depth + 1))" "$sub_git_dir"
+    done < <(fs_git "$root" "$git_dir" ls-files -s 2>/dev/null |
         /usr/bin/awk -F'\t' '$1 ~ /^160000 / { print $2 }')
 
     return 0

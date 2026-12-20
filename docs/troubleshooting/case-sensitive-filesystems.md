@@ -241,6 +241,24 @@ target, rather than the filesystem offering it to an unattended job.
 The same gate applies to the workspace root itself, which is the identical shape
 and equally plantable on a shared mount.
 
+What the gate accepts is also what gets written to. The git dir it validated is
+**pinned** and handed to every repair (`git --git-dir=<validated>`), so a `.git`
+pointer swapped *after* the check cannot redirect the write. A depth-1 entry is
+resolved once, and that physical path is what the gate and the repairs use, so
+an entry turned into a symlink mid-scan is refused rather than followed.
+Submodules and linked worktrees reached from an accepted repo get the same
+treatment: each `.git` pointer is resolved once and must stay inside the repo
+that owns it (its `modules/` or `worktrees/` directory), or it is refused:
+
+```text
+[fs-health] vendor: submodule git dir '/elsewhere/.git' is outside the repo that owns it — not repairing
+```
+
+One residual is accepted: the git CLI takes paths, not open handles, so
+replacing the pinned git dir *directory itself* between the check and the write
+cannot be fully excluded. The scan re-verifies the pin immediately before its
+one `git config` write and reports `changed during the scan` instead of writing.
+
 Refusals are reported rather than skipped quietly: a repo that is present but
 deliberately not repaired looks identical to a healthy one otherwise, which is
 the invisible non-repair this whole module exists to prevent.
@@ -272,6 +290,9 @@ Both repairs are idempotent and leave file contents untouched. Three variables:
 
 Setting `PROJECT_ROOT` explicitly restricts a run to that single repo instead of
 discovering any — which is what the on-demand command below does.
+`PROJECT_ROOT` gets the same `/`-and-system-tree refusal as `WORKSPACE_ROOT`.
+Unlike `WORKSPACE_ROOT`, it may be relative — `workspace-fs-health .` is a
+supported on-demand call.
 
 #### Why it also runs hourly
 

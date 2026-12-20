@@ -193,13 +193,12 @@ run_fs_health_with_legacy_config() {
 # script is EXECUTED normally against a real fixture repo, with FS_HEALTH_GIT
 # pointed at a stub that records its own environment.
 #
-# PRECISELY: the stub sees the first call routed through the FS_HEALTH_GIT seam,
-# which only repair_linked_worktrees uses — NOT the script's literal first git
-# call, which is check_symlinks' bare `git -C ... ls-files -s` and bypasses the
-# seam entirely. The observed value is the same either way, because the unset
-# runs once, unconditionally, in the Configuration section above every git call
-# of either kind. Stated exactly so a future maintainer who widens the seam or
-# moves the unset does not rely on a guarantee this helper never made.
+# PRECISELY: the stub sees the first git call the script makes — every call has
+# gone through the FS_HEALTH_GIT seam since #922 routed the repairs through
+# fs_git. The observed value holds for all of them because the unset runs once,
+# unconditionally, in the Configuration section above every git call. Stated
+# exactly so a future maintainer who moves the unset does not rely on a
+# guarantee this helper never made.
 #
 # Args: $1 = variable name to report. Echoes its value, or "" if unset.
 run_fs_health_probe_env() {

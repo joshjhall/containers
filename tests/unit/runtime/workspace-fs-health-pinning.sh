@@ -1,0 +1,324 @@
+#!/usr/bin/env bash
+# Unit tests for lib/runtime/42-workspace-fs-health.sh — the validated git dir
+# is pinned from the trust gate through every repair (issue #922).
+#
+# #916's gate judged where an entry's `.git` pointed, then every repair re-read
+# that `.git` by path. These tests WIN that race on demand: a git stub routed
+# through the FS_HEALTH_GIT seam swaps a pointer or an entry at a chosen git
+# call, after the gate has already accepted it. A real attacker would have to
+# time it; the stub makes the window deterministic so the pin can be proven.
+#
+# Its own file because workspace-fs-health.sh is over the file-length budget
+# (the plan-lens sizing step for #922 flagged it). Depends only on the shared
+# helper's fixtures.
+
+set -euo pipefail
+
+# Source test framework
+source "$(dirname "${BASH_SOURCE[0]}")/../../framework.sh"
+
+# Initialize test framework
+init_test_framework
+
+# Test suite
+test_suite "Workspace FS Health Git-Dir Pinning Tests"
+
+# Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_repo,
+# get_ignorecase_at, plant_git_pointer, run_fs_health_workspace,
+# run_fs_health_stderr, run_test_with_setup.
+source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
+
+# ============================================================================
+# Fixtures
+# ============================================================================
+
+# A committed repo at $1 — the shape every fixture below starts from.
+# Args: $1 = path
+make_committed_repo() {
+    make_repo "$1"
+    echo "content" >"$1/f.txt"
+    git -C "$1" add -A >/dev/null 2>&1
+    git -C "$1" commit -qm "seed" >/dev/null 2>&1
+}
+
+# A repo the swap redirects AT. Nothing in any test names it as a target, so a
+# core.ignorecase value appearing here is the redirected write, unambiguously.
+seed_victim() {
+    VICTIM_REPO="$TEST_TEMP_DIR/victim"
+    make_committed_repo "$VICTIM_REPO"
+}
+
+# Install a git stub that runs an action ONCE, at the first git call whose argv
+# contains a trigger argument, then behaves exactly like the real git.
+#
+# The action runs BEFORE that call executes, so the call itself — and every one
+# after it — sees the swapped state. Pick the trigger to land after the gate
+# and before the first repair (`config`, which only check_ignorecase passes), or
+# inside the gate itself (`--absolute-git-dir`).
+#
+# A PATH-shadowed stub would be silently ignored: /etc/bash_env rebuilds PATH
+# inside the script's own bash (.claude/memory/bash-env-breaks-path-stubs.md).
+#
+# Args: $1 = trigger argument, $2 = file holding the action (a bash script)
+swap_git_stub() {
+    local trigger="$1" action="$2"
+    local stub="$TEST_TEMP_DIR/swap-git"
+    local marker="$TEST_TEMP_DIR/swap-git.fired"
+    local real_git
+    real_git=$(command -v git)
+
+    command cat >"$stub" <<SWAP_STUB_EOF
+#!/bin/bash
+if [ ! -e "$marker" ]; then
+    for _arg in "\$@"; do
+        if [ "\$_arg" = "$trigger" ]; then
+            : >"$marker"
+            bash "$action"
+            break
+        fi
+    done
+fi
+exec "$real_git" "\$@"
+SWAP_STUB_EOF
+    command chmod +x "$stub"
+    export FS_HEALTH_GIT="$stub"
+    SWAP_MARKER="$marker"
+}
+
+# ============================================================================
+# The pointer swap #922 names: legitimate for the gate, redirecting for the write
+# ============================================================================
+
+test_pointer_swapped_after_gate_cannot_redirect_write() {
+    # A registered worktree passes the gate on its back-pointer. The stub then
+    # rewrites its `.git` into a pointer at the victim — after the gate, before
+    # the first repair. Unpinned, the write followed the new pointer.
+    local ws="$TEST_TEMP_DIR/ws-swap"
+    local owner="$TEST_TEMP_DIR/owner"
+    seed_victim
+    make_committed_repo "$owner"
+    command mkdir -p "$ws"
+    git -C "$owner" worktree add -q "$ws/wt" -b swap-branch >/dev/null 2>&1
+
+    local action="$TEST_TEMP_DIR/swap-action.sh"
+    command printf 'printf "gitdir: %%s\\n" %q >%q\n' \
+        "$VICTIM_REPO/.git" "$ws/wt/.git" >"$action"
+    swap_git_stub config "$action"
+
+    run_fs_health_workspace "$ws" insensitive >/dev/null
+
+    # Prove the race was actually run — a stub that never fired would make the
+    # victim assertion pass for the wrong reason.
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired mid-run"
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "A pointer swapped after the gate must not redirect the write"
+    assert_equals "true" "$(get_ignorecase_at "$owner")" \
+        "The write must land in the git dir the gate validated"
+}
+
+test_pointer_swapped_in_single_scope_cannot_redirect_write() {
+    # Single scope has no gate, but scan_root pins once on entry — so a swap
+    # between that pin and the repair is equally ineffective.
+    local owner="$TEST_TEMP_DIR/owner-single"
+    local wt="$TEST_TEMP_DIR/wt-single"
+    seed_victim
+    make_committed_repo "$owner"
+    git -C "$owner" worktree add -q "$wt" -b single-branch >/dev/null 2>&1
+
+    local action="$TEST_TEMP_DIR/swap-action.sh"
+    command printf 'printf "gitdir: %%s\\n" %q >%q\n' \
+        "$VICTIM_REPO/.git" "$wt/.git" >"$action"
+    swap_git_stub config "$action"
+
+    PROJECT_ROOT="$wt" run_fs_health_stderr insensitive >/dev/null
+
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired mid-run"
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "A single-scope pointer swap must not redirect the write"
+    assert_equals "true" "$(get_ignorecase_at "$owner")" \
+        "The single-scope write must land in the git dir pinned at entry"
+}
+
+test_git_dir_replaced_before_write_is_not_written() {
+    # The ACCEPTED residual, narrowed: a path cannot pin an inode, so replacing
+    # the pinned git dir DIRECTORY with a symlink still redirects anything that
+    # follows the path. check_ignorecase re-verifies the pin immediately before
+    # its write; the swap lands on the read just ahead of it (`--get`).
+    local ws="$TEST_TEMP_DIR/ws-dirswap"
+    seed_victim
+    make_committed_repo "$ws/app"
+
+    local action="$TEST_TEMP_DIR/dirswap-action.sh"
+    command printf 'mv %q %q && ln -s %q %q\n' \
+        "$ws/app/.git" "$ws/app/.git-moved" "$VICTIM_REPO/.git" "$ws/app/.git" >"$action"
+    swap_git_stub --get "$action"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired before the write"
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "A git dir replaced before the write must not be written through"
+    assert_contains "$output" "changed during the scan" \
+        "The moved git dir must be reported, not silently skipped"
+}
+
+# ============================================================================
+# Symlink check vs. dereference
+# ============================================================================
+
+test_entry_swapped_for_symlink_inside_gate_is_refused() {
+    # The entry is a real directory when discovery's `[ -L ]` looks, and a
+    # symlink to the victim by the time the gate asks git. The old gate asked
+    # git first and resolved the entry second, so BOTH named the victim, the
+    # comparison matched, and the victim was accepted and repaired.
+    local ws="$TEST_TEMP_DIR/ws-symswap"
+    seed_victim
+    make_committed_repo "$ws/app"
+
+    local action="$TEST_TEMP_DIR/symswap-action.sh"
+    command printf 'mv %q %q && ln -s %q %q\n' \
+        "$ws/app" "$TEST_TEMP_DIR/app-moved" "$VICTIM_REPO" "$ws/app" >"$action"
+    swap_git_stub --absolute-git-dir "$action"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired inside the gate"
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "An entry swapped for a symlink mid-gate must not be repaired"
+    assert_contains "$output" "not repairing" \
+        "The disagreement must be refused loudly, not followed"
+}
+
+# ============================================================================
+# Children of a validated root: submodules and linked worktrees
+# ============================================================================
+# Their `.git` pointers sit in the validated repo's work tree and were followed
+# with no gate at all. Each is now pinned once and must stay inside the repo
+# that owns it.
+
+test_submodule_pointer_out_of_repo_is_refused() {
+    local origin="$TEST_TEMP_DIR/sub-origin"
+    seed_victim
+    make_committed_repo "$origin"
+    git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
+        submodule add -q "$origin" vendor >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
+    # Guard the fixture: a failed add would leave no gitlink, and every
+    # assertion below would pass with nothing walked.
+    assert_contains "$(git -C "$PROJECT_ROOT" ls-files -s vendor)" "160000" \
+        "Fixture: vendor must be a gitlink"
+
+    plant_git_pointer "$PROJECT_ROOT/vendor" "$VICTIM_REPO/.git"
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "A submodule pointer out of its owning repo must not be followed"
+    assert_contains "$output" "vendor: submodule git dir" \
+        "The refused submodule must be reported"
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT")" \
+        "The superproject itself must still be repaired"
+}
+
+test_absorbed_submodule_still_repaired() {
+    # The legitimate shape the containment check must keep accepting: an
+    # absorbed submodule whose git dir is <common>/modules/<name>.
+    local origin="$TEST_TEMP_DIR/sub-origin-ok"
+    make_committed_repo "$origin"
+    git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
+        submodule add -q "$origin" vendor >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT/vendor" config --unset core.ignorecase 2>/dev/null || true
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_not_contains "$output" "submodule git dir" \
+        "A legitimate absorbed submodule must not be refused"
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT/vendor")" \
+        "A legitimate absorbed submodule must still be repaired"
+}
+
+test_worktree_pointer_out_of_repo_is_refused() {
+    seed_victim
+    echo "base" >"$PROJECT_ROOT/base.txt"
+    git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "base" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/x" -b wt-x >/dev/null 2>&1
+
+    # Registration still names the worktree; its pointer now names the victim.
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$VICTIM_REPO/.git"
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_equals "unset" "$(get_ignorecase_at "$VICTIM_REPO")" \
+        "A worktree pointer out of its owning repo must not be followed"
+    assert_contains "$output" "worktree git dir" \
+        "The refused worktree must be reported"
+}
+
+# ============================================================================
+# Root validation parity: PROJECT_ROOT gets the WORKSPACE_ROOT denylist
+# ============================================================================
+
+# Run in single scope on a given PROJECT_ROOT. Returns stderr, then the exit
+# code on a final line of its own.
+# Args: $1 = PROJECT_ROOT value
+run_single_root() {
+    local rc=0 out
+    out=$(PROJECT_ROOT="$1" run_fs_health_stderr sensitive) || rc=$?
+    command printf '%s\nrc=%s\n' "$out" "$rc"
+}
+
+test_project_root_slash_is_refused() {
+    local output
+    output=$(run_single_root /)
+    assert_contains "$output" "refusing to scan PROJECT_ROOT='/'" \
+        "PROJECT_ROOT=/ must be refused like WORKSPACE_ROOT=/"
+    assert_contains "$output" "rc=0" "A refused root must never fail startup"
+}
+
+test_project_root_system_dir_is_refused() {
+    local output
+    output=$(run_single_root /home/)
+    assert_contains "$output" "'/home' is a system directory" \
+        "A system directory as PROJECT_ROOT must be refused"
+}
+
+test_project_root_refusal_clears_snapshot() {
+    command echo "PROJECT_ROOT='/old'" >"$FS_HEALTH_ENV_FILE"
+    run_single_root / >/dev/null
+    assert_file_not_exists "$FS_HEALTH_ENV_FILE" \
+        "The hourly leg must not inherit a root this run refused"
+}
+
+test_project_root_relative_still_scanned() {
+    # Deliberately NOT given the workspace scope's absolute-path rule:
+    # `workspace-fs-health .` is a supported on-demand call.
+    (cd "$PROJECT_ROOT" && PROJECT_ROOT=. run_fs_health_stderr insensitive) >/dev/null
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT")" \
+        "A relative PROJECT_ROOT must still be repaired in single scope"
+}
+
+# ============================================================================
+# Run all tests
+# ============================================================================
+
+run_test_with_setup test_pointer_swapped_after_gate_cannot_redirect_write "Pointer swapped after the gate cannot redirect the write"
+run_test_with_setup test_pointer_swapped_in_single_scope_cannot_redirect_write "Single-scope pointer swap cannot redirect the write"
+run_test_with_setup test_git_dir_replaced_before_write_is_not_written "Git dir replaced before the write is not written through"
+run_test_with_setup test_entry_swapped_for_symlink_inside_gate_is_refused "Entry swapped for a symlink inside the gate is refused"
+run_test_with_setup test_submodule_pointer_out_of_repo_is_refused "Submodule pointer out of its owning repo is refused"
+run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
+run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
+run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
+run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
+run_test_with_setup test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
+run_test_with_setup test_project_root_relative_still_scanned "Relative PROJECT_ROOT still scanned"
+
+# Generate test report
+generate_report
