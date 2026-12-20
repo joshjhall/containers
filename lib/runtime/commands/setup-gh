@@ -147,11 +147,17 @@ fi
 BASHRC
 )
 
+# The current block's header, as ONE predicate shared by the append check
+# below and the leftover warning, so they can never disagree (#1928):
+# optional leading whitespace, then "(v3" (spaced or not) not followed by
+# another digit.
+_HEADER_STEM='# setup-gh: GITHUB_TOKEN'
+_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]*\\(v3([^0-9]|\$)"
+
 _persist_token() {
     local rc="${HOME}/.bashrc"
-    local marker="# setup-gh: GITHUB_TOKEN (v3"
     _remove_legacy_snippet "$rc"
-    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
+    if ! command grep -qE "$_V3_HEADER_RE" "$rc" 2>/dev/null; then
         command cat >> "$rc" <<'BASHRC'
 
 # setup-gh: GITHUB_TOKEN (v3, #1893; exported only when FORGE_TOKEN_EXPORT=true)
@@ -167,14 +173,28 @@ BASHRC
 # blocks are removed, or the helper was unavailable). It still exports the
 # token by default, through the editor env probe (#1893), so say so loudly
 # rather than leaving the operator to believe the new default applies.
+# Unlike the exact removal, this match is deliberately loose (#1928): any
+# `# setup-gh: GITHUB_TOKEN` header other than v3's — indented, with trailing
+# whitespace or an appended comment — still marks an exporting block.
 _warn_leftover_snippets() {
-    local rc="$1" hdr
-    for hdr in '# setup-gh: GITHUB_TOKEN' \
-               '# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)'; do
-        if command grep -qxF "$hdr" "$rc" 2>/dev/null; then
-            _warn "${rc} still has an older token block ('${hdr}' — hand-edited, or the rc-snippet helper was unavailable) that can export GITHUB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
-        fi
-    done
+    _warn_leftover_headers "$1" "$_HEADER_STEM" GITHUB_TOKEN
+}
+
+# Warn once per line of $1 that is a $2 header (any leading whitespace; the
+# stem ends at a non-identifier char, so `GITHUB_TOKENS` is not one, while
+# `GITHUB_TOKEN(v2` and `GITHUB_TOKEN:` are) but not the current v3 one. The
+# quoted line is operator text: control characters are stripped, it is
+# trimmed, and capped at 120 chars.
+_warn_leftover_headers() {
+    local rc="$1" stem="$2" var="$3" line
+    while IFS= read -r line; do
+        line="${line//[[:cntrl:]]/}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ "${#line}" -gt 120 ] && line="${line:0:117}..."
+        _warn "${rc} still has an older token block ('${line}' — hand-edited, or the rc-snippet helper was unavailable) that can export ${var} into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
+    done < <(command grep -E "^[[:space:]]*${stem}([^A-Za-z0-9_]|\$)" "$rc" 2>/dev/null \
+        | command grep -vE "$_V3_HEADER_RE")
 }
 
 # Remove the exact superseded blocks from $1 via the shared rc-snippet helper

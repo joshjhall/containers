@@ -183,14 +183,14 @@ test_persist_token_defined() {
 test_persist_token_marker() {
     assert_file_contains "$SETUP_GLAB_SCRIPT" '# setup-glab: GITLAB_TOKEN' \
         "_persist_token should use a marker comment"
-    assert_file_contains "$SETUP_GLAB_SCRIPT" 'grep -qF "$marker"' \
-        "_persist_token should check for existing marker"
+    assert_file_contains "$SETUP_GLAB_SCRIPT" 'grep -qE "$_V3_HEADER_RE"' \
+        "_persist_token should check for the v3 header via the shared predicate"
 }
 
 # Test: _persist_token writes to bashrc
 test_persist_token_writes_bashrc() {
     local func_script="$TEST_TEMP_DIR/func.sh"
-    command sed -n '/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
 
     (
         set -euo pipefail
@@ -209,7 +209,7 @@ test_persist_token_writes_bashrc() {
 # Test: _persist_token is idempotent (no duplicates)
 test_persist_token_idempotent() {
     local func_script="$TEST_TEMP_DIR/func.sh"
-    command sed -n '/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
 
     (
         set -euo pipefail
@@ -228,7 +228,7 @@ test_persist_token_idempotent() {
 # Test: _persist_token bashrc block references GITLAB_HOST
 test_persist_token_uses_gitlab_host() {
     local func_script="$TEST_TEMP_DIR/func.sh"
-    command sed -n '/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
 
     (
         set -euo pipefail
@@ -1091,5 +1091,122 @@ test_glab_legacy_and_v2_snippets_both_migrated() {
 }
 
 run_test_with_setup test_glab_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 glab blocks both removed in one run"
+
+# #1928: the leftover warning matches edited headers, not just exact ones —
+# an edited header defeats the exact removal, so the warning is all that's left.
+test_glab_legacy_header_trailing_space_warned() {
+    _write_glab_legacy_rc
+    command sed -i 's/^# setup-glab: GITLAB_TOKEN$/&   /' "$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c '^# setup-glab: GITLAB_TOKEN   $' "$TEST_HOME/.bashrc")" \
+        "Precondition: the pre-#1711 header has trailing whitespace"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "removed pre-#1711 token snippet" \
+        "A header-edited pre-#1711 block is not reported removed"
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-glab: GITLAB_TOKEN' —" \
+        "A trailing-whitespace pre-#1711 header is warned about, quoted trimmed"
+}
+
+test_glab_v2_header_appended_comment_warned() {
+    _write_glab_v2_rc
+    command sed -i 's/^\(# setup-glab: GITLAB_TOKEN (v2.*\)$/  \1 # keep\x07/' "$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c '^  # setup-glab: GITLAB_TOKEN (v2.* # keep' "$TEST_HOME/.bashrc")" \
+        "Precondition: the v2 header is indented with a comment appended"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
+        "A header-edited v2 block is not reported removed"
+    assert_contains "$output" "still has an older token block ('# setup-glab: GITLAB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto) # keep' —" \
+        "An indented, commented v2 header is warned about, trimmed and control-char free"
+    assert_not_contains "$output" $'\a' "Control characters from the rc never reach the warning"
+}
+
+# #1928: the loose match must not fire on the v3 block (even edited) or on a
+# lookalike stem that is not word-bounded.
+test_glab_v3_and_lookalike_not_warned() {
+    printf 'before\n# setup-glab: GITLAB_TOKENS_NOTE\n  # setup-glab: GITLAB_TOKEN (v3, edited)\n' >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "An edited v3 header and a GITLAB_TOKENS lookalike are not warned about"
+    command printf 'before\n' >"$TEST_HOME/.bashrc"
+    _run_setup_glab_authed >/dev/null || true
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3" "Precondition: the v3 block was appended"
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "A rerun over the current v3 block warns about nothing"
+}
+
+run_test_with_setup test_glab_legacy_header_trailing_space_warned "#1928: trailing-whitespace pre-#1711 header is warned about"
+run_test_with_setup test_glab_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
+run_test_with_setup test_glab_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
+
+# #1928: an over-long edited header is quoted capped at 120 chars, and a v3
+# lookalike with more digits ("(v30)") is not mistaken for the v3 block.
+test_glab_long_and_v30_headers_warned() {
+    local long
+    long="# setup-glab: GITLAB_TOKEN # $(command printf 'x%.0s' {1..200})"
+    command printf 'before\n%s\n# setup-glab: GITLAB_TOKEN (v30)\n' "$long" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "older token block ('${long:0:117}...' —" \
+        "An over-long header is quoted truncated to 117 chars plus an ellipsis"
+    assert_not_contains "$output" "${long:0:118}" \
+        "No more than 117 chars of the over-long header reach the warning"
+    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN (v30)' —" \
+        "A (v30) header is not treated as the v3 block"
+    # The append check shares the warning's v3 predicate: a (v30) header must
+    # not suppress the real block, or the rc would carry no v3 block at all.
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-glab: GITLAB_TOKEN (v3, #1893" \
+        "The real v3 block is still appended beside a (v30) header"
+}
+
+# #1928: the cap boundary — exactly 120 chars is quoted whole, 121 truncates.
+test_glab_header_cap_boundary() {
+    local at over pad
+    pad=$(command printf 'x%.0s' {1..200})
+    at="# setup-glab: GITLAB_TOKEN # $pad"
+    at="${at:0:120}"
+    over="${at}y"
+    command printf 'before\n%s\n' "$at" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "older token block ('${at}' —" \
+        "A 120-char header is quoted whole, with no ellipsis"
+    command printf 'before\n%s\n' "$over" >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "older token block ('${over:0:117}...' —" \
+        "A 121-char header is truncated to 117 chars plus an ellipsis"
+}
+
+run_test_with_setup test_glab_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
+run_test_with_setup test_glab_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
+
+# #1928: punctuation right after the stem still marks a header (the stem ends
+# at a non-identifier char), and a bare "(v3" header is the v3 block — not
+# warned about, and no duplicate v3 block appended.
+test_glab_punctuated_and_bare_v3_headers() {
+    command printf 'before\n# setup-glab: GITLAB_TOKEN(v2, edited)\n# setup-glab: GITLAB_TOKEN:\n' >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN(v2, edited)' —" \
+        "A header with no space before its suffix is warned about"
+    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN:' —" \
+        "A header with punctuation right after the stem is warned about"
+    command printf 'before\n# setup-glab: GITLAB_TOKEN (v3\n' >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "A header ending at (v3 is the current block, not a leftover"
+    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "No duplicate v3 block is appended beside a bare (v3 header"
+    command printf 'before\n# setup-glab: GITLAB_TOKEN(v3, unspaced)\n' >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "An unspaced (v3 header is the current block, not a leftover"
+    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "No duplicate v3 block is appended beside an unspaced (v3 header"
+}
+
+run_test_with_setup test_glab_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
 
 generate_report
