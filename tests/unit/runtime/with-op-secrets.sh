@@ -370,8 +370,8 @@ test_cache_fd_non_regular_rejected() {
         "Mutant (no post-open -f) is caught: FIFO on fd 9 accepted"
 }
 
-# An unreadable cache (e.g. another user's 0600 file) is refused SILENTLY.
-# The 9< open fails, and without the silenced redirection bash would print
+# An unreadable cache (e.g. another user's 0600 file) is refused SILENTLY by
+# the probe open. Without the probe the 9< open fails and bash prints
 # "Permission denied" at every shell start.
 test_cache_unreadable_silent() {
     if [ "$(id -u)" = 0 ]; then
@@ -385,7 +385,7 @@ test_cache_unreadable_silent() {
         "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
         "load: unreadable cache exports nothing, no stderr"
     local m="$TEST_TEMP_DIR/lib-unsilenced-open.sh" err
-    err=$(_mutant "$m" 's| 2>/dev/null 9<"\$_cache"| 9<"$_cache"|' "$LIB_SRC") || {
+    err=$(_mutant "$m" '/^    { :; } 2>\/dev\/null 9<"\$_cache" || return/d' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -394,14 +394,14 @@ test_cache_unreadable_silent() {
     out_get=$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"')
     command chmod 600 "$CACHE_FILE"
     assert_contains "$out_load" "Permission denied" \
-        "Mutant (open not silenced) is caught: load prints the failed open"
+        "Mutant (no silent probe) is caught: load prints the failed open"
     assert_contains "$out_get" "Permission denied" \
-        "Mutant (open not silenced) is caught: get prints the failed open"
+        "Mutant (no silent probe) is caught: get prints the failed open"
 }
 
-# Silencing the failed open must not silence the function body: fd 8 hands the
-# caller's stderr back in, so an error from the sourced cache content still
-# surfaces (legacy OP_SECRETS_EXPORT path, which does not mute it) (#1943).
+# The probe silences only itself: the reader body keeps the caller's stderr,
+# so an error from the sourced cache content still surfaces (legacy
+# OP_SECRETS_EXPORT path, which does not mute it) (#1943).
 test_cache_body_stderr_preserved() {
     printf 'not_a_command_1943\n' >>"$CACHE_FILE"
     local probe='OP_SECRETS_EXPORT=true op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
@@ -411,37 +411,49 @@ test_cache_body_stderr_preserved() {
         "load: an error in the sourced cache still reaches stderr"
     assert_contains "$(printf "%s" "$out" | command tr -d '\n')" "Cached User[rc=0]" "load: the cache is still sourced"
     local m="$TEST_TEMP_DIR/lib-body-muted.sh" err
-    err=$(_mutant "$m" 's/ 2>&8 8>&-;/;/' "$LIB_SRC") || {
+    err=$(_mutant "$m" 's|_open "\$_cache" 9<"\$_cache" || :$|_open "$_cache" 2>/dev/null 9<"$_cache" \|\| :|' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
     assert_not_contains "$(LIB_SRC="$m" _lib "$probe")" "not_a_command_1943" \
-        "Mutant (no fd 8 restore) is caught: the body's stderr is muted"
+        "Mutant (body stderr muted) is caught: the cache error is hidden"
 }
 
-# A lost open race (the cache unlinked after the pre-open checks) must not
-# trip a caller's set -e: load never fails (#1943). The pre-open check is
-# overridden to unlink the cache, so the 9< open itself fails.
+# A lost open race (the cache unlinked after the pre-open checks) is refused
+# silently by the probe, for load and get. load never fails, even under a
+# caller's set -e: the || : on the body is pinned by making the body fail.
 test_cache_load_lost_race_set_e() {
     local race='_op_secrets_cache_openable() { command rm -f "$1"; }'
-    local probe="set -e; $race; op_secrets_cache_load \"\$CACHE\"; printf survived"
-    assert_equals "survived[rc=0]" "$(_lib "$probe" | command tr -d '\n')" \
-        "load: a failed open under set -e returns 0, silently"
+    assert_equals "survived[rc=0]" \
+        "$(_lib "set -e; $race; op_secrets_cache_load \"\$CACHE\"; printf survived" | command tr -d '\n')" \
+        "load: a lost race under set -e returns 0, silently"
     printf 'export KAGI_API_KEY=x\n' >"$CACHE_FILE"
     command chmod 600 "$CACHE_FILE"
     assert_equals "[rc=1]" "$(_lib "$race; op_secrets_cache_get KAGI_API_KEY \"\$CACHE\"" | command tr -d '\n')" \
-        "get: a failed open returns 1, silently"
+        "get: a lost race returns 1, silently"
+    printf 'export GIT_USER_NAME=x\n' >"$CACHE_FILE"
+    command chmod 600 "$CACHE_FILE"
+    local fail='set -e; _op_secrets_cache_load_open() { return 7; }; op_secrets_cache_load "$CACHE"; printf survived'
+    assert_equals "survived[rc=0]" "$(_lib "$fail" | command tr -d '\n')" \
+        "load: a failing body under set -e still returns 0"
     local m="$TEST_TEMP_DIR/lib-no-set-e-guard.sh" err
     err=$(_mutant "$m" 's/9<"\$_cache" || :$/9<"$_cache"/' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    # The first probe unlinked the cache; recreate it so the mutant's open fails
-    # the same way (via the override), not because openable was never reached.
-    printf 'export GIT_USER_NAME=x\n' >"$CACHE_FILE"
-    command chmod 600 "$CACHE_FILE"
-    assert_not_contains "$(LIB_SRC="$m" _lib "$probe")" "survived" \
+    assert_not_contains "$(LIB_SRC="$m" _lib "$fail")" "survived" \
         "Mutant (no || :) is caught: set -e aborts the caller"
+}
+
+# A caller with stderr CLOSED (cron, daemons: `cmd 2>&-`) still resolves the
+# cache: the probe opens its own /dev/null, so no reader needs an open fd 2.
+test_cache_closed_stderr_resolves() {
+    assert_equals "kagi-from-cache[rc=0]" \
+        "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE" 2>&-' | command tr -d '\n')" \
+        "get: resolves with the caller's stderr closed"
+    assert_equals "Cached User[rc=0]" \
+        "$(_lib '{ op_secrets_cache_load "$CACHE"; } 2>&-; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "load: resolves with the caller's stderr closed"
 }
 
 # Check-then-source (#1943): a swap of the path AFTER every check passed must
@@ -587,7 +599,8 @@ run_test_with_setup test_cache_fd_path_mismatch_rejected "fd 9 must be the file 
 run_test_with_setup test_cache_fd_non_regular_rejected "Post-open -f refuses a non-regular fd 9 (mutation-checked)"
 run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silently (mutation-checked)"
 run_test_with_setup test_cache_body_stderr_preserved "Silenced open keeps the body's stderr (mutation-checked)"
-run_test_with_setup test_cache_load_lost_race_set_e "Lost open race does not trip set -e (mutation-checked)"
+run_test_with_setup test_cache_load_lost_race_set_e "Lost open race silent; load never trips set -e (mutation-checked)"
+run_test_with_setup test_cache_closed_stderr_resolves "Readers resolve with the caller's stderr closed"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
