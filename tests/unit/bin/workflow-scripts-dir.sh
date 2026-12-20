@@ -533,8 +533,14 @@ test_other_user_owned_entry_refused() {
 # file (#1049): a foreign-owned nested file, subdirectory, and in-tree symlink
 # target are each refused. Every entry stays 0644/0755, so only ownership can
 # refuse, and each fixture is first proven trusted so the chown is the sole
-# cause. The link target is in-tree on purpose: an out-of-tree link is refused
-# by the escape check (#1045) whoever owns it, so it can't isolate this rule.
+# cause.
+#
+# The symlink case is NOT independent of the nested-file one, and cannot be
+# made so: no foreign-owned target can be reachable only through a link. An
+# out-of-tree target is refused by the escape check (#1045) whoever owns it,
+# an in-tree one within depth 3 is scanned directly, and a deeper one trips the
+# depth probe. So it pins only that following an in-tree link never launders a
+# foreign-owned target into trust; it does not prove `-L` is in effect.
 test_other_user_owned_nested_entries_refused() {
     setup
     if ! have_root; then
@@ -560,7 +566,7 @@ test_other_user_owned_nested_entries_refused() {
         command touch "$d/lib/helper.sh"
         command chmod 0644 "$d/lib/helper.sh"
         # Every chowned entry sits at depth 2, so a rule that only checked
-        # owners at depth 1 (or without -L) would let all three through.
+        # owners at depth 1 would let all three through.
         case "$kind" in
             "nested file") chown_target="$d/lib/helper.sh" ;;
             "subdirectory") chown_target="$d/lib/inner" ;;
