@@ -101,9 +101,12 @@ _op_secrets_cache_explain() {
 }
 
 # Report a refused cache once per shell on stderr (#1941). Silent when the path
-# is gone (no cache, or unlinked mid-read), and after the first report: the
-# flag is a plain shell variable, so forked subshells see it but children
-# don't. Never fails, even with fd 2 closed.
+# is gone (no cache, or unlinked mid-read), and after the first report. The
+# flag is a plain shell variable: subshells inherit it, but a report made
+# INSIDE one (e.g. `v=$(op_secrets_cache_get ...)`) does not reach the parent,
+# so a caller that reads several names that way should run
+# op_secrets_cache_check once in its own shell first, as with-op-secrets
+# does. Never fails, even with fd 2 closed.
 _op_secrets_cache_refused() {
     local _c="$1"
     [ -e "$_c" ] || [ -L "$_c" ] || return 0

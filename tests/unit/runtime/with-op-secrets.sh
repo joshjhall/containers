@@ -650,7 +650,9 @@ test_cache_non_regular_rejected() {
 # A cache that exists but is refused says why, once, on stderr, with no secret
 # in it (#1941). A missing cache stays silent. load reports only in an
 # interactive shell: it runs in every BASH_ENV shell, so a non-interactive
-# load must stay quiet.
+# load must stay quiet. The "changed while being read" fallback reason needs a
+# swap between the failed check and the re-inspection, which no fixture can
+# time deterministically, so it is not asserted here.
 _ilib() {
     # Interactive without a tty: drop bash's own job-control warnings.
     command env -i BASH_ENV= PATH="/usr/bin:/bin" CACHE="$CACHE_FILE" \
