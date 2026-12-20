@@ -350,6 +350,51 @@ test_cache_fd_path_mismatch_rejected() {
         "Mutant (no inode check) is caught: mismatched fd accepted"
 }
 
+# The post-open -f check on fd 9 stands on its own (#1943): a user-owned 0600
+# FIFO opened read-write (O_RDWR never blocks on Linux) passes -O, the mode and
+# the inode checks, so only [ -f "$_f" ] refuses it.
+test_cache_fd_non_regular_rejected() {
+    local fifo="$TEST_TEMP_DIR/fd-fifo"
+    command mkfifo -m 600 "$fifo" 2>/dev/null || {
+        skip_test "mkfifo unavailable in scratch"
+        return
+    }
+    local probe="_op_secrets_cache_trusted '$fifo' 9<>'$fifo'"
+    assert_equals "[rc=1]" "$(_lib "$probe" | command tail -n1)" \
+        "fd 9 on a non-regular file is refused"
+    local m="$TEST_TEMP_DIR/lib-no-fd-regular.sh" err
+    err=$(_mutant "$m" '/\[ -f "\$_f" \] || return 1/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "[rc=0]" "$(LIB_SRC="$m" _lib "$probe" | command tail -n1)" \
+        "Mutant (no post-open -f) is caught: FIFO on fd 9 accepted"
+}
+
+# An unreadable cache (e.g. another user's 0600 file) is refused SILENTLY
+# before the open. Without the -r pre-check the 9< redirection fails and bash
+# prints "Permission denied" at every shell start.
+test_cache_unreadable_silent() {
+    if [ "$(id -u)" = 0 ]; then
+        skip_test "running as root: every file passes -r"
+        return
+    fi
+    command chmod 000 "$CACHE_FILE"
+    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tr -d '\n')" \
+        "get: unreadable cache returns 1 with no stderr"
+    assert_equals "<unset>[rc=0]" \
+        "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "load: unreadable cache exports nothing, no stderr"
+    local m="$TEST_TEMP_DIR/lib-no-readable.sh" err
+    err=$(_mutant "$m" '/\[ -r "\$_c" \] || return 1/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_contains "$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')" "Permission denied" \
+        "Mutant (no -r pre-check) is caught: the failed open is printed"
+    command chmod 600 "$CACHE_FILE"
+}
+
 # Check-then-source (#1943): a swap of the path AFTER every check passed must
 # not change what is sourced. A stub `stat` (the lib calls `command stat`, so
 # PATH reaches it) runs the real stat, then on the last check (the lstat of the
@@ -501,6 +546,8 @@ run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache /
 run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
 run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutation-checked)"
 run_test_with_setup test_cache_fd_path_mismatch_rejected "fd 9 must be the file the path names (mutation-checked)"
+run_test_with_setup test_cache_fd_non_regular_rejected "Post-open -f refuses a non-regular fd 9 (mutation-checked)"
+run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silently (mutation-checked)"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"

@@ -879,6 +879,7 @@ test_op_secrets_cache_ownership_check() {
         "66 loader uses the safe loader instead of sourcing the cache"
     local guard
     for guard in '[ -f "$_c" ] || return 1' '[ ! -L "$_c" ] || return 1' \
+        '[ -r "$_c" ] || return 1' \
         '[ -f "$_f" ] || return 1' '[ -O "$_f" ] || return 1' \
         '[ "$_mode" = "600" ] || return 1' \
         '[ "$_id" = "$(command stat -c %d:%i -- "$_c" 2>/dev/null)" ] || return 1'; do
@@ -891,7 +892,7 @@ test_op_secrets_cache_ownership_check() {
     done
     assert_equals "2" "$(command grep -c '^    _op_secrets_cache_openable "\$_cache" || return' "$lib")" \
         "both get and load gate on _op_secrets_cache_openable before opening"
-    assert_equals "2" "$(command grep -c '^    _op_secrets_cache_[a-z]*_open .*9<"\$_cache"$' "$lib")" \
+    assert_equals "2" "$(command grep -c '^    _op_secrets_cache_[a-z]*_open .*9<"\$_cache"\( || :\)\?$' "$lib")" \
         "both get and load open the cache once on fd 9"
     assert_equals "2" "$(command grep -c '^    _op_secrets_cache_trusted "\$_cache" || return' "$lib")" \
         "both readers gate on _op_secrets_cache_trusted after opening"

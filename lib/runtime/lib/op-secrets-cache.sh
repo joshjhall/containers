@@ -34,9 +34,11 @@
 
 _OP_SECRETS_CACHE_DEFAULT="/dev/shm/op-secrets-cache"
 
-# Pre-open path checks (#1904). Opening a FIFO would block shell startup, and
-# opening a symlink follows it to wherever it points. One check per line keeps
-# each independently mutation-testable.
+# Pre-open path checks (#1904). Opening a FIFO would block shell startup,
+# opening a symlink follows it to wherever it points, and a failed open (an
+# unreadable cache, e.g. another user's 0600 file) would print a redirection
+# error at every shell start. One check per line keeps each independently
+# mutation-testable.
 #
 # Residual risk (#1943): a same-user swap of the path to a FIFO between these
 # checks and the open can still block the open (a hang, never a bypass: the
@@ -46,6 +48,7 @@ _op_secrets_cache_openable() {
     local _c="$1"
     [ -f "$_c" ] || return 1
     [ ! -L "$_c" ] || return 1
+    [ -r "$_c" ] || return 1
 }
 
 # Post-open checks on the file the caller opened on fd 9 (#1943). Sourcing
@@ -94,7 +97,9 @@ _op_secrets_cache_get_open() {
 op_secrets_cache_load() {
     local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
     _op_secrets_cache_openable "$_cache" || return 0
-    _op_secrets_cache_load_open "$_cache" 9<"$_cache"
+    # || : keeps a lost race (cache unlinked before the open) from tripping a
+    # caller's set -e; load never fails.
+    _op_secrets_cache_load_open "$_cache" 9<"$_cache" || :
     return 0
 }
 
