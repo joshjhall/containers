@@ -173,6 +173,57 @@ test_r_languageserver() {
     assert_command_in_container "$image" "Rscript -e 'library(languageserver); cat(\"ok\")'" "ok"
 }
 
+# In-image check that every installed r-base* / r-cran-* / r-recommended
+# package is a CRAN build: its version must END in CRAN's Debian revision
+# suffix `~<codename>cran.<N>` (optionally a binNMU `+b<N>`), codename read
+# from /etc/os-release. Debian main ships the same upstream versions with a
+# plain `-1` revision that sorts higher, so without r.sh's apt origin pin they
+# win (#1834). Deliberately independent of r_packages_all_cran (r.sh's
+# in-build guard): this test exists to catch the pin AND that guard
+# regressing together, and /tmp/build-scripts is not in the final image.
+# Fails closed — installed r-base-core, r-recommended and at least one
+# r-cran-* row are required, and success is the CRAN_OK sentinel, so an empty
+# or partial listing cannot pass.
+# shellcheck disable=SC2016  # expanded inside the container, not here
+R_CRAN_ORIGIN_CHECK='
+. /etc/os-release
+codename="${VERSION_CODENAME:-}"
+case "$codename" in "" | *[!a-z]*) echo "bad VERSION_CODENAME: [$codename]"; exit 1 ;; esac
+rows=$(dpkg-query -W -f="\${db:Status-Abbrev}|\${Package}|\${Version}\n" \
+    "r-base*" "r-cran-*" r-recommended 2>/dev/null) || true
+printf "%s\n" "$rows" | command awk -F"|" -v suffix="~${codename}cran[.][0-9]+([+]b[0-9]+)?\$" "
+    substr(\$1, 2, 1) !~ /^[nc ]?\$/ {
+        seen++
+        if (\$2 == \"r-base-core\") core = 1
+        if (\$2 == \"r-recommended\") rec = 1
+        if (\$2 ~ /^r-cran-/) cran++
+        if (\$3 !~ suffix) { print \"NON_CRAN \" \$2 \" \" \$3; bad++ }
+    }
+    END {
+        if (!core) print \"MISSING r-base-core\"
+        if (!rec) print \"MISSING r-recommended\"
+        if (!cran) print \"MISSING r-cran-*\"
+        if (core && rec && cran && !bad) { print \"CRAN_OK \" seen \" packages\"; exit 0 }
+        exit 1
+    }"
+'
+
+# Test: R packages come from CRAN's apt repo, not Debian main (#1834, #1851)
+test_r_cran_origin() {
+    local image="${IMAGE_TO_TEST:-test-r-dev-$$}"
+
+    # The apt origin pin r.sh writes is present and pins all three globs
+    assert_file_in_image "$image" "/etc/apt/preferences.d/r-cran"
+    assert_command_in_container "$image" \
+        "command grep -x 'Package: r-base\* r-cran-\* r-recommended' /etc/apt/preferences.d/r-cran && command grep -x 'Pin-Priority: 600' /etc/apt/preferences.d/r-cran" \
+        "Pin-Priority: 600" \
+        "r-cran apt preferences should pin r-base*, r-cran-* and r-recommended at priority 600"
+
+    # Every installed R package carries CRAN's revision suffix
+    assert_command_in_container "$image" "$R_CRAN_ORIGIN_CHECK" "CRAN_OK" \
+        "every installed r-base*/r-cran-*/r-recommended version should end in ~<codename>cran.<N>"
+}
+
 # Run all tests
 run_test test_r_dev_build "R dev environment builds successfully"
 run_test test_r_version "R version and basic functionality work"
@@ -184,6 +235,7 @@ run_test test_r_package_install "R can install new packages"
 run_test test_r_cache "R cache directories are configured correctly"
 run_test test_r_dev_tools "R development tools work"
 run_test test_r_languageserver "R language server is installed"
+run_test test_r_cran_origin "R packages are CRAN builds and the origin pin is present"
 
 # Generate test report
 generate_report
