@@ -570,6 +570,45 @@ test_planted_pointer_at_workspace_root_is_refused() {
         "The root-level refusal should be reported too"
 }
 
+test_unopenable_git_dir_is_reported() {
+    # A `.git` pointer at nothing — a worktree whose owning repo was deleted —
+    # passes discovery's `-e .git` test but git will not open it. That used to
+    # drop the entry from the scan silently (issue #923); it must be reported,
+    # and must not stop the scan reaching the repos beside it.
+    local ws="$TEST_TEMP_DIR/ws-unopenable"
+    plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+    make_repo "$ws/healthy"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "$ws/orphan: git cannot open its git dir" \
+        "An entry whose .git git will not open should be reported, not dropped silently"
+    assert_equals "true" "$(get_ignorecase_at "$ws/healthy")" \
+        "A broken sibling must not stop the scan repairing the healthy repo"
+}
+
+test_symlinked_workspace_root_is_followed() {
+    # Locks a DELIBERATE asymmetry (#916): depth-1 symlinks are refused, but a
+    # symlinked WORKSPACE_ROOT is the operator's own configuration and is
+    # followed. "Fixing" the inconsistency would silently break that setup.
+    local real_ws="$TEST_TEMP_DIR/ws-real"
+    local link_ws="$TEST_TEMP_DIR/ws-link"
+    make_repo "$real_ws"
+    make_repo "$real_ws/inner"
+    command ln -s "$real_ws" "$link_ws"
+
+    local output
+    output=$(run_fs_health_workspace "$link_ws" insensitive)
+
+    assert_equals "true" "$(get_ignorecase_at "$real_ws")" \
+        "A symlinked WORKSPACE_ROOT that is itself a repo should be scanned"
+    assert_equals "true" "$(get_ignorecase_at "$real_ws/inner")" \
+        "Repos under a symlinked WORKSPACE_ROOT should be discovered and scanned"
+    assert_not_contains "$output" "is a symlink" \
+        "A symlinked WORKSPACE_ROOT must not be refused as a symlink"
+}
+
 test_ordinary_repo_at_workspace_root_still_repaired() {
     # Guard the other side of that gate: the root being a plain repo is the
     # single-mount layout #828 deliberately kept working.
@@ -1607,6 +1646,8 @@ run_test_with_setup test_separate_git_dir_is_refused_by_discovery "Discovery ref
 run_test_with_setup test_separate_git_dir_repaired_in_single_scope "Single scope still repairs a --separate-git-dir repo"
 run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "A pointer at a non-.git-named victim is refused"
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
+run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
+run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
 run_test_with_setup test_workspace_root_double_slash_is_refused "WORKSPACE_ROOT=// is refused"
 run_test_with_setup test_workspace_root_dot_form_is_refused "A path-equivalent root form is refused"

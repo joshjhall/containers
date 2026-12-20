@@ -588,7 +588,12 @@ case "$FS_HEALTH_MAX_DEPTH" in
 esac
 
 # Report-only mode: detect and warn, but make no changes.
+#
+# Read by the sourced repo-tree fragment, which the pre-commit shellcheck (no
+# -x) cannot follow — hence the SC2034 directives on both assignments.
+# shellcheck disable=SC2034
 FIX_ENABLED=true
+# shellcheck disable=SC2034
 if [ "${SKIP_CASE_FIX:-false}" = "true" ]; then
     FIX_ENABLED=false
 fi
@@ -1079,10 +1084,16 @@ entry_git_dir_is_trusted() {
     # git's realpath differ from the path resolved first, which rejects.
     entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || return 1
 
-    # An unreadable or non-repo entry is not a rejection — discover_repos has
-    # already established the .git exists, so a failure here means git itself
-    # would not open it, and there is nothing to repair either way.
-    git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    # Git refusing to open the entry is REPORTED, not skipped silently (issue
+    # #923). discover_repos has already established a .git exists, so a failure
+    # here means that .git is broken — most often a worktree whose owning repo
+    # was moved or deleted, leaving a `gitdir:` pointer at nothing. There is
+    # nothing to repair either way, but a silent skip made that entry vanish
+    # from the scan without trace: the same invisible-non-repair #828 fixed.
+    if ! git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null); then
+        command echo "$LOG_PREFIX ${entry}: git cannot open its git dir (stale or corrupt .git?) — not repairing" >&2
+        return 1
+    fi
 
     # Ordinary repo: the git dir is the entry's own .git.
     if [ "$git_dir" = "${entry_resolved}/.git" ]; then
@@ -1199,6 +1210,13 @@ discover_repos() {
     # glob: the glob yields the unexpanded pattern itself when the directory is
     # empty, and silently skips a dotted mount. -print0 keeps paths containing
     # spaces or newlines intact.
+    #
+    # -H follows WORKSPACE_ROOT itself when it is a symlink, and NOTHING below
+    # it (issue #923). Without it find does not descend into a symlinked start
+    # point at all, so a symlinked root — supported, per the note above — had
+    # its own repo scanned and every depth-1 repo under it silently dropped.
+    # Depth-1 symlinks are still not followed: -H is command-line-only, and the
+    # [ -L ] check below refuses them regardless.
     while IFS= read -r -d '' entry; do
         # Skip a depth-1 SYMLINK before anything dereferences it (issue #916).
         # `[ -d ]` and `[ -e ]` both follow symlinks, so without this a link
@@ -1233,7 +1251,7 @@ discover_repos() {
         entry_git_dir_is_trusted "$entry_resolved" || continue
 
         command printf '%s\0%s\0%s\0' "$entry" "$entry_resolved" "$FS_HEALTH_TRUSTED_GIT_DIR"
-    done < <(/usr/bin/find "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+    done < <(/usr/bin/find -H "$WORKSPACE_ROOT" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
 
     return 0
 }
