@@ -464,6 +464,50 @@ test_cache_closed_stderr_resolves() {
     assert_equals "[rc=1]" \
         "$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE" 2>&-' | command tr -d '\n')" \
         "Mutant (probe needs fd 2) is caught: get fails with stderr closed"
+    local ml="$TEST_TEMP_DIR/lib-load-probe-needs-fd2.sh"
+    err=$(_mutant "$ml" 's/^    { :; } 2>\/dev\/null 9<"\$_cache" || return 0/    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || return 0/' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "<unset>[rc=0]" \
+        "$(LIB_SRC="$ml" _lib '{ op_secrets_cache_load "$CACHE"; } 2>&-; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
+        "Mutant (load probe needs fd 2) is caught: load exports nothing with stderr closed"
+}
+
+# The path vanishes AFTER the fd 9 open (#1943): a stub `stat` unlinks it just
+# before the inode check's lstat of the path. The lstat fails, the comparison
+# fails, and both readers refuse silently; the path stat's own 2>/dev/null is
+# what keeps that failure off shell start.
+test_cache_unlinked_after_open_silent() {
+    local real_stat stub="$TEST_TEMP_DIR/stub-unlink"
+    real_stat=$(command -v stat)
+    command mkdir -p "$stub"
+    {
+        printf '#!/bin/bash\n'
+        printf 'if [ "$1" = -c ] && [ "${!#}" = "$UNLINK_PATH" ]; then /bin/rm -f "$UNLINK_PATH"; fi\n'
+        printf 'exec "%s" "$@"\n' "$real_stat"
+    } >"$stub/stat"
+    command chmod +x "$stub/stat"
+    command cp "$CACHE_FILE" "$TEST_TEMP_DIR/pristine"
+    _unlink_lib() {
+        command cp "$TEST_TEMP_DIR/pristine" "$CACHE_FILE"
+        command chmod 600 "$CACHE_FILE"
+        command env -i BASH_ENV= PATH="$stub:/usr/bin:/bin" CACHE="$CACHE_FILE" UNLINK_PATH="$CACHE_FILE" \
+            bash -c '. "$1"; '"$2"'; printf "\n[rc=%s]" "$?"' _ "$1" 2>&1 | command tr -d '\n'
+    }
+    local get='op_secrets_cache_get KAGI_API_KEY "$CACHE"'
+    local load='op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
+    assert_equals "[rc=1]" "$(_unlink_lib "$LIB_SRC" "$get")" \
+        "get: path unlinked after the open is refused, silently"
+    assert_equals "<unset>[rc=0]" "$(_unlink_lib "$LIB_SRC" "$load")" \
+        "load: path unlinked after the open exports nothing, silently"
+    local m="$TEST_TEMP_DIR/lib-loud-path-stat.sh" err
+    err=$(_mutant "$m" 's/ -- "\$_c" 2>\/dev\/null)/ -- "$_c")/' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_contains "$(_unlink_lib "$m" "$get")" "No such file" \
+        "Mutant (path stat not silenced) is caught: the vanished path is printed"
 }
 
 # Check-then-source (#1943): a swap of the path AFTER every check passed must
@@ -611,6 +655,7 @@ run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silen
 run_test_with_setup test_cache_body_stderr_preserved "Silenced open keeps the body's stderr (mutation-checked)"
 run_test_with_setup test_cache_load_lost_race_set_e "Lost open race silent; load never trips set -e (mutation-checked)"
 run_test_with_setup test_cache_closed_stderr_resolves "Readers resolve with the caller's stderr closed (mutation-checked)"
+run_test_with_setup test_cache_unlinked_after_open_silent "Path unlinked after the open refused silently (mutation-checked)"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
