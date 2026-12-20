@@ -59,14 +59,25 @@ const STUB_PROBE_ENV: &str = "STIBBONS_STUB_PROBE";
 /// `mode`) ends the probe; the test then meets that error itself.
 #[cfg(unix)]
 pub fn write_exec_stub(path: &Path, body: &str, mode: u32) {
-    use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
+
+    // `if`, not `[ ] && exit 0`: the latter leaves `$?` at 1 when not probing,
+    // so a stub with an empty body would exit 1.
+    let script = format!("#!/bin/sh\nif [ -n \"${STUB_PROBE_ENV}\" ]; then exit 0; fi\n{body}\n");
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    wait_exec_ready(path);
+}
+
+/// Probes `path` (with [`STUB_PROBE_ENV`] set) until it execs, retrying on
+/// `ExecutableFileBusy`; any other spawn error ends the probe. Panics if the
+/// stub stays busy for 5s.
+#[cfg(unix)]
+fn wait_exec_ready(path: &Path) {
+    use std::io::ErrorKind;
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    std::fs::write(path, format!("#!/bin/sh\n[ -n \"${STUB_PROBE_ENV}\" ] && exit 0\n{body}\n"))
-        .unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     for _ in 0..500 {
         let spawned = Command::new(path)
             .env(STUB_PROBE_ENV, "1")
@@ -86,4 +97,64 @@ pub fn write_exec_stub(path: &Path, body: &str, mode: u32) {
         }
     }
     panic!("stub {} stayed busy (ETXTBSY) for 5s", path.display());
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn the_probe_skips_the_body_but_a_real_run_executes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stub, mark) = (dir.path().join("stub"), dir.path().join("ran"));
+        write_exec_stub(&stub, &format!("echo x >> '{}'", mark.display()), 0o755);
+        assert!(!mark.exists(), "the readiness probe ran the body");
+        let st = Command::new(&stub).status().unwrap();
+        assert!(st.success(), "{st:?}");
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "x\n", "body must run exactly once");
+    }
+
+    #[test]
+    fn an_empty_body_exits_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("stub");
+        write_exec_stub(&stub, "", 0o755);
+        assert_eq!(Command::new(&stub).status().unwrap().code(), Some(0));
+    }
+
+    #[test]
+    fn a_non_executable_stub_returns_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("stub");
+        let t = Instant::now();
+        write_exec_stub(&stub, "true", 0o644);
+        assert!(t.elapsed() < Duration::from_secs(1), "retried a non-ETXTBSY error");
+        let e = Command::new(&stub).status().unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+    }
+
+    /// A held write fd forces ETXTBSY only on Linux (macOS lets the exec
+    /// through), so this is the one deterministic check of the retry loop.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_held_write_fd_is_waited_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("stub");
+        write_exec_stub(&stub, "true", 0o755);
+        let held = std::fs::OpenOptions::new().append(true).open(&stub).unwrap();
+        let e = Command::new(&stub).status().unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::ExecutableFileBusy, "control: {e}");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        let t = Instant::now();
+        wait_exec_ready(&stub);
+        assert!(t.elapsed() >= Duration::from_millis(150), "returned while still busy");
+        release.join().unwrap();
+        assert!(Command::new(&stub).status().unwrap().success());
+    }
 }
