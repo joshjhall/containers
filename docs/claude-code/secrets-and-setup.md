@@ -410,15 +410,27 @@ instead of overriding the provider — see
   rejected login prints a warning and exits non-zero
 - The CLI stores the token in its own auth store (`~/.config/gh/hosts.yml` /
   glab's config when no system keyring is available) — the one place an
-  OP-resolved token is written to disk, by design, so new shells can
-  re-derive it
-- Persist a bashrc snippet that re-derives `GITHUB_TOKEN` / `GITLAB_TOKEN`
-  from the CLI's auth store on subsequent shells — only when the CLI holds its
-  **own stored token** (the login above). A CLI authenticated some other way
-  (an external credential provider's shim) is left alone, so its token is not
-  copied into every process's environment. Override with
-  `FORGE_TOKEN_EXPORT=true|false` (default `auto`). An older, unconditional
-  snippet from before this change is replaced automatically
+  OP-resolved token is written to disk, by design, so `gh` / `glab` in later
+  shells authenticate without any env var
+- **Do not export the token into shells by default.** `gh` and `glab` read
+  their own auth store, so `GITHUB_TOKEN` / `GITLAB_TOKEN` stay out of the
+  shell environment. That matters because Zed and VS Code attach through the
+  devcontainers CLI, whose env probe (`bash -lic env`) captures every
+  exported variable and replays it as `docker exec -e NAME=value` on the
+  host, where any `ps` can read it. This is the same leak class as the
+  `OP_*_REF` fix (#1870). A command that needs the env var should get it at
+  the point of use: `with-op-secrets GITHUB_TOKEN -- cmd` when the token comes
+  from an `OP_*_REF`, otherwise `GITHUB_TOKEN="$(gh auth token)" cmd` (or
+  `GITLAB_TOKEN="$(glab config get token --host <host>)" cmd`) for a CLI-stored token
+- The persisted bashrc snippet exports the token only when you opt in with
+  `FORGE_TOKEN_EXPORT=true`. `auto` (the default) and `false` export
+  nothing. Opting in puts the token back into every shell, and from there
+  into the editor's host-visible probe argv. Re-running `setup-gh` /
+  `setup-glab` replaces an older snippet automatically. That covers both the
+  pre-#1711 unconditional one and the #1711 "v2" one, which exported whenever
+  the CLI held a stored token (#1893). Only an exact block is removed. A
+  hand-edited older block is left in place, and setup prints a `WARN:` naming
+  it, because that block still exports the token by default. Remove it by hand
 - `setup-glab` supports `GITLAB_HOST` for self-hosted GitLab instances
   (default: `gitlab.com`)
 

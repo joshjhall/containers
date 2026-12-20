@@ -489,7 +489,7 @@ See [External Credential Providers](../claude-code/external-credential-providers
 | `CONTAINER_CREDENTIAL_ENV_FILE`  | `/dev/shm/container-credential-env.<uid>` | Hook → later-script env hand-off file                            |
 | `SKIP_GIT_SSH_SETUP`             | `false`                                   | `setup-git` leaves ssh agent / auth key / `core.sshCommand` alone |
 | `SKIP_GIT_SIGNING_SETUP`         | `false`                                   | `setup-git` neither writes nor clears signing config             |
-| `FORGE_TOKEN_EXPORT`             | `auto`                                    | Copy `gh`/`glab` token into shells: `true` / `false` / `auto`    |
+| `FORGE_TOKEN_EXPORT`             | `auto`                                    | `true` copies the `gh`/`glab` token into shells; `auto`/`false` don't |
 
 ### Resource Limits
 

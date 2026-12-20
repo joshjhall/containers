@@ -614,20 +614,52 @@ _run_setup_gh_authed() {
 test_provider_auth_does_not_export_token() {
     local output
     output=$(_run_setup_gh_authed) || true
-    assert_contains "$output" "not exporting GITHUB_TOKEN" \
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
         "Provider-authenticated gh should log why the token is not exported"
+    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITHUB_TOKEN=\"\$(gh auth token)\" cmd" \
+        "The skip names both the opt-in and the point-of-use alternative"
     assert_equals "<unset>" "$(_shell_token)" \
         "A shell must not get GITHUB_TOKEN when gh has no stored token"
 }
 
-test_stored_token_still_exported() {
+# Emulate the editor env probe (the devcontainers CLI's userEnvProbe default,
+# `bash -lic env`, which reaches ~/.bashrc) in a clean env and classify its
+# GITHUB_TOKEN as none / stub / other. No login profile is read, and the
+# wrapper rcfile re-pins PATH to the stub before sourcing the test ~/.bashrc:
+# the image's /etc/profile and /etc/bash.bashrc rebuild PATH, which would run
+# the container's real gh and put a real token into the probe output. The
+# value itself is never printed, so a failing assertion cannot echo a secret.
+_probe_token() {
+    local line probe_rc="$TEST_TEMP_DIR/probe.rc"
+    printf 'PATH=%q\n. "$HOME/.bashrc"\n' "$TEST_TEMP_DIR/bin:/usr/bin:/bin" >"$probe_rc"
+    line=$(command env -i BASH_ENV= HOME="$TEST_HOME" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" "$@" \
+        bash --noprofile --rcfile "$probe_rc" -ic env </dev/null 2>/dev/null |
+        command grep '^GITHUB_TOKEN=' || true)
+    case "$line" in
+        "") echo none ;;
+        "GITHUB_TOKEN=gho_fake_stored_token_5555555555") echo stub ;;
+        *) echo other ;;
+    esac
+}
+
+# #1893: a gh-stored token (this script's own login flow) is no longer copied
+# into shells by default — the editor env probe would replay it as host argv.
+test_stored_token_not_exported_by_default() {
     _run_setup_gh_authed >/dev/null || true
     mkdir -p "$TEST_HOME/.config/gh"
     printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
-    assert_equals "gho_fake_stored_token_5555555555" "$(_shell_token)" \
-        "A gh-stored token (today's login flow) is still exported to shells"
+    assert_equals "<unset>" "$(_shell_token)" \
+        "A gh-stored token is not exported to shells by default"
+    assert_equals "<unset>" "$(_shell_token FORGE_TOKEN_EXPORT=auto)" \
+        "FORGE_TOKEN_EXPORT=auto does not export"
     assert_equals "<unset>" "$(_shell_token FORGE_TOKEN_EXPORT=false)" \
-        "FORGE_TOKEN_EXPORT=false suppresses the export even with a stored token"
+        "FORGE_TOKEN_EXPORT=false does not export"
+    assert_equals "none" "$(_probe_token)" \
+        "The editor env probe carries no GITHUB_TOKEN"
+    # Control: the same probe does see an opted-in export, so "none" above is
+    # the snippet's decision, not a probe that never reads .bashrc.
+    assert_equals "stub" "$(_probe_token FORGE_TOKEN_EXPORT=true)" \
+        "Control: the probe sees the stub token when FORGE_TOKEN_EXPORT=true"
 }
 
 test_force_export_without_stored_token() {
@@ -661,9 +693,115 @@ RC
 }
 
 run_test_with_setup test_provider_auth_does_not_export_token "#1711: provider-authenticated gh leaves GITHUB_TOKEN out of shells"
-run_test_with_setup test_stored_token_still_exported "#1711: gh-stored token still exported; FORGE_TOKEN_EXPORT=false suppresses"
+run_test_with_setup test_stored_token_not_exported_by_default "#1893: gh-stored token not exported by default; probe shell is token-free"
 run_test_with_setup test_force_export_without_stored_token "#1711: FORGE_TOKEN_EXPORT=true forces the export"
 run_test_with_setup test_legacy_snippet_migrated "#1711: pre-#1711 bashrc export block migrated, idempotently"
+
+# The exact v2 (#1711) block setup-gh appended before #1893, as persisted in
+# an existing $HOME (a blank line, then the block).
+_write_gh_v2_rc() {
+    command cat >"$TEST_HOME/.bashrc" <<'RC'
+before
+
+# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)
+if [ -z "${GITHUB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] && command -v gh >/dev/null 2>&1; then
+    if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] || command grep -qs 'oauth_token:' "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"; then
+        gh auth status >/dev/null 2>&1 && export GITHUB_TOKEN=$(gh auth token 2>/dev/null | tr -d '[:space:]')
+    fi
+fi
+after
+RC
+}
+
+# #1893: re-running setup-gh replaces a persisted v2 block with v3, so a
+# persisted $HOME stops exporting a stored token into probe shells.
+test_v2_snippet_migrated() {
+    _write_gh_v2_rc
+    mkdir -p "$TEST_HOME/.config/gh"
+    printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
+    _install_stub_gh ok
+    touch "$TEST_TEMP_DIR/gh.loggedin"
+    assert_equals "stub" "$(_probe_token)" \
+        "Precondition: the v2 block exports a stored token into the probe by default"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "removed v2 (#1711) token snippet" \
+        "The v2 removal is reported"
+    assert_file_not_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The v2 block is removed"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "The v3 block is appended"
+    assert_equals "before|after" "$(command sed -n '1p;2p' "$TEST_HOME/.bashrc" | command paste -sd'|')" \
+        "Surrounding content is kept and the blank line before the v2 block goes with it"
+    assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Exactly one setup-gh block remains"
+    assert_equals "<unset>" "$(_shell_token)" "A migrated \$HOME no longer exports the token"
+    assert_equals "none" "$(_probe_token)" "The probe shell is token-free after migration"
+    _run_setup_gh_authed >/dev/null || true
+    assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Re-running is idempotent"
+}
+
+run_test_with_setup test_v2_snippet_migrated "#1893: v2 bashrc export block migrated to v3, idempotently"
+
+# #1893: only the exact v2 block is removed — a hand-edited one is the
+# operator's and is left in place (v3 is still appended alongside it).
+test_v2_snippet_hand_edited_kept() {
+    _write_gh_v2_rc
+    command sed -i 's/^        gh auth status /        gh auth status --hostname github.com /' "$TEST_HOME/.bashrc"
+    assert_file_contains "$TEST_HOME/.bashrc" "gh auth status --hostname github.com" \
+        "Precondition: the v2 block is hand-edited"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
+        "A hand-edited v2 block is not reported removed"
+    assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "The v3 block is still appended"
+    # The kept block still exports, so the operator must be told.
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-gh: GITHUB_TOKEN (v2" \
+        "A surviving hand-edited v2 block is warned about"
+    mkdir -p "$TEST_HOME/.config/gh"
+    printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
+    assert_equals "stub" "$(_probe_token)" \
+        "The kept block still exports into the probe — which is why the warning exists"
+}
+
+run_test_with_setup test_v2_snippet_hand_edited_kept "#1893: hand-edited v2 block is left alone and warned about"
+
+# #1893: a clean migration warns about nothing; a $HOME carrying both the
+# pre-#1711 and v2 blocks loses both in one run.
+test_legacy_and_v2_snippets_both_migrated() {
+    _write_gh_legacy_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/legacy.rc"
+    _write_gh_v2_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/v2.rc"
+    command cat "$TEST_TEMP_DIR/legacy.rc" "$TEST_TEMP_DIR/v2.rc" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "removed pre-#1711 token snippet" "The pre-#1711 block is removed"
+    assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 block is removed"
+    assert_not_contains "$output" "still has an older token block" \
+        "An exact migration warns about nothing"
+    assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "Only the v3 block remains"
+}
+
+# #1893: the script-level decision no longer reads hosts.yml — with a stored
+# token present, default and auto both take the skip path.
+test_stored_token_takes_skip_path() {
+    _write_gh_v2_rc
+    mkdir -p "$TEST_HOME/.config/gh"
+    printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
+        "Default skips the export even with a stored token"
+    assert_not_contains "$output" "still has an older token block" \
+        "An exact v2 migration warns about nothing"
+    output=$(_run_setup_gh_authed FORGE_TOKEN_EXPORT=auto) || true
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
+        "FORGE_TOKEN_EXPORT=auto skips the export even with a stored token"
+}
+
+run_test_with_setup test_stored_token_takes_skip_path "#1893: stored token + default/auto takes the skip path"
 
 _write_gh_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
@@ -677,7 +815,7 @@ RC
 }
 
 # #1721: an older image without the shared helper must not fail setup-gh —
-# the legacy block is simply left in place and the v2 block still appended.
+# the legacy block is simply left in place and the v3 block still appended.
 test_legacy_snippet_helper_absent_is_noop() {
     _write_gh_legacy_rc
     local rc=0 output
@@ -686,8 +824,11 @@ test_legacy_snippet_helper_absent_is_noop() {
     assert_not_contains "$output" "removed pre-#1711" "Nothing is reported removed without the helper"
     assert_file_contains "$TEST_HOME/.bashrc" 'if command -v gh >/dev/null 2>&1 && gh auth status' \
         "Without the helper the legacy block is left untouched"
-    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v2" \
-        "The v2 block is still appended without the helper"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" \
+        "The v3 block is still appended without the helper"
+    # #1893: the surviving (still-exporting) pre-#1711 block is warned about.
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-gh: GITHUB_TOKEN' —" \
+        "The surviving pre-#1711 block is warned about"
 }
 
 # #1721: RC_SNIPPET_LIB is honoured — proves the migration really goes through
@@ -889,5 +1030,7 @@ test_legacy_snippet_opt_fallback() {
 
 run_test_with_setup test_legacy_snippet_sibling_lookup "#1750: default lookup finds the sibling commands/../lib helper"
 run_test_with_setup test_legacy_snippet_opt_fallback "#1750: default lookup falls back to /opt/container-runtime/lib"
+
+run_test_with_setup test_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 blocks both removed in one run"
 
 generate_report

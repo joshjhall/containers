@@ -6,12 +6,14 @@ set -euo pipefail
 # Environment variables (set directly or via OP_*_REF convention):
 #   GITHUB_TOKEN        - GitHub personal access token
 #   FORGE_TOKEN_EXPORT  - true|false|auto (default auto). Whether shells get
-#                         GITHUB_TOKEN copied from `gh auth token` (#1711).
-#                         auto: only when gh holds its own stored token
-#                         (hosts.yml, i.e. this script's login flow). A gh
-#                         authenticated some other way (e.g. an external
-#                         credential provider's shim) is left alone so its
-#                         token is never copied into every process's env.
+#                         GITHUB_TOKEN copied from `gh auth token`. Only
+#                         `true` exports; auto and false do not (#1893). gh
+#                         reads hosts.yml itself, and an exported token is
+#                         captured by Zed/VS Code's env probe (`bash -lic env`)
+#                         and replayed as host-visible `docker exec -e` argv —
+#                         the #1870 leak class. To hand the token to one
+#                         command, use with-op-secrets (OP refs) or
+#                         GITHUB_TOKEN="$(gh auth token)" cmd.
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -75,7 +77,7 @@ main() {
         [ -n "${GITHUB_TOKEN:-}" ] && _have_token=true
         eval "$_xt"
         if [ "$_have_token" = false ] && ! _should_export_token; then
-            _skip "not exporting GITHUB_TOKEN: gh authenticates without a stored token (set FORGE_TOKEN_EXPORT=true to force)"
+            _skip "not exporting GITHUB_TOKEN into shells: gh reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITHUB_TOKEN=\"\$(gh auth token)\" cmd)"
         fi
         _persist_token
         return 0
@@ -119,34 +121,23 @@ main() {
     fi
 }
 
-# Whether shells should get GITHUB_TOKEN copied out of gh (#1711).
-# Mirrors the condition in the persisted bashrc snippet below.
-_gh_hosts_file() {
-    printf '%s/hosts.yml' "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}"
-}
+# Whether shells should get GITHUB_TOKEN copied out of gh. Only an explicit
+# opt-in exports (#1893): every exported var reaches host-visible argv through
+# the editor env probe (#1870). Mirrors the persisted bashrc snippet below.
 _should_export_token() {
-    case "${FORGE_TOKEN_EXPORT:-auto}" in
-        true) return 0 ;;
-        false) return 1 ;;
-    esac
-    command grep -qs 'oauth_token:' "$(_gh_hosts_file)"
+    [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ]
 }
 
-# The pre-#1711 snippet, removed verbatim on upgrade so a persisted $HOME stops
-# exporting a provider's token. Matched exactly; a hand-edited block is left
-# alone (it no longer carries the marker below, so the new one is added too).
+# Superseded snippets, removed verbatim on upgrade so a persisted $HOME stops
+# exporting the token. Matched exactly; a hand-edited block is left alone (it
+# no longer carries the marker below, so the new one is added too).
+# Pre-#1711: unconditional export.
 _LEGACY_SNIPPET='# setup-gh: GITHUB_TOKEN
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     export GITHUB_TOKEN=$(gh auth token 2>/dev/null | tr -d '"'"'[:space:]'"'"')
 fi'
-
-_persist_token() {
-    local rc="${HOME}/.bashrc"
-    local marker="# setup-gh: GITHUB_TOKEN (v2"
-    _remove_legacy_snippet "$rc"
-    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
-        command cat >> "$rc" <<'BASHRC'
-
+# v2 (#1711): exported by default whenever hosts.yml held a token (#1893).
+_V2_SNIPPET=$(command cat <<'BASHRC'
 # setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)
 if [ -z "${GITHUB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] && command -v gh >/dev/null 2>&1; then
     if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] || command grep -qs 'oauth_token:' "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"; then
@@ -154,10 +145,39 @@ if [ -z "${GITHUB_TOKEN:-}" ] && [ "${FORGE_TOKEN_EXPORT:-auto}" != "false" ] &&
     fi
 fi
 BASHRC
+)
+
+_persist_token() {
+    local rc="${HOME}/.bashrc"
+    local marker="# setup-gh: GITHUB_TOKEN (v3"
+    _remove_legacy_snippet "$rc"
+    if ! command grep -qF "$marker" "$rc" 2>/dev/null; then
+        command cat >> "$rc" <<'BASHRC'
+
+# setup-gh: GITHUB_TOKEN (v3, #1893; exported only when FORGE_TOKEN_EXPORT=true)
+if [ "${FORGE_TOKEN_EXPORT:-auto}" = "true" ] && [ -z "${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
+    gh auth status >/dev/null 2>&1 && export GITHUB_TOKEN=$(gh auth token 2>/dev/null | tr -d '[:space:]')
+fi
+BASHRC
     fi
+    _warn_leftover_snippets "$rc"
 }
 
-# Remove the exact legacy block from $1 via the shared rc-snippet helper
+# A superseded block that survived migration was hand-edited (only exact
+# blocks are removed, or the helper was unavailable). It still exports the
+# token by default, through the editor env probe (#1893), so say so loudly
+# rather than leaving the operator to believe the new default applies.
+_warn_leftover_snippets() {
+    local rc="$1" hdr
+    for hdr in '# setup-gh: GITHUB_TOKEN' \
+               '# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)'; do
+        if command grep -qxF "$hdr" "$rc" 2>/dev/null; then
+            _warn "${rc} still has an older token block ('${hdr}' — hand-edited, or the rc-snippet helper was unavailable) that can export GITHUB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
+        fi
+    done
+}
+
+# Remove the exact superseded blocks from $1 via the shared rc-snippet helper
 # (#1721): the source-tree sibling, then the installed copy. An older image
 # without the helper degrades to a no-op. RC_SNIPPET_LIB overrides the path
 # ONLY under TEST_MODE=1 (exported by tests/framework.sh) — the helper is
@@ -181,6 +201,7 @@ _remove_legacy_snippet() {
     # An older helper without the report function degrades to a no-op too.
     declare -F rc_remove_block_report >/dev/null || return 0
     rc_remove_block_report "$1" "$_LEGACY_SNIPPET" "pre-#1711 token snippet" _info _warn
+    rc_remove_block_report "$1" "$_V2_SNIPPET" "v2 (#1711) token snippet" _info _warn
     return 0
 }
 
