@@ -988,6 +988,9 @@ test_unopenable_git_dir_report_when_scratch_file_cannot_be_opened() {
     # descriptor limit of 10 fails exactly that exec while mktemp, rm and git
     # (all under it) still run. The refusal must still happen with the
     # not-captured reason, and the scratch file must not be left in TMPDIR.
+    # Both no-scratch branches print the same reason, so the TMPDIR check is
+    # what tells them apart: removing the unlink after a failed exec fails this
+    # test (mutation-checked), which a mktemp failure could never do.
     local ws="$TEST_TEMP_DIR/ws-unopenable-noexec"
     local tmp="$TEST_TEMP_DIR/noexec-tmpdir"
     command mkdir -p "$tmp"
@@ -1098,8 +1101,12 @@ test_trust_gate_refusal_escapes_planted_git_dir_path() {
     local output
     output=$(run_fs_health_workspace "$ws" insensitive)
 
-    assert_contains "$output" "is neither this entry's own .git" \
-        "The pointer at the newline-named git dir should reach the refusal whose git-dir slot this pins"
+    # The git-dir slot itself, escaped: a refusal that dropped or blanked it
+    # would still say "is neither" and still forge nothing.
+    local victim_real
+    victim_real=$(cd "$victim" && pwd -P)
+    assert_contains "$output" "git dir $(command printf '%q' "$victim_real/.git") is neither this entry's own .git" \
+        "The pointer at the newline-named git dir should reach the refusal, naming that git dir %q-escaped"
     assert_equals "0" "$(count_forged_lines "$output")" \
         "A newline in the planted git-dir path must not forge a log line"
 }
@@ -1230,10 +1237,12 @@ test_registered_to_refusal_escapes_planted_name() {
     local output
     output=$(run_fs_health_workspace "$ws" sensitive)
 
-    assert_contains "$output" "$(command printf '%q' "$ws_real/$name"): git dir " \
-        "The registered-to refusal should carry the impostor's %q-escaped name"
-    assert_contains "$output" "is registered to" \
-        "The newline-named impostor should reach the registered-to refusal"
+    # Every slot of the refusal, escaped: the entry, the git dir it points at,
+    # and the entry that git dir is actually registered to.
+    local wt_gitdir_real
+    wt_gitdir_real=$(cd "$wt_gitdir" && pwd -P)
+    assert_contains "$output" "$(command printf '%q' "$ws_real/$name"): git dir $(command printf '%q' "$wt_gitdir_real") is registered to $(command printf '%q' "$ws_real/real-wt/.git"), not to this entry" \
+        "The registered-to refusal should name the impostor, its git dir and the real owner, all %q-escaped"
     assert_equals "0" "$(count_forged_lines "$output")" \
         "The registered-to refusal must not let an embedded newline forge a log line"
 }
