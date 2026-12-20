@@ -575,8 +575,14 @@ test_unopenable_git_dir_is_reported() {
     # passes discovery's `-e .git` test but git will not open it. That used to
     # drop the entry from the scan silently (issue #923); it must be reported,
     # and must not stop the scan reaching the repos beside it.
+    #
+    # Orphans on BOTH sides of the healthy repo: find walks in readdir order,
+    # which is filesystem-dependent, so a single orphan might be visited after
+    # the healthy repo and an abort regression would still pass. With two, at
+    # least one precedes it under any order.
     local ws="$TEST_TEMP_DIR/ws-unopenable"
     plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+    plant_git_pointer "$ws/zz-orphan" "$TEST_TEMP_DIR/no-such-gitdir"
     make_repo "$ws/healthy"
 
     # The gate is handed the RESOLVED entry, so that is what it names —
@@ -589,6 +595,8 @@ test_unopenable_git_dir_is_reported() {
 
     assert_contains "$output" "$ws_real/orphan: git cannot open its git dir" \
         "An entry whose .git git will not open should be reported, not dropped silently"
+    assert_contains "$output" "$ws_real/zz-orphan: git cannot open its git dir" \
+        "Every unopenable entry should be reported, wherever it falls in the walk"
     assert_equals "true" "$(get_ignorecase_at "$ws/healthy")" \
         "A broken sibling must not stop the scan repairing the healthy repo"
 }
@@ -629,6 +637,25 @@ test_trust_gate_refusals_escape_planted_names() {
         "The planted pointer should still be refused"
     assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
         "No refusal may let an embedded newline start a forged log line"
+}
+
+test_trust_gate_refusal_escapes_planted_git_dir_path() {
+    # The pointer's TARGET is attacker-chosen too, not just the entry name: a
+    # git dir whose own path carries a newline must not forge a log line
+    # through the "%q" git-dir slot of the refusal.
+    local ws="$TEST_TEMP_DIR/ws-gitdir-forge"
+    local victim="$TEST_TEMP_DIR/"$'victim\n[workspace-fs-health] FORGED-GITDIR'
+    make_repo "$victim"
+    command mkdir -p "$ws"
+    plant_git_pointer "$ws/evil" "$victim/.git"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "not repairing" \
+        "The pointer at the newline-named git dir should still be refused"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "A newline in the planted git-dir path must not forge a log line"
 }
 
 test_symlinked_workspace_root_is_followed() {
@@ -1739,6 +1766,7 @@ run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
+run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
 run_test_with_setup test_symlinked_workspace_root_still_refuses_depth1_symlinks "A symlinked root still refuses depth-1 symlinks"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
