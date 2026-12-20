@@ -614,8 +614,10 @@ _run_setup_gh_authed() {
 test_provider_auth_does_not_export_token() {
     local output
     output=$(_run_setup_gh_authed) || true
-    assert_contains "$output" "not exporting GITHUB_TOKEN" \
+    assert_contains "$output" "not exporting GITHUB_TOKEN into shells" \
         "Provider-authenticated gh should log why the token is not exported"
+    assert_contains "$output" "set FORGE_TOKEN_EXPORT=true to opt in, or use with-op-secrets" \
+        "The skip names both the opt-in and the point-of-use alternative"
     assert_equals "<unset>" "$(_shell_token)" \
         "A shell must not get GITHUB_TOKEN when gh has no stored token"
 }
@@ -739,6 +741,23 @@ test_v2_snippet_migrated() {
 }
 
 run_test_with_setup test_v2_snippet_migrated "#1893: v2 bashrc export block migrated to v3, idempotently"
+
+# #1893: only the exact v2 block is removed — a hand-edited one is the
+# operator's and is left in place (v3 is still appended alongside it).
+test_v2_snippet_hand_edited_kept() {
+    _write_gh_v2_rc
+    command sed -i 's/^        gh auth status /        gh auth status --hostname github.com /' "$TEST_HOME/.bashrc"
+    assert_file_contains "$TEST_HOME/.bashrc" "gh auth status --hostname github.com" \
+        "Precondition: the v2 block is hand-edited"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
+        "A hand-edited v2 block is not reported removed"
+    assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "The v3 block is still appended"
+}
+
+run_test_with_setup test_v2_snippet_hand_edited_kept "#1893: hand-edited v2 block is left alone"
 
 _write_gh_legacy_rc() {
     command cat >"$TEST_HOME/.bashrc" <<'RC'
