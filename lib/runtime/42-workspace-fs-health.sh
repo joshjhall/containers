@@ -1377,8 +1377,10 @@ if [ "$FS_HEALTH_SCOPE" = "single" ]; then
     case "$PROJECT_ROOT" in
         /*) ;;
         *)
-            # The .git test above passed, so the cd only fails on a race or a
-            # search-permission oddity — and the scan could not enter the root
+            # The .git test above already needed search permission on this
+            # directory, so the cd only fails if the root vanished or changed
+            # in between — a race no fixture can stage reliably, which is why
+            # this branch has no test. The scan could not enter the root
             # either. Bail out like the other single-scope gates, clearing the
             # snapshot rather than arming the hourly leg with the relative value.
             if ! SNAPSHOT_PROJECT_ROOT=$(cd -- "$PROJECT_ROOT" 2>/dev/null && pwd -P) ||
