@@ -1141,7 +1141,9 @@ entry_git_dir_is_trusted() {
     if [ -n "$rev_errfd" ]; then
         git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>&"$rev_errfd") || rev_rc=$?
         if [ "$rev_rc" -ne 0 ]; then
-            rev_err=$(command grep -m 1 '^fatal:' "/dev/fd/$rev_errfd" 2>/dev/null) ||
+            # -a: under a UTF-8 locale a planted invalid byte makes grep call
+            # the file binary and print no line, dropping the reason.
+            rev_err=$(command grep -a -m 1 '^fatal:' "/dev/fd/$rev_errfd" 2>/dev/null) ||
                 rev_err=$(command head -n 1 "/dev/fd/$rev_errfd" 2>/dev/null) || true
             rev_err="${rev_err:-no error output}"
         fi
@@ -1151,9 +1153,28 @@ entry_git_dir_is_trusted() {
         rev_err="reason not captured: no scratch file"
     fi
     if [ "$rev_rc" -ne 0 ]; then
-        rev_err="${rev_err//[[:cntrl:]]/?}"
+        # Only printable ASCII survives, every other BYTE becomes '?' (issue
+        # #1932). The text quotes paths from the attacker-writable pointer, and
+        # a denylist always trails what a terminal will act on: [[:cntrl:]]
+        # misses the bidi controls (U+202E RIGHT-TO-LEFT OVERRIDE visually
+        # reorders the line), the invisible format characters, and the C1
+        # controls — under C as UTF-8 pairs, under any locale as lone 8-bit
+        # bytes (0x9B is CSI). LC_ALL=C makes the class byte-wise, so the
+        # result is the same whatever locale the container started with; a
+        # non-ASCII path character turns into one '?' per byte, which is fine
+        # in a refusal line. `local` restores the caller's locale on return.
+        local LC_ALL=C
+        rev_err="${rev_err//[^[:print:]]/?}"
+        # Capped after neutralizing, so the cut lands on plain ASCII: the
+        # pointer is attacker-writable and a planted path must not flood the
+        # log line. Under LC_ALL=C the cap counts bytes, the same everywhere.
+        if [ "${#rev_err}" -gt 300 ]; then
+            rev_err="${rev_err:0:300}…"
+        fi
         # %q, like the symlink refusal in discover_repos: the name is chosen by
         # whoever can write under the workspace, so it must not forge log lines.
+        # Under the LC_ALL=C above %q also escapes every non-ASCII byte; under
+        # a UTF-8 locale it would print U+202E in the name raw.
         command printf '%s %q: git cannot open its git dir — not repairing (git: %s)\n' \
             "$LOG_PREFIX" "$entry" "$rev_err" >&2
         return 1

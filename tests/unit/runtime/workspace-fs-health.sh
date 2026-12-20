@@ -703,6 +703,163 @@ WARNING_STUB_EOF
         "The relayed reason should be git's fatal line, not a preceding warning"
 }
 
+# Write a git stub at $1 whose trust-gate rev-parse fails with the contents of
+# file $2 as its stderr; every other call goes to real git.
+make_reason_file_git_stub() {
+    local stub="$1" reason_file="$2" real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<REASON_FILE_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command cat "$reason_file" >&2
+    exit 128
+fi
+exec "$real_git" "\$@"
+REASON_FILE_STUB_EOF
+    command chmod +x "$stub"
+}
+
+# The reason relayed in the unopenable-git-dir refusal, from fs-health output $1.
+relayed_git_reason() {
+    command printf '%s\n' "$1" | command sed -n 's/^.*: git cannot open its git dir — not repairing (git: \(.*\))$/\1/p'
+}
+
+test_unopenable_git_dir_report_caps_git_reason() {
+    # The reason quotes paths from the attacker-writable `gitdir:` pointer, so
+    # a planted path must not flood the log line (issue #1932). The relayed
+    # reason is the first 300 characters, marked as truncated.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-long"
+    local stub="$TEST_TEMP_DIR/long-git-stub"
+    local reason_file="$TEST_TEMP_DIR/long-reason"
+    local head
+    head="fatal: $(command printf 'A%.0s' $(command seq 293))"
+    command printf '%sTAILMARK-BEYOND-THE-CAP\n' "$head" >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_equals "${head}…" "$(relayed_git_reason "$output")" \
+        "An over-cap reason should be relayed as its first 300 characters plus a truncation mark"
+    assert_not_contains "$output" "TAILMARK-BEYOND-THE-CAP" \
+        "Nothing past the cap may reach the log"
+}
+
+test_unopenable_git_dir_report_keeps_at_cap_reason_whole() {
+    # The boundary: a reason exactly at the cap is relayed whole and unmarked,
+    # so the mark means something was actually dropped.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-atcap"
+    local stub="$TEST_TEMP_DIR/atcap-git-stub"
+    local reason_file="$TEST_TEMP_DIR/atcap-reason"
+    local reason
+    reason="fatal: $(command printf 'B%.0s' $(command seq 293))"
+    command printf '%s\n' "$reason" >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_equals "$reason" "$(relayed_git_reason "$output")" \
+        "A reason exactly at the cap should be relayed whole, with no truncation mark"
+}
+
+# Fail unless LC_ALL=C.UTF-8 really gives bash character semantics. On an image
+# without that locale bash falls back to C with only a warning, and the
+# "C.UTF-8" iteration of a locale loop would silently re-run the C case.
+assert_utf8_locale_applies() {
+    local utf8_len
+    utf8_len=$(LC_ALL=C.UTF-8 bash -c 'x=$'"'"'\xc2\x9b'"'"'; command printf %s "${#x}"' 2>/dev/null)
+    assert_equals "1" "$utf8_len" \
+        "LC_ALL=C.UTF-8 must give character semantics, or the UTF-8 iteration tests nothing"
+}
+
+# N question marks — one per byte a neutralized control occupied.
+question_marks() {
+    local marks
+    command printf -v marks '?%.0s' $(command seq "$1")
+    command printf '%s' "$marks"
+}
+
+test_unopenable_git_dir_report_neutralizes_bidi_in_reason() {
+    # Only printable ASCII may survive from git's reason (issue #1932):
+    # [[:cntrl:]] misses the bidi controls (U+202E could visually reorder the
+    # log line), the invisible format characters, and the C1 controls — as
+    # UTF-8 pairs under C, and as lone 8-bit bytes (0x9B is CSI) under any
+    # locale. Every byte of each must come back as '?', under C as well as
+    # UTF-8: the runtime's locale is whatever the container started with.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-bidi"
+    local stub="$TEST_TEMP_DIR/bidi-git-stub"
+    local reason_file="$TEST_TEMP_DIR/bidi-reason"
+    # All 32 C1 controls, U+0080-U+009F, as %b escapes of their UTF-8 pairs.
+    local c1="" c1_i c1_hex
+    for ((c1_i = 0x80; c1_i <= 0x9f; c1_i++)); do
+        command printf -v c1_hex '%x' "$c1_i"
+        c1+="\\xc2\\x$c1_hex"
+    done
+    # Groups: U+202E (the issue's case) | U+061C | U+200E-F | U+202A-D |
+    # U+2066-9 | U+200B-D | U+2028-9 | U+2060 | U+FEFF | U+0080-U+009F |
+    # lone 8-bit 0x80 0x85 0x9B 0x9F | U+00AD soft hyphen + U+E0001 tag.
+    command printf 'fatal: a\xe2\x80\xaeb|\xd8\x9c|\xe2\x80\x8e\xe2\x80\x8f|\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad|\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9|\xe2\x80\x8b\xe2\x80\x8c\xe2\x80\x8d|\xe2\x80\xa8\xe2\x80\xa9|\xe2\x81\xa0|\xef\xbb\xbf|%b|\x80\x85\x9b\x9f|\xc2\xad\xf3\xa0\x80\x81|end\n' "$c1" >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    local expected
+    expected="fatal: a$(question_marks 3)b|$(question_marks 2)|$(question_marks 6)|$(question_marks 12)|$(question_marks 12)|$(question_marks 9)|$(question_marks 6)|$(question_marks 3)|$(question_marks 3)|$(question_marks 64)|$(question_marks 4)|$(question_marks 6)|end"
+
+    assert_utf8_locale_applies
+    local loc output reason
+    for loc in C C.UTF-8; do
+        output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+        reason=$(relayed_git_reason "$output")
+        assert_equals "$expected" "$reason" \
+            "Every non-printable-ASCII byte in git's reason should be relayed as '?' (LC_ALL=$loc)"
+        assert_equals "0" "$(command printf '%s\n' "$reason" | LC_ALL=C command grep -c '[^ -~]' || true)" \
+            "The relayed reason should be printable ASCII only (LC_ALL=$loc)"
+    done
+}
+
+test_unopenable_git_dir_report_caps_after_neutralizing() {
+    # A control straddling the cap: capping BEFORE neutralizing would cut
+    # U+202E's three bytes apart, and the fragment would then be neutralized
+    # together with the mark's own bytes. Neutralized first, its first '?'
+    # lands exactly at byte 300 and the mark follows intact.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-straddle"
+    local stub="$TEST_TEMP_DIR/straddle-git-stub"
+    local reason_file="$TEST_TEMP_DIR/straddle-reason"
+    local head
+    head="fatal: $(command printf 'C%.0s' $(command seq 292))"
+    command printf '%s\xe2\x80\xaeTAIL\n' "$head" >"$reason_file"
+    make_reason_file_git_stub "$stub" "$reason_file"
+    make_repo "$ws/victim"
+
+    assert_utf8_locale_applies
+    local loc output
+    for loc in C C.UTF-8; do
+        output=$(LC_ALL="$loc" FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+        assert_equals "${head}?…" "$(relayed_git_reason "$output")" \
+            "A control straddling the cap should be neutralized, then the reason cut at 300 bytes (LC_ALL=$loc)"
+    done
+}
+
+test_unopenable_git_dir_report_escapes_bidi_in_the_name() {
+    # The entry name is printed with %q on the same line, and under a UTF-8
+    # locale bash's %q leaves U+202E raw — a planted directory name would then
+    # reorder the line the reason neutralization just protected (issue #1932).
+    local ws="$TEST_TEMP_DIR/ws-unopenable-bidi-name"
+    plant_git_pointer "$ws/dir"$'\xe2\x80\xae'"name" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    assert_utf8_locale_applies
+    local output
+    output=$(LC_ALL=C.UTF-8 run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "dir\\342\\200\\256name': git cannot open its git dir" \
+        "The planted name should be reported with its bidi bytes escaped"
+    assert_equals "0" "$(command printf '%s' "$output" | LC_ALL=C command grep -c $'\xe2\x80\xae' || true)" \
+        "No raw U+202E from the planted name may reach the log"
+}
+
 test_unopenable_git_dir_report_without_scratch_file() {
     # With no scratch file for git's stderr the refusal must still happen, and
     # must say the reason was not captured rather than that git gave none.
@@ -1918,6 +2075,11 @@ run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An un
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
 run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
 run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
+run_test_with_setup test_unopenable_git_dir_report_caps_git_reason "The unopenable report caps git's reason"
+run_test_with_setup test_unopenable_git_dir_report_keeps_at_cap_reason_whole "The unopenable report keeps an at-cap reason whole"
+run_test_with_setup test_unopenable_git_dir_report_neutralizes_bidi_in_reason "The unopenable report relays only printable ASCII"
+run_test_with_setup test_unopenable_git_dir_report_caps_after_neutralizing "The unopenable report caps after neutralizing"
+run_test_with_setup test_unopenable_git_dir_report_escapes_bidi_in_the_name "The unopenable report escapes bidi in the name"
 run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
 run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
