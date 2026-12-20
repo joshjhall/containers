@@ -421,7 +421,7 @@ instead of overriding the provider — see
   `OP_*_REF` fix (#1870). A command that needs the env var should get it at
   the point of use: `with-op-secrets GITHUB_TOKEN -- cmd` when the token comes
   from an `OP_*_REF`, otherwise `GITHUB_TOKEN="$(gh auth token)" cmd` (or
-  `GITLAB_TOKEN="$(glab config get token)" cmd`) for a CLI-stored token
+  `GITLAB_TOKEN="$(glab config get token --host <host>)" cmd`) for a CLI-stored token
 - The persisted bashrc snippet exports the token only when you opt in with
   `FORGE_TOKEN_EXPORT=true`. `auto` (the default) and `false` export
   nothing. Opting in puts the token back into every shell, and from there
