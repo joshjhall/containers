@@ -287,11 +287,14 @@ test_pointer_swapped_before_worktree_list_cannot_redirect_walk() {
     local output
     output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
 
+    # Positives only: a redirected walk lists the victim's lone main checkout,
+    # which is skipped silently, so "no refusal" would prove nothing. What a
+    # redirect DOES do is drop both of the owner's worktrees from the walk.
     assert_file_exists "$SWAP_MARKER" "The swap must have fired before the worktree walk"
-    assert_not_contains "$output" "not repairing" \
-        "A pointer swapped before worktree list must not redirect the walk"
     assert_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
         "The walk must enumerate the worktrees of the repo that was pinned"
+    assert_contains "$output" "refreshed .worktrees/y/AGENTS.md" \
+        "Every worktree of the pinned repo must be walked, not just the first"
 }
 
 # ============================================================================
@@ -513,14 +516,19 @@ test_submodule_pointed_at_sibling_worktree_module_is_refused() {
     assert_contains "$module_y" "/worktrees/y/modules/vendor" \
         "Fixture: y's submodule git dir must live under y's admin dir"
     plant_git_pointer "$PROJECT_ROOT/.worktrees/x/vendor" "$module_y"
+    git -C "$PROJECT_ROOT/.worktrees/y/vendor" config --unset core.ignorecase 2>/dev/null || true
 
     local output
     output=$(run_fs_health_stderr insensitive)
 
     assert_contains "$output" ".worktrees/x/vendor: submodule git dir" \
         "A submodule pointed at a sibling worktree's module dir must be refused"
+    assert_contains "$output" "/worktrees/y/modules/vendor is outside the repo that owns it" \
+        "The refusal must name the sibling's module dir it was pointed at"
     assert_not_contains "$output" ".worktrees/y/vendor: submodule git dir" \
         "The sibling's own submodule must not be refused"
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT/.worktrees/y/vendor")" \
+        "The sibling's own submodule must still be repaired"
 }
 
 test_worktree_pointer_out_of_repo_is_refused() {
