@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "https://github.com/nodejs/release-keys",
-    "commit": "55afc97b126f104b8d265b4501f0b945230a33f0",
-    "commit_date": "2026-12-09T20:16:19+00:00",
-    "commit_message": "keyring: retire key for marco-ippolito (#60)"
+    "commit": "aa9c60e03ede6da1e133786ee621a6083b3a5e71",
+    "commit_date": "2026-12-17T15:53:06+00:00",
+    "commit_message": "Merge pull request #61 from nodejs/add-marco-ippolito-new-key"
   },
   "fetched": {
-    "date": "2026-12-13",
+    "date": "2026-12-20",
     "by": "automated"
   },
   "keyring": {
-    "total_keys": 29,
+    "total_keys": 30,
     "active_releasers": 8,
     "includes_historical": true,
     "description": "Complete keyring including both active and historical Node.js release signing keys"
