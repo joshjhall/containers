@@ -202,6 +202,20 @@ test_odd_symlinks_skipped() {
     assert_equals "dangling dirlink" "$kinds" "both links must stay symlinks"
 }
 
+# A missing path and a real directory are skipped on their own (the `! -f`
+# arm, not the symlink one), and don't mask a dirty file in the same batch.
+test_missing_path_and_directory_skipped() {
+    local d rc=0 out
+    d=$(new_dir missingdir)
+    command mkdir "$d/sub"
+    printf 'a' >"$d/dirty.txt"
+    out=$(bash "$HOOK" "$d/nope.txt" "$d/sub" "$d/dirty.txt" 2>&1) || rc=$?
+    assert_equals "1" "$rc" "the dirty file must still be fixed (output: $out)"
+    assert_equals "Fixed: $d/dirty.txt" "$out" \
+        "a missing path and a directory must be skipped silently"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
 # A file of only newlines is text, not binary: its trailing blank lines are
 # stripped to an empty file, as pre-commit's end-of-file-fixer does (#1896).
 test_newline_only_file_is_truncated() {
@@ -424,6 +438,7 @@ run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
 run_test test_symlink_skipped "symlink is skipped, link and target untouched"
 run_test test_odd_symlinks_skipped "dangling and directory symlinks are skipped"
+run_test test_missing_path_and_directory_skipped "missing path and real directory are skipped"
 run_test test_newline_only_file_is_truncated "newline-only file is text, truncated to empty"
 run_test test_mktemp_failure_is_one_line "mktemp failure is one error line"
 run_test test_unreadable_file_is_an_error "unreadable file exits 2, names the file"
