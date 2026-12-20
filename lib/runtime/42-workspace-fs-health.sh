@@ -1094,26 +1094,36 @@ entry_git_dir_is_trusted() {
     # cause is a worktree whose owning repo was deleted (a `gitdir:` pointer at
     # nothing), but safe.directory's "dubious ownership" refusal on a bind mount
     # owned by another UID lands here too, with a healthy .git and a different
-    # fix. Only its FIRST line, with control characters neutralized: the text
-    # quotes paths from the attacker-writable pointer, so it must not be able
-    # to forge a log line or emit a terminal escape.
+    # fix. ONE line — the first `fatal:` line, since git may print `warning:`
+    # lines first (an unreadable HOME config, say), else the first line — with
+    # control characters neutralized: the text quotes paths from the
+    # attacker-writable pointer, so it must not be able to forge a log line or
+    # emit a terminal escape.
     #
     # stderr goes to a scratch file so the reason comes from the SAME run that
     # failed: re-running git to ask why would let a racing writer change the
     # pointer in between and the log describe a state that was never refused.
+    # If no scratch file can be made the refusal still happens; it just says
+    # the reason was not captured rather than claiming git gave none.
     local rev_err="" rev_errf rev_rc=0
     rev_errf=$(command mktemp 2>/dev/null) || rev_errf=""
     git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>"${rev_errf:-/dev/null}") || rev_rc=$?
     if [ -n "$rev_errf" ]; then
-        [ "$rev_rc" -eq 0 ] || rev_err=$(command head -n 1 "$rev_errf" 2>/dev/null) || true
+        if [ "$rev_rc" -ne 0 ]; then
+            rev_err=$(command grep -m 1 '^fatal:' "$rev_errf" 2>/dev/null) ||
+                rev_err=$(command head -n 1 "$rev_errf" 2>/dev/null) || true
+            rev_err="${rev_err:-no error output}"
+        fi
         command rm -f "$rev_errf"
+    else
+        rev_err="reason not captured: no scratch file"
     fi
     if [ "$rev_rc" -ne 0 ]; then
         rev_err="${rev_err//[[:cntrl:]]/?}"
         # %q, like the symlink refusal in discover_repos: the name is chosen by
         # whoever can write under the workspace, so it must not forge log lines.
         command printf '%s %q: git cannot open its git dir — not repairing (git: %s)\n' \
-            "$LOG_PREFIX" "$entry" "${rev_err:-no error output}" >&2
+            "$LOG_PREFIX" "$entry" "$rev_err" >&2
         return 1
     fi
 

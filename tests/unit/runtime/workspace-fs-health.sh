@@ -678,6 +678,46 @@ REASON_STUB_EOF
         "No raw ESC byte from git's reason may reach the log"
 }
 
+test_unopenable_git_dir_report_prefers_the_fatal_line() {
+    # git can print `warning:` lines before the `fatal:` that explains the
+    # failure; relaying the first line would name the warning as the reason.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-warning"
+    local stub="$TEST_TEMP_DIR/warning-git-stub"
+    local real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<WARNING_STUB_EOF
+#!/bin/bash
+if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
+    command printf 'warning: unable to access config: Permission denied\\nfatal: the real reason\\n' >&2
+    exit 128
+fi
+exec "$real_git" "\$@"
+WARNING_STUB_EOF
+    command chmod +x "$stub"
+    make_repo "$ws/victim"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "(git: fatal: the real reason)" \
+        "The relayed reason should be git's fatal line, not a preceding warning"
+}
+
+test_unopenable_git_dir_report_without_scratch_file() {
+    # With no scratch file for git's stderr the refusal must still happen, and
+    # must say the reason was not captured rather than that git gave none.
+    local ws="$TEST_TEMP_DIR/ws-unopenable-notmp"
+    plant_git_pointer "$ws/orphan" "$TEST_TEMP_DIR/no-such-gitdir"
+
+    local output
+    output=$(TMPDIR="$TEST_TEMP_DIR/no-such-tmpdir" run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "orphan: git cannot open its git dir" \
+        "The refusal should still be reported when no scratch file can be made"
+    assert_contains "$output" "(git: reason not captured: no scratch file)" \
+        "A missing scratch file should be named, not passed off as git saying nothing"
+}
+
 test_trust_gate_refusals_escape_planted_names() {
     # The sibling refusals print names an attacker chooses too: the depth-1
     # symlink, and the entry plus the git dir its planted pointer names. None
@@ -1827,6 +1867,8 @@ run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open 
 run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
 run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
+run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
+run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
 run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
 run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
