@@ -101,12 +101,9 @@ fs_health_worktree_back_pointer_of() {
     recorded=$(command cat "${admin}/gitdir" 2>/dev/null) || return 1
     # $(...) already strips trailing newlines; a CR would survive, so drop one.
     recorded="${recorded%$'\r'}"
-    [ -n "$recorded" ] || return 1
-    case "$recorded" in
-        /*) ;;
-        *) recorded="${admin}/${recorded}" ;;
-    esac
     [ "${recorded##*/}" = ".git" ] || return 1
+    # Entering the admin dir first resolves a relative record against it; an
+    # absolute one ignores the starting point.
     (cd "$admin" 2>/dev/null && cd "${recorded%/*}" 2>/dev/null && pwd -P)
 }
 

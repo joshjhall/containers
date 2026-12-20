@@ -374,6 +374,45 @@ test_worktree_back_pointer_via_symlinked_path_still_repaired() {
         "A worktree whose back-pointer is spelled through a symlink must still be repaired"
 }
 
+test_worktree_missing_back_pointer_is_refused() {
+    # x's pointer names an ORPHANED admin dir — y's, with its gitdir record
+    # removed. `worktree list` derives each path from that record, so y drops
+    # out of the listing, but x is still listed (from its own admin dir) and
+    # its pointer passes containment. A record that is absent cannot vouch for
+    # anyone: fail closed, naming the placeholder rather than an empty string.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command rm -f "$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A pointer at an admin dir with no back-pointer must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned to an orphaned admin dir must not be repaired"
+}
+
+test_worktree_relative_back_pointer_still_repaired() {
+    # worktree.useRelativePaths (git 2.48+) records the path relative to the
+    # admin dir (<common>/worktrees/x). Planted directly so the test does not
+    # depend on the installed git's version.
+    seed_two_worktrees
+    local admin_x
+    admin_x=$(git -C "$PROJECT_ROOT/.worktrees/x" rev-parse --absolute-git-dir)
+    command printf '%s\n' "../../../.worktrees/x/.git" >"$admin_x/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_not_contains "$output" "not repairing" \
+        "A relative back-pointer naming this worktree must not be refused"
+    assert_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree with a relative back-pointer must still be repaired"
+}
+
 # ============================================================================
 # Root validation parity: PROJECT_ROOT gets the WORKSPACE_ROOT denylist
 # ============================================================================
@@ -459,6 +498,8 @@ run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed 
 run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
 run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
 run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
+run_test_with_setup test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
+run_test_with_setup test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
 run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
 run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
 run_test_with_setup test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
