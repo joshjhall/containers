@@ -1085,15 +1085,26 @@ entry_git_dir_is_trusted() {
     entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || return 1
 
     # Git refusing to open the entry is REPORTED, not skipped silently (issue
-    # #923). discover_repos has already established a .git exists, so a failure
-    # here means that .git is broken — most often a worktree whose owning repo
-    # was moved or deleted, leaving a `gitdir:` pointer at nothing. There is
-    # nothing to repair either way, but a silent skip made that entry vanish
-    # from the scan without trace: the same invisible-non-repair #828 fixed.
+    # #923). discover_repos has already established a .git exists, so git
+    # itself will not open it and there is nothing to repair either way — but a
+    # silent skip made that entry vanish from the scan without trace: the same
+    # invisible-non-repair #828 fixed.
+    #
+    # The report carries git's own reason rather than a guess. The likeliest
+    # cause is a worktree whose owning repo was deleted (a `gitdir:` pointer at
+    # nothing), but safe.directory's "dubious ownership" refusal on a bind mount
+    # owned by another UID lands here too, with a healthy .git and a different
+    # fix. Only its FIRST line, with control characters neutralized: the text
+    # quotes paths from the attacker-writable pointer, so it must not be able
+    # to forge a log line or emit a terminal escape.
+    local rev_err
     if ! git_dir=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>/dev/null); then
+        rev_err=$("$FS_HEALTH_GIT" -C "$entry_resolved" rev-parse --absolute-git-dir 2>&1 >/dev/null | command head -n 1) || true
+        rev_err="${rev_err//[[:cntrl:]]/?}"
         # %q, like the symlink refusal in discover_repos: the name is chosen by
         # whoever can write under the workspace, so it must not forge log lines.
-        command printf '%s %q: git cannot open its git dir (stale or corrupt .git?) — not repairing\n' "$LOG_PREFIX" "$entry" >&2
+        command printf '%s %q: git cannot open its git dir — not repairing (git: %s)\n' \
+            "$LOG_PREFIX" "$entry" "${rev_err:-no error output}" >&2
         return 1
     fi
 
