@@ -360,7 +360,9 @@ test_opt_librarian_default_matches_build_install() {
     # machine where the real install is trusted (a fixed image) it is the
     # resolved stdout; elsewhere it is named in the "Looked in" guidance.
     if [ "$rc" -eq 0 ]; then
-        assert_equals "$librarian_dir/plugins/workflow/scripts" "$out" \
+        # The resolver prints the PHYSICAL path (#1907); compare physically so
+        # an image whose /opt is a symlink to another volume still matches.
+        assert_equals "$(cd -P -- "$librarian_dir/plugins/workflow/scripts" && pwd -P)" "$out" \
             "the resolved default /opt/librarian candidate is the build's extracted scripts dir"
     else
         assert_contains "$err" "\$CLAUDE_PLUGIN_ROOT/scripts, $librarian_dir/plugins/workflow/scripts," \
@@ -648,30 +650,71 @@ test_symlinked_candidate_escaping_link_refused() {
 # must print the PHYSICAL path it vetted, not the spelling through the link. A
 # link in a world-writable dir can be repointed by anyone after the gate passes;
 # with the physical path printed, that repoint cannot change what gets exec'd.
-# Covers every source whose path is caller-controlled: the override,
-# $CLAUDE_PLUGIN_ROOT, and the dev mount.
+# Every resolution source goes through the same accept(), so each is driven
+# through the symlinked ancestor here.
 test_symlinked_ancestor_resolves_to_physical_path() {
     setup
-    local shared="$TEST_DIR/shared" real="$TEST_DIR/real-root" evil="$TEST_DIR/evil-root" got
-    command mkdir -p "$shared"
+    local shared="$TEST_DIR/shared" real="$TEST_DIR/real-root" evil="$TEST_DIR/evil-root" got err
+    local via="$TEST_DIR/shared/plugin/scripts" cache="$TEST_DIR/home/.claude/plugins/cache/librarian/workflow"
+    command mkdir -p "$shared" "$cache"
     command chmod 0777 "$shared"
     make_scripts_dir "$real/plugin/scripts"
     command ln -s "$real/plugin" "$shared/plugin"
+    command ln -s "$shared/plugin" "$cache/1.0.0"
 
-    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$shared/plugin/scripts")"
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via")"
     assert_equals "$real/plugin/scripts" "$got" "override through a symlinked ancestor prints the physical path"
     got="$(run_resolver "CLAUDE_PLUGIN_ROOT=$shared/plugin")"
     assert_equals "$real/plugin/scripts" "$got" "CLAUDE_PLUGIN_ROOT through a symlinked ancestor prints the physical path"
-    got="$(run_resolver "WORKFLOW_DEV_MOUNT=$shared/plugin/scripts")"
+    got="$(run_resolver "WORKFLOW_OPT_LIBRARIAN=$via")"
+    assert_equals "$real/plugin/scripts" "$got" "opt-librarian through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "HOME=$TEST_DIR/home")"
+    assert_equals "$real/plugin/scripts" "$got" "a cache version through a symlinked ancestor prints the physical path"
+    got="$(run_resolver "WORKFLOW_DEV_MOUNT=$via")"
     assert_equals "$real/plugin/scripts" "$got" "dev mount through a symlinked ancestor prints the physical path"
+    assert_not_contains "$got" "$shared" "the printed path does not route through the repointable link"
 
-    # Discriminate: after the gate, an attacker repoints the shared link at
-    # their own tree. The path the caller holds must still name the vetted tree,
-    # not the attacker's — and the link spelling must not be what was printed.
+    # After the gate, an attacker repoints the shared link at their own tree.
+    # The repoint must really take effect on the link spelling (else the next
+    # assertion proves nothing), while the printed path, which names no link,
+    # keeps naming the vetted tree.
     make_scripts_dir "$evil/plugin/scripts"
     command ln -sfn "$evil/plugin" "$shared/plugin"
-    assert_equals "$real/plugin/scripts" "$(cd -P -- "$got" && pwd -P)" "the printed path still resolves to the vetted tree after the ancestor link is repointed"
-    assert_not_contains "$got" "$shared" "the printed path does not route through the repointable link"
+    assert_equals "$evil/plugin/scripts" "$(cd -P -- "$via" && pwd -P)" "the repoint redirects the link spelling to the attacker's tree"
+    assert_equals "$real/plugin/scripts" "$(cd -P -- "$got" && pwd -P)" "the printed path still names the vetted tree after the repoint"
+    # A fresh resolution judges (and prints) the tree the link now names.
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via")"
+    assert_equals "$evil/plugin/scripts" "$got" "a fresh resolution judges the repointed tree, not a stale one"
+
+    # A refusal of a symlinked spelling names both the spelling and the
+    # physical dir actually judged, so the operator can see where it looked.
+    command chmod 0666 "$evil/plugin/scripts/config.sh"
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$via" 2>&1 >/dev/null || true)"
+    assert_contains "$err" "refusing $via (physically $evil/plugin/scripts)" "stderr names the physical dir judged for a symlinked candidate"
+    teardown
+}
+
+# #1907: the printed path is consumed through `$(...)`, which would mangle a
+# newline in it (and strip a trailing one outright), so a candidate whose
+# physical path holds a newline is refused. The trailing-newline case has a
+# trusted same-named sibling WITHOUT the newline: were the newline lost while
+# resolving (no sentinel), the resolver would silently judge and print that
+# different dir instead of refusing the candidate it was given.
+test_newline_in_candidate_path_refused() {
+    setup
+    local nl=$'\n' rc=0 mid tail
+    mid="$TEST_DIR/a${nl}b/scripts"
+    make_scripts_dir "$mid"
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$mid" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a candidate whose path holds a newline is refused"
+    assert_refusing "$mid" "newline in its path"
+
+    tail="$TEST_DIR/t/scripts${nl}"
+    make_scripts_dir "$tail"
+    make_scripts_dir "$TEST_DIR/t/scripts"
+    rc=0
+    run_resolver "WORKFLOW_SCRIPTS_DIR=$tail" >/dev/null 2>&1 || rc=$?
+    assert_not_equals "0" "$rc" "a candidate whose path ENDS in a newline is refused, not swapped for its sibling"
     teardown
 }
 
@@ -858,6 +901,7 @@ run_test test_cdpath_does_not_redirect_containment
 run_test test_newline_in_entry_name_refused
 run_test test_symlinked_candidate_escaping_link_refused
 run_test test_symlinked_ancestor_resolves_to_physical_path
+run_test test_newline_in_candidate_path_refused
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary
