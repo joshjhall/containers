@@ -451,7 +451,7 @@ check_stale_index_lock() {
 # keeps every failure path a local `continue`.
 repair_repo_tree() {
     local root="$1" label_prefix="$2" depth="$3" git_dir="$4"
-    local rel sub_root sub_resolved sub_git_dir common_dir
+    local rel sub_root sub_resolved sub_git_dir common_dir root_resolved
 
     check_ignorecase "$root" "$git_dir"
     check_symlinks "$root" "$label_prefix" "$git_dir"
@@ -465,6 +465,9 @@ repair_repo_tree() {
     # from the PINNED git dir, so the containment check below measures against
     # the repo that was validated rather than whatever "$root/.git" says now.
     common_dir=$(fs_health_common_dir_of "$root" "$git_dir") || common_dir=""
+
+    # The physical root, for the symlinked-gitlink refusal below.
+    root_resolved=$(fs_health_resolve "$root")
 
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
@@ -484,13 +487,26 @@ repair_repo_tree() {
         # is decided by readdir order, so only checking one direction leaves the
         # duplicate to chance.
         sub_resolved=$(fs_health_resolve "$sub_root")
+
+        # The gitlink path must BE where the index says it is (issue #922) —
+        # the depth-1 symlink refusal, applied to the walk. A gitlink path
+        # replaced with a symlink to another repository resolves INTO that
+        # repository, and its own `.git` then matches the `<sub>/.git` shape
+        # below by construction, so the containment check alone would accept
+        # it and hand it the write. Any symlinked component of the path makes
+        # the physical path differ from <root>/<rel>, which refuses it.
+        if [ "$sub_resolved" != "${root_resolved}/${rel}" ]; then
+            command echo "$LOG_PREFIX ${label_prefix}${rel}: submodule path resolves to '$sub_resolved', not inside the repo that owns it — not repairing" >&2
+            continue
+        fi
+
         fs_health_seen "$sub_resolved" && continue
 
         # Pin the submodule's git dir ONCE, and only if it belongs to this repo
         # (issue #922). A submodule's `.git` is a `gitdir:` pointer sitting in
         # the superproject's work tree — the same file-plant #916 gated at depth
         # 1, reached here with no gate at all before. Its git dir is legitimately
-        # one of exactly two shapes:
+        # one of these shapes:
         #
         #   <sub>/.git                    an old-style, never-absorbed submodule
         #   <git dir>/modules/<name>      absorbed; nested ones stack modules/
@@ -519,7 +535,9 @@ repair_repo_tree() {
         # also stop depth-1 discovery from judging the same directory itself.
         fs_health_mark_scanned "$sub_resolved"
 
-        repair_repo_tree "$sub_root" "${label_prefix}${rel}/" "$((depth + 1))" "$sub_git_dir"
+        # The RESOLVED path, as depth-1 hands scan_root, so nothing after the
+        # check above re-dereferences the gitlink path.
+        repair_repo_tree "$sub_resolved" "${label_prefix}${rel}/" "$((depth + 1))" "$sub_git_dir"
     done < <(fs_git "$root" "$git_dir" ls-files -s 2>/dev/null |
         /usr/bin/awk -F'\t' '$1 ~ /^160000 / { print $2 }')
 
