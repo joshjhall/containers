@@ -474,7 +474,7 @@ STUB
 # awk fails after mktemp has created the temp file: exit 2 naming the file,
 # original untouched, and the EXIT trap must remove the half-made temp file.
 test_awk_failure_is_an_error() {
-    local d stub rc=0 out
+    local d stub rc=0 out first want
     d=$(new_dir awkerr)
     stub=$(new_dir awkerr-stub)
     printf '#!/bin/sh\nexit 1\n' >"$stub/awk"
@@ -482,9 +482,11 @@ test_awk_failure_is_an_error() {
     printf 'a' >"$d/keep.txt"
     out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
     assert_equals "2" "$rc" "an awk failure must exit 2, not the \"fixed\" 1 (output: $out)"
-    # $BASH_COMMAND carries the whole multi-line awk program; pin line one.
-    assert_equals "fix-end-of-file: $d/keep.txt: command failed: command awk '{ line[NR]=\$0; n=NR } END {" \
-        "$(printf '%s\n' "$out" | command head -n 1)" \
+    # $BASH_COMMAND carries the whole multi-line awk program; pin only the
+    # stable prefix of line one, so editing the program can't break the test.
+    want="fix-end-of-file: $d/keep.txt: command failed: command awk "
+    first=$(printf '%s\n' "$out" | command head -n 1)
+    assert_equals "$want" "${first:0:${#want}}" \
         "the error must name the file and the failing command"
     assert_not_contains "$out" "Fixed:" "an awk failure must not report a fix"
     assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
