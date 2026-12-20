@@ -412,6 +412,24 @@ test_worktree_back_pointer_not_naming_dot_git_is_refused() {
         "A worktree pinned through a non-.git record must not be repaired"
 }
 
+test_worktree_back_pointer_to_missing_dir_is_refused() {
+    # A record naming a directory that does not exist cannot be resolved, so
+    # it cannot match the worktree: fail closed with the placeholder.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$TEST_TEMP_DIR/does-not-exist/.git" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A back-pointer naming a missing directory must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned through an unresolvable record must not be repaired"
+}
+
 test_worktree_back_pointer_refusal_escapes_hostile_path() {
     # The resolved back-pointer is printed in the refusal, and its directory
     # name is chosen by whoever can write under the workspace: an ESC in it
@@ -540,6 +558,7 @@ run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree poi
 run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
 run_test_with_setup test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
 run_test_with_setup test_worktree_back_pointer_not_naming_dot_git_is_refused "Back-pointer not naming a .git is refused"
+run_test_with_setup test_worktree_back_pointer_to_missing_dir_is_refused "Back-pointer naming a missing directory is refused"
 run_test_with_setup test_worktree_back_pointer_refusal_escapes_hostile_path "Back-pointer refusal prints a hostile path escaped"
 run_test_with_setup test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
 run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"

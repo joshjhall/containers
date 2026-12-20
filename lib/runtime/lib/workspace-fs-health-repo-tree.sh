@@ -95,12 +95,12 @@ fs_health_git_dir_of() {
 # (`worktree.useRelativePaths`, git 2.48+) is relative to the admin dir.
 #
 # Args: $1 = admin dir. Non-zero when the back-pointer is missing, unreadable,
-# does not name a `.git`, or names a directory that cannot be entered.
+# does not name a `.git`, or names a directory that cannot be entered. git
+# writes the record itself (LF-terminated, which $(...) strips), so any other
+# byte — a stray CR included — is left in place and fails closed.
 fs_health_worktree_back_pointer_of() {
     local admin="$1" recorded
     recorded=$(command cat "${admin}/gitdir" 2>/dev/null) || return 1
-    # $(...) already strips trailing newlines; a CR would survive, so drop one.
-    recorded="${recorded%$'\r'}"
     [ "${recorded##*/}" = ".git" ] || return 1
     # Entering the admin dir first resolves a relative record against it; an
     # absolute one ignores the starting point.
