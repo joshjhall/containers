@@ -188,6 +188,16 @@ test_foreign_cache_ignored() {
         assert_equals "ID=${host_id}|" \
             "$(CACHE_FILE="$foreign" LIB_SRC="$mb" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
             "Mutant (no -O, no mode guard) is caught: foreign cache sourced"
+        # The launcher only reaches op_secrets_cache_get; pin load too. ID is
+        # not on load's allowlist, so probe it via OP_SECRETS_EXPORT=true (the
+        # legacy path that sources the whole cache) to make sourcing visible.
+        local probe="OP_SECRETS_EXPORT=true op_secrets_cache_load '$foreign'; printf '%s' \"\${ID-<unset>}\""
+        assert_equals "<unset>[rc=0]" "$(_lib "$probe" | command tr -d '\n')" \
+            "load: foreign-owned cache is never sourced"
+        assert_equals "<unset>[rc=0]" "$(LIB_SRC="$ma" _lib "$probe" | command tr -d '\n')" \
+            "load: mode check removed, -O alone still rejects the foreign cache"
+        assert_equals "${host_id}[rc=0]" "$(LIB_SRC="$mb" _lib "$probe" | command tr -d '\n')" \
+            "load: mutant (no -O, no mode guard) is caught: foreign cache sourced"
     else
         skip_test "no regular foreign-owned sourceable os-release on this host"
     fi
