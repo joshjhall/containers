@@ -46,7 +46,7 @@ impl ApiError {
     }
 
     /// A status-less failure that a retry may get past (a timeout, a
-    /// transient spawn error).
+    /// transient spawn error, a network failure).
     #[must_use]
     pub fn transient(message: impl Into<String>) -> Self {
         Self { status: None, transient: true, message: message.into() }
@@ -127,9 +127,15 @@ impl CliApi {
             if status == Some(401) || stderr.contains("auth login") {
                 let _ = write!(message, " (check `{} auth status`)", self.program);
             }
-            // No status: the CLI failed on its own (not logged in, bad flags).
-            return Err(status
-                .map_or_else(|| ApiError::permanent(&message), |s| ApiError::http(s, &message)));
+            // No status: the request never got an HTTP answer. A network
+            // failure (reset, refused, DNS, TLS timeout) may clear on a retry;
+            // anything else is the CLI failing on its own (not logged in, bad
+            // flags) and fails the same way again.
+            return Err(match status {
+                Some(s) => ApiError::http(s, &message),
+                None if network_failure(&stderr) => ApiError::transient(&message),
+                None => ApiError::permanent(&message),
+            });
         }
         Ok(output.stdout)
     }
@@ -184,6 +190,29 @@ fn spawn_error(program: &str, io: &std::io::Error) -> ApiError {
     }
 }
 
+/// Stable phrases from Go's `net`/`tls`/`http` packages (both CLIs are Go) and
+/// gh's own connection wrapper, for a request that never got an HTTP answer.
+const NETWORK_FAILURES: &[&str] = &[
+    "error connecting to",
+    "connection reset",
+    "connection refused",
+    "i/o timeout",
+    "tls handshake timeout",
+    "no such host",
+    "temporary failure in name resolution",
+    "network is unreachable",
+    "unexpected eof",
+    "broken pipe",
+];
+
+/// True when a status-less `gh`/`glab` failure reads as a network failure —
+/// a reset, a refused connection, a DNS or TLS timeout — rather than the CLI
+/// failing on its own. A false positive costs one extra attempt.
+fn network_failure(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    NETWORK_FAILURES.iter().any(|p| stderr.contains(p))
+}
+
 /// The HTTP status in a `gh`/`glab` error, e.g. `gh: Not Found (HTTP 404)` or
 /// `glab: 404 Not Found`.
 #[must_use]
@@ -204,18 +233,25 @@ pub fn http_status(stderr: &str) -> Option<u16> {
         .find(|c| (400..600).contains(c))
 }
 
+/// A `CliApi` over a shell script that runs `body` (args in `$@`). The
+/// script lives in the returned directory, so it can keep files beside itself
+/// (`$(dirname "$0")`).
+#[cfg(all(test, unix))]
+pub fn stub_cli(body: &str) -> (tempfile::TempDir, CliApi) {
+    cli_tests::stub_with_mode(body, 0o755)
+}
+
 #[cfg(all(test, unix))]
 mod cli_tests {
     use serde_json::json;
 
     use super::*;
 
-    /// A `CliApi` over a shell script that runs `body` (args in `$@`).
     fn stub(body: &str) -> (tempfile::TempDir, CliApi) {
-        stub_with_mode(body, 0o755)
+        stub_cli(body)
     }
 
-    fn stub_with_mode(body: &str, mode: u32) -> (tempfile::TempDir, CliApi) {
+    pub(super) fn stub_with_mode(body: &str, mode: u32) -> (tempfile::TempDir, CliApi) {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("fakecli");
         crate::test_support::write_exec_stub(&path, body, mode);
@@ -252,6 +288,20 @@ mod cli_tests {
             let e = api.send("POST", "x", None).unwrap_err();
             assert_eq!(e.status, Some(code));
             assert!(e.transient, "{e}");
+        }
+    }
+
+    #[test]
+    fn a_status_less_network_failure_is_transient() {
+        for stderr in [
+            "error connecting to api.github.com",
+            "Post \"https://gitlab.com/api/v4/x\": read tcp 10.0.0.2:5->1.2.3.4:443: read: connection reset by peer",
+        ] {
+            let (_d, api) = stub(&format!("printf '%s\\n' '{stderr}' >&2; exit 1"));
+            let e = api.send("POST", "x", None).unwrap_err();
+            assert_eq!(e.status, None, "{e}");
+            assert!(e.transient, "a network failure may clear on a retry: {e}");
+            assert!(e.message.contains(stderr), "{e}");
         }
     }
 
@@ -381,6 +431,24 @@ mod tests {
         // The neighbours of each transient code stay permanent.
         for s in [400, 401, 403, 404, 407, 409, 422, 424, 426, 428, 430, 499] {
             assert!(!ApiError::http(s, "").transient, "{s}");
+        }
+    }
+
+    #[test]
+    fn network_failures_are_told_from_the_cli_failing_on_its_own() {
+        for p in NETWORK_FAILURES {
+            assert!(network_failure(&format!("gh: {}", p.to_ascii_uppercase())), "{p}");
+        }
+        assert!(network_failure("dial tcp: lookup gitlab.example.com: no such host"));
+        assert!(network_failure("net/http: TLS handshake timeout"));
+        for s in [
+            "",
+            "To get started with GitHub CLI, please run:  gh auth login",
+            "glab: not logged in",
+            "unknown flag: --bogus",
+            "gh: Not Found (HTTP 404)",
+        ] {
+            assert!(!network_failure(s), "{s}");
         }
     }
 

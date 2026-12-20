@@ -466,6 +466,23 @@ mod tests {
         assert_eq!(api.get(GL_MAIN).unwrap().unwrap()["push_access_levels"][0]["access_level"], 0);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_landed_send_with_an_unreadable_echo_is_a_success() {
+        // A real `CliApi`: the host accepts the write (exit 0) but echoes
+        // something that is not JSON. That is a landed write — no warning, no
+        // retry, no restore — so the CLI is run exactly once.
+        let (dir, api) = crate::platform::api::stub_cli(
+            r#"echo call >> "$(dirname "$0")/calls"; echo 'not json'; exit 0"#,
+        );
+        let mut err = Vec::new();
+        let r = apply_write(&reprotect_main(), &api, &mut err).map_err(|e| e.to_string());
+        assert_eq!(r, Ok(()));
+        assert_eq!(String::from_utf8(err).unwrap(), "", "no warning");
+        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        assert_eq!(calls.lines().count(), 1, "one send, no retry or restore: {calls:?}");
+    }
+
     /// A host that answers sends from a script, and every read with `read`.
     struct Scripted {
         sends: std::cell::RefCell<Vec<Result<Value, ApiError>>>,
