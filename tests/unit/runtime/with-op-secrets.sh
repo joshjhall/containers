@@ -172,16 +172,19 @@ test_foreign_cache_ignored() {
             . "$foreign" 2>/dev/null
             printf '%s' "${ID:-}"
         )
-        assert_equals "ID=<unset>|" \
-            "$(CACHE_FILE="$foreign" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+        local out
+        out=$(CACHE_FILE="$foreign" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)
+        assert_equals "ID=<unset>|" "$(printf '%s' "$out" | command tail -n1)" \
             "Cache not owned by the user is never sourced"
+        assert_contains "$out" "refusing $foreign: is owned by uid" \
+            "The refusal names the owner check (#1941)"
         local ma="$TEST_TEMP_DIR/lib-no-mode.sh" mb="$TEST_TEMP_DIR/lib-no-owner-no-mode.sh" err
         err=$(_mutant "$ma" "$_MUT_MODE" "$LIB_SRC") || {
             assert_equals "" "$err" "mutation applies"
             return
         }
         assert_equals "ID=<unset>|" \
-            "$(CACHE_FILE="$foreign" LIB_SRC="$ma" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+            "$(CACHE_FILE="$foreign" LIB_SRC="$ma" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID | command tail -n1)" \
             "Mode check removed: -O alone still rejects the foreign cache"
         err=$(_mutant "$mb" "$_MUT_OWNER;$_MUT_MODE" "$LIB_SRC") || {
             assert_equals "" "$err" "mutation applies"
@@ -379,13 +382,16 @@ test_cache_unreadable_silent() {
         return
     fi
     command chmod 000 "$CACHE_FILE"
-    assert_equals "[rc=1]" "$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"' | command tr -d '\n')" \
-        "get: unreadable cache returns 1 with no stderr"
+    local out_real
+    out_real=$(_lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"')
+    assert_equals "[rc=1]" "$(printf '%s' "$out_real" | command tail -n1)" "get: unreadable cache returns 1"
+    assert_contains "$out_real" "is not readable" "get: the refusal names the reason (#1941)"
+    assert_not_contains "$out_real" "Permission denied" "get: no raw open error"
     assert_equals "<unset>[rc=0]" \
         "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
         "load: unreadable cache exports nothing, no stderr"
     local m="$TEST_TEMP_DIR/lib-unsilenced-open.sh" err
-    err=$(_mutant "$m" '/^    { :; } 2>\/dev\/null 9<"\$_cache" || return/d' "$LIB_SRC") || {
+    err=$(_mutant "$m" 's/^    { :; } 2>\/dev\/null 9<"\$_cache" || {$/    { :; } 9<"$_cache" || {/' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -394,9 +400,9 @@ test_cache_unreadable_silent() {
     out_get=$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE"')
     command chmod 600 "$CACHE_FILE"
     assert_contains "$out_load" "Permission denied" \
-        "Mutant (no silent probe) is caught: load prints the failed open"
+        "Mutant (probe unsilenced) is caught: load prints the failed open"
     assert_contains "$out_get" "Permission denied" \
-        "Mutant (no silent probe) is caught: get prints the failed open"
+        "Mutant (probe unsilenced) is caught: get prints the failed open"
 }
 
 # The probe silences only itself: the reader body keeps the caller's stderr,
@@ -411,7 +417,7 @@ test_cache_body_stderr_preserved() {
         "load: an error in the sourced cache still reaches stderr"
     assert_contains "$(printf "%s" "$out" | command tr -d '\n')" "Cached User[rc=0]" "load: the cache is still sourced"
     local m="$TEST_TEMP_DIR/lib-body-muted.sh" err
-    err=$(_mutant "$m" 's|_open "\$_cache" 9<"\$_cache" || :$|_open "$_cache" 2>/dev/null 9<"$_cache" \|\| :|' "$LIB_SRC") || {
+    err=$(_mutant "$m" 's#_open "\$_cache" 9<"\$_cache" || :$#_open "$_cache" 2>/dev/null 9<"$_cache" || :#' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -457,7 +463,7 @@ test_cache_closed_stderr_resolves() {
     # Mutant: make get's probe depend on the caller's fd 2 (the cycle-3
     # regression shape: an 8>&2 dup fails when fd 2 is closed).
     local m="$TEST_TEMP_DIR/lib-probe-needs-fd2.sh" err
-    err=$(_mutant "$m" 's/^    { :; } 2>\/dev\/null 9<"\$_cache" || return 1$/    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || return 1/' "$LIB_SRC") || {
+    err=$(_mutant "$m" '0,/^    { :; } 2>\/dev\/null 9<"\$_cache" || {$/s//    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || {/' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -465,7 +471,7 @@ test_cache_closed_stderr_resolves() {
         "$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE" 2>&-' | command tr -d '\n')" \
         "Mutant (probe needs fd 2) is caught: get fails with stderr closed"
     local ml="$TEST_TEMP_DIR/lib-load-probe-needs-fd2.sh"
-    err=$(_mutant "$ml" 's/^    { :; } 2>\/dev\/null 9<"\$_cache" || return 0/    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || return 0/' "$LIB_SRC") || {
+    err=$(_mutant "$ml" '/# silent probe, as in get$/{n;s/^    { :; } 2>\/dev\/null 9<"\$_cache" || {$/    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || {/}' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -641,6 +647,167 @@ test_cache_non_regular_rejected() {
     assert_equals "124" "$?" "Mutant (no pre-open -f) is caught: load blocks on the FIFO open"
 }
 
+# A cache that exists but is refused says why, once, on stderr, with no secret
+# in it (#1941). A missing cache stays silent. load reports only in an
+# interactive shell: it runs in every BASH_ENV shell, so a non-interactive
+# load must stay quiet. The "changed while being read" fallback reason needs a
+# swap between the failed check and the re-inspection, which no fixture can
+# time deterministically, so it is not asserted here.
+_ilib() {
+    # Interactive without a tty: drop bash's own job-control warnings.
+    command env -i BASH_ENV= PATH="/usr/bin:/bin" CACHE="$CACHE_FILE" \
+        bash --norc --noprofile -i -c '. "$1"; '"$1"'; printf "\n[rc=%s]" "$?"' _ "${LIB_SRC}" </dev/null 2>&1 |
+        command grep -v -e '^bash: cannot set terminal process group' -e '^bash: no job control'
+}
+
+_refused_lines() { command grep -c "^op-secrets-cache: refusing" || :; }
+
+test_cache_refusal_diagnostic() {
+    local err
+    local get='op_secrets_cache_get KAGI_API_KEY "$CACHE"'
+    local load='op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
+    local out
+
+    command chmod 644 "$CACHE_FILE"
+    out=$(_lib "$get")
+    assert_contains "$out" "refusing $CACHE_FILE: has mode 644 (want 600)" "get: mode refusal names the mode"
+    assert_not_contains "$out" "kagi-from-cache" "get: diagnostic carries no secret"
+    assert_equals "[rc=1]" "$(printf '%s' "$out" | command tail -n1)" "get: still fails closed"
+    out=$(_ilib "$load")
+    assert_contains "$out" "has mode 644 (want 600)" "interactive load: mode refusal reported"
+    assert_not_contains "$out" "Cached User" "interactive load: still exports nothing"
+    assert_equals "<unset>[rc=0]" "$(_lib "$load" | command tr -d '\n')" \
+        "non-interactive load: refused silently (no shell-start noise)"
+    out=$(_lib "$get; $get; ( $get ); op_secrets_cache_check \"\$CACHE\"")
+    assert_equals "1" "$(printf '%s\n' "$out" | _refused_lines)" "Reported once per shell"
+    command chmod 600 "$CACHE_FILE"
+
+    local link="$TEST_TEMP_DIR/cache-link"
+    command ln -s "$CACHE_FILE" "$link"
+    assert_contains "$(_lib "op_secrets_cache_get KAGI_API_KEY '$link'")" "refusing $link: is a symlink" \
+        "get: symlink refusal named"
+
+    local fifo="$TEST_TEMP_DIR/cache-fifo"
+    if command mkfifo -m 600 "$fifo" 2>/dev/null; then
+        assert_contains "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$2"' _ "$LIB_SRC" "$fifo" 2>&1)" \
+            "refusing $fifo: is not a regular file" "get: FIFO refusal named"
+    fi
+
+    local missing="$TEST_TEMP_DIR/no-such-cache"
+    assert_equals "[rc=1]" "$(_lib "op_secrets_cache_get KAGI_API_KEY '$missing'" | command tr -d '\n')" \
+        "get: missing cache is silent"
+    assert_equals "<unset>[rc=0]" \
+        "$(_ilib "op_secrets_cache_load '$missing'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
+        "interactive load: missing cache is silent"
+
+    # The launcher checks once in its own shell: two specs, one report.
+    command chmod 644 "$CACHE_FILE"
+    out=$(_run "$LAUNCHER_SRC" -- KAGI_API_KEY GITHUB_TOKEN -- bash -c "$_PRINT" _ KAGI_API_KEY GITHUB_TOKEN)
+    assert_equals "1" "$(printf '%s\n' "$out" | _refused_lines)" "with-op-secrets: one report for two specs"
+    assert_contains "$out" "KAGI_API_KEY=<unset>|GITHUB_TOKEN=<unset>|" "with-op-secrets: still fails closed"
+    assert_equals "KAGI_API_KEY=from-env|" \
+        "$(_run "$LAUNCHER_SRC" KAGI_API_KEY=from-env -- KAGI_API_KEY -- bash -c "$_PRINT" _ KAGI_API_KEY)" \
+        "with-op-secrets: no cache read needed, no report"
+
+    # op_secrets_cache_check: 0 on a trusted cache, 1 silently on a missing one.
+    command chmod 600 "$CACHE_FILE"
+    assert_equals "[rc=0]" "$(_lib 'op_secrets_cache_check "$CACHE"' | command tr -d '\n')" \
+        "check: trusted cache returns 0, silently"
+    assert_equals "[rc=1]" "$(_lib "op_secrets_cache_check '$missing'" | command tr -d '\n')" \
+        "check: missing cache returns 1, silently"
+
+    # A stat that cannot report the mode: refused, and the reason says so.
+    local real_stat stub="$TEST_TEMP_DIR/stub-nomode"
+    real_stat=$(command -v stat)
+    command mkdir -p "$stub"
+    {
+        printf '#!/bin/bash\n'
+        printf 'case " $* " in *" %%a "*) exit 1 ;; esac\n'
+        printf 'exec "%s" "$@"\n' "$real_stat"
+    } >"$stub/stat"
+    command chmod +x "$stub/stat"
+    out=$(command env -i BASH_ENV= PATH="$stub:/usr/bin:/bin" CACHE="$CACHE_FILE" \
+        bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$CACHE"; printf "\n[rc=%s]" "$?"' _ "$LIB_SRC" 2>&1)
+    assert_contains "$out" "refusing $CACHE_FILE: could not be stat-ed" "get: stat failure named"
+    assert_equals "[rc=1]" "$(printf '%s' "$out" | command tail -n1)" "get: stat failure fails closed"
+    command chmod 644 "$CACHE_FILE"
+
+    # The reporter needs no open fd 2: a refused cache with stderr closed,
+    # under set -e, still returns 1 from get/check and the caller carries on.
+    assert_equals "[rc=1]survived" \
+        "$(_lib 'set -e; { op_secrets_cache_get KAGI_API_KEY "$CACHE"; } 2>&- || printf "[rc=%s]" "$?"; printf survived' | command tr -d '\n' | command sed 's/\[rc=0\]$//')" \
+        "get: refused with stderr closed returns 1, caller survives"
+    assert_equals "[rc=1]survived" \
+        "$(_lib 'set -e; { op_secrets_cache_check "$CACHE"; } 2>&- || printf "[rc=%s]" "$?"; printf survived' | command tr -d '\n' | command sed 's/\[rc=0\]$//')" \
+        "check: refused with stderr closed returns 1, caller survives"
+
+    # The launcher tolerates an older lib without op_secrets_cache_check: it
+    # still resolves through get (a valid cache), and does not read rc 127 as
+    # a refusal.
+    command chmod 600 "$CACHE_FILE"
+    local old="$TEST_TEMP_DIR/lib-no-check.sh"
+    err=$(_mutant "$old" '/^op_secrets_cache_check() {$/,/^}$/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "KAGI_API_KEY=kagi-from-cache|" \
+        "$(LIB_SRC="$old" OP_SECRETS_CACHE_LIB="$old" command env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            OP_SECRETS_CACHE_FILE="$CACHE_FILE" OP_SECRETS_CACHE_LIB="$old" \
+            bash "$LAUNCHER_SRC" KAGI_API_KEY -- bash -c "$_PRINT" _ KAGI_API_KEY 2>&1)" \
+        "with-op-secrets: an older lib without check still resolves, silently"
+    command chmod 644 "$CACHE_FILE"
+
+    # Interactive load reports from each of its three refusal sites: the
+    # pre-open path check (symlink), the probe open (unreadable) and the
+    # post-open trust check (mode, above). Each site is mutation-checked.
+    local ilink="$TEST_TEMP_DIR/cache-ilink" iload
+    command ln -s "$CACHE_FILE" "$ilink"
+    iload="op_secrets_cache_load '$ilink'"
+    assert_contains "$(_ilib "$iload")" "refusing $ilink: is a symlink" "interactive load: symlink (pre-open) reported"
+    local mi1="$TEST_TEMP_DIR/lib-load-openable-quiet.sh"
+    err=$(_mutant "$mi1" '/^op_secrets_cache_load() {$/,/^}$/{/_op_secrets_cache_openable "\$_cache" || {$/{n;d}}' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$mi1" _ilib "$iload")" "refusing" \
+        "Mutant (no report at load's pre-open site) is caught"
+    if [ "$(id -u)" != 0 ]; then
+        command chmod 000 "$CACHE_FILE"
+        assert_contains "$(_ilib 'op_secrets_cache_load "$CACHE"')" "is not readable" \
+            "interactive load: unreadable (probe) reported"
+        local mi2="$TEST_TEMP_DIR/lib-load-probe-quiet.sh"
+        err=$(_mutant "$mi2" '/# silent probe, as in get$/{n;n;d}' "$LIB_SRC") || {
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
+        assert_not_contains "$(LIB_SRC="$mi2" _ilib 'op_secrets_cache_load "$CACHE"')" "refusing" \
+            "Mutant (no report at load's probe site) is caught"
+        command chmod 644 "$CACHE_FILE"
+    fi
+    local mi3="$TEST_TEMP_DIR/lib-load-trusted-quiet.sh"
+    err=$(_mutant "$mi3" '/^_op_secrets_cache_load_open() {$/,/^}$/{/_op_secrets_cache_trusted "\$_cache" || {$/{n;d}}' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$mi3" _ilib 'op_secrets_cache_load "$CACHE"')" "refusing" \
+        "Mutant (no report at load's trust site) is caught"
+
+    # Mutants: a silenced reporter, and a reporter without the once-guard.
+    local m="$TEST_TEMP_DIR/lib-silent-refusal.sh" mo="$TEST_TEMP_DIR/lib-refusal-every-time.sh"
+    err=$(_mutant "$m" '/^    _OP_SECRETS_CACHE_WARNED=1$/a\    return 0' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$m" _lib "$get")" "refusing" "Mutant (reporter silenced) is caught"
+    err=$(_mutant "$mo" '/^    \[ -z "\${_OP_SECRETS_CACHE_WARNED:-}" \] || return 0$/d' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "3" "$(LIB_SRC="$mo" _lib "$get; $get; ( $get )" | _refused_lines)" \
+        "Mutant (no once-guard) is caught: repeated reports"
+}
+
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
 run_test_with_setup test_dest_src_mapping "DEST=SRC maps the cache entry"
 run_test_with_setup test_env_wins_over_cache "Environment beats the cache"
@@ -663,5 +830,6 @@ run_test_with_setup test_usage_errors "Usage errors exit 2"
 run_test_with_setup test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
 run_test_with_setup test_cache_get_returns "op_secrets_cache_get return codes + verbatim value"
 run_test_with_setup test_xtrace_no_leak_and_restored "No secret in xtrace; xtrace restored (mutation-checked)"
+run_test_with_setup test_cache_refusal_diagnostic "Refused cache reports a non-secret reason once; missing stays silent (mutation-checked)"
 
 generate_report

@@ -55,6 +55,33 @@ Resolved `OP_*_REF` values reach consumers through `with-op-secrets`, never
 through shell exports — see
 [Resolved Secrets Are Not Exported Into Shells](op-secrets-consumers.md).
 
+### Troubleshooting: refused secrets cache
+
+Readers refuse `/dev/shm/op-secrets-cache` unless it is a regular file owned
+by you at mode `600` (it is sourced, so anything looser could run code). When
+the file exists but is refused, they fail closed: `with-op-secrets` injects
+nothing and the shell loader exports no git identity. They print one line on
+stderr naming the failed check — never any secret material:
+
+```text
+op-secrets-cache: refusing /dev/shm/op-secrets-cache: has mode 644 (want 600); ...
+```
+
+| Reason                    | Likely cause and fix                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| `is a symlink`            | Something replaced the cache with a link; remove it and restart the container.           |
+| `is not a regular file`   | A directory or FIFO at the path; remove it and restart.                                  |
+| `is not readable`         | Your own file with its read bit cleared; `chmod 600` it.                                 |
+| `is owned by uid N, not M` | Written by another user (a root `docker exec`, or a UID remap); remove it and restart.  |
+| `has mode NNN (want 600)` | A FUSE/bindfs overlay rewrote modes; `chmod 600` it, or keep `/dev/shm` out of the overlay. |
+| `could not be stat-ed`    | `stat` is missing or unusual on this image.                                              |
+| `changed while being read` | The file was swapped mid-read; retry.                                                   |
+
+A missing cache is silent (no `OP_*_REF` configured, or not yet written). The
+shell loader runs in every shell, so it reports a refusal only in interactive
+shells. Scripts and editor env probes stay quiet. Each shell reports at most
+once.
+
 ## File-Based Secrets (`OP_*_FILE_REF` convention)
 
 Some credentials must be **file paths** rather than string values (e.g.,
