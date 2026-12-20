@@ -38,26 +38,35 @@ trap '/usr/bin/rm -rf "$SCRATCH"' EXIT
 # Predicates (each takes the Dockerfile path; 0 = wired, 1 = not)
 # ============================================================================
 
-# Exactly one COPY of the launcher to its /usr/local/bin destination.
+# The launcher COPY line, exactly as the Dockerfile writes it.
+LAUNCHER_COPY="COPY lib/runtime/commands/with-op-secrets $LAUNCHER_DEST"
+
+# Exactly one COPY of the launcher, in the FINAL build stage (the shipped
+# image; the Dockerfile is multi-stage — a COPY in a builder stage never
+# reaches it).
 has_launcher_copy() {
-    local n
-    n=$(command grep -cxF "COPY lib/runtime/commands/with-op-secrets $LAUNCHER_DEST" "$1" || true)
-    [ "$n" = "1" ]
+    WANT="$LAUNCHER_COPY" /usr/bin/awk '
+        /^FROM / { stage++ }
+        $0 == ENVIRON["WANT"] { n++; copy_stage = stage }
+        END { exit !(n == 1 && copy_stage == stage) }' "$1"
 }
 
-# Print every `RUN chmod 755 ...` block: the opening line plus its backslash
-# continuations, ending at the first line without a trailing `\`.
-chmod_blocks() {
-    /usr/bin/awk '/^RUN chmod 755 / { inb=1 }
-                  inb { print; if ($0 !~ /\\[[:space:]]*$/) inb=0 }' "$1"
-}
-
-# The launcher path appears inside a chmod 755 block — scoped to the block,
-# because the same path also appears on the COPY line.
+# The launcher path is a word inside a `RUN chmod 755 ...` block (the opening
+# line plus its backslash continuations) — scoped to the block, because the
+# same path also appears on the COPY line — and that block is in the final
+# stage, after the COPY (a chmod before the file exists fails the build or,
+# worse, chmods nothing).
 has_launcher_chmod() {
-    local blocks
-    blocks=$(chmod_blocks "$1")
-    command grep -qE "(^|[[:space:]])${LAUNCHER_DEST}([[:space:]]|$)" <<<"$blocks"
+    WANT="$LAUNCHER_COPY" DEST="$LAUNCHER_DEST" /usr/bin/awk '
+        /^FROM / { stage++ }
+        $0 == ENVIRON["WANT"] && !copy { copy = NR }
+        /^RUN chmod 755 / { inb = 1; start = NR }
+        inb {
+            for (i = 1; i <= NF; i++)
+                if ($i == ENVIRON["DEST"] && !chmod) { chmod = start; chmod_stage = stage }
+            if ($0 !~ /\\[[:space:]]*$/) inb = 0
+        }
+        END { exit !(copy && chmod && copy < chmod && chmod_stage == stage) }' "$1"
 }
 
 # lib/ lands at /tmp/build-scripts, and /tmp/build-scripts/runtime is copied
@@ -214,6 +223,26 @@ test_mutant_duplicate_copy_caught() {
         "Mutant (COPY line duplicated) is caught"
 }
 
+test_mutant_copy_other_stage_caught() {
+    # Launcher COPY moved into the first (builder) stage.
+    mutant_or_fail copy-stage '\#^COPY lib/runtime/commands/with-op-secrets #d; 0,/^FROM /{/^FROM /a '"$LAUNCHER_COPY"'
+}' || return 0
+    local df="$MUTANT"
+    assert_equals "1" "$(rc_of has_launcher_copy "$df")" \
+        "Mutant (launcher COPY in another build stage) is caught"
+}
+
+test_mutant_copy_after_chmod_caught() {
+    # Launcher COPY moved below its chmod: still once, still final stage, so
+    # only the ordering check can catch it.
+    mutant_or_fail copy-late '\#^COPY lib/runtime/commands/with-op-secrets #d; $a '"$LAUNCHER_COPY" || return 0
+    local df="$MUTANT"
+    assert_equals "0" "$(rc_of has_launcher_copy "$df")" \
+        "Mutant (COPY after chmod) still has one final-stage COPY"
+    assert_equals "1" "$(rc_of has_launcher_chmod "$df")" \
+        "Mutant (COPY after chmod) is caught"
+}
+
 test_mutant_no_chmod_caught() {
     # Drop only the chmod-block continuation line naming the launcher; the
     # COPY line stays, so a whole-file grep would wrongly still pass.
@@ -303,6 +332,8 @@ run_test test_cache_lib_under_runtime_dir "op-secrets-cache.sh under the copied 
 run_test test_consumers_point_at_installed_lib "Launcher + bashrc loaders use the installed lib path"
 run_test test_mutant_no_copy_caught "Mutation: dropped COPY is caught"
 run_test test_mutant_duplicate_copy_caught "Mutation: duplicated COPY is caught"
+run_test test_mutant_copy_other_stage_caught "Mutation: launcher COPY in another stage is caught"
+run_test test_mutant_copy_after_chmod_caught "Mutation: launcher COPY after its chmod is caught"
 run_test test_mutant_no_chmod_caught "Mutation: dropped chmod is caught"
 run_test test_mutant_runtime_dir_moved_caught "Mutation: moved runtime dir is caught"
 run_test test_mutant_no_lib_copy_caught "Mutation: dropped COPY lib is caught"
