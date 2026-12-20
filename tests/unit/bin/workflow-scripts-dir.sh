@@ -763,6 +763,10 @@ test_newline_in_entry_name_refused() {
     make_scripts_dir "$d"
     command touch "$d/real.sh"
     command chmod 0644 "$d/real.sh"
+    # The escaping target must EXIST: a dangling link is already refused by the
+    # pre-existing `find -L` scan, which would make this pass for the wrong reason.
+    command touch "$TEST_DIR/outside.sh"
+    command chmod 0644 "$TEST_DIR/outside.sh"
     command ln -s real.sh "$d/n"
     command ln -s "$TEST_DIR/outside.sh" "$d/n${nl}"
     run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
