@@ -756,7 +756,7 @@ test_v2_snippet_hand_edited_kept() {
     assert_file_contains "$TEST_HOME/.bashrc" "(v2, #1711" "The hand-edited v2 block is left in place"
     assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "The v3 block is still appended"
     # The kept block still exports, so the operator must be told.
-    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has a modified older token block ('# setup-gh: GITHUB_TOKEN (v2" \
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-gh: GITHUB_TOKEN (v2" \
         "A surviving hand-edited v2 block is warned about"
     mkdir -p "$TEST_HOME/.config/gh"
     printf 'github.com:\n    oauth_token: gho_x\n' >"$TEST_HOME/.config/gh/hosts.yml"
@@ -778,7 +778,7 @@ test_legacy_and_v2_snippets_both_migrated() {
     output=$(_run_setup_gh_authed) || true
     assert_contains "$output" "removed pre-#1711 token snippet" "The pre-#1711 block is removed"
     assert_contains "$output" "removed v2 (#1711) token snippet" "The v2 block is removed"
-    assert_not_contains "$output" "still has a modified older token block" \
+    assert_not_contains "$output" "still has an older token block" \
         "An exact migration warns about nothing"
     assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN' "$TEST_HOME/.bashrc")" \
         "Only the v3 block remains"
@@ -823,6 +823,9 @@ test_legacy_snippet_helper_absent_is_noop() {
         "Without the helper the legacy block is left untouched"
     assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" \
         "The v3 block is still appended without the helper"
+    # #1893: the surviving (still-exporting) pre-#1711 block is warned about.
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-gh: GITHUB_TOKEN' —" \
+        "The surviving pre-#1711 block is warned about"
 }
 
 # #1721: RC_SNIPPET_LIB is honoured — proves the migration really goes through

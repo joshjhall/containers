@@ -171,7 +171,7 @@ _warn_leftover_snippets() {
     for hdr in '# setup-gh: GITHUB_TOKEN' \
                '# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)'; do
         if command grep -qxF "$hdr" "$rc" 2>/dev/null; then
-            _warn "${rc} still has a modified older token block ('${hdr}') that can export GITHUB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
+            _warn "${rc} still has an older token block ('${hdr}' — hand-edited, or the rc-snippet helper was unavailable) that can export GITHUB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
         fi
     done
 }
