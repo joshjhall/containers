@@ -24,6 +24,13 @@
 #   op_secrets_cache_get NAME [cache]
 #                                   - print one cached value on stdout (no
 #                                     export); returns 1 when absent/empty.
+#   op_secrets_cache_check [cache]  - return 0 when the cache would be trusted,
+#                                     1 when it is absent or refused.
+#
+# A cache that EXISTS but is refused gets one non-secret stderr line naming
+# the failed check (#1941). get and check always report it. load reports it
+# only in an interactive shell, because it runs in every BASH_ENV shell. A
+# missing cache is always silent.
 #
 # Both open the cache ONCE on fd 9 and source /dev/fd/9, never the path, so
 # the file that is checked is the file that is sourced (#1943). Before the open,
@@ -69,6 +76,63 @@ _op_secrets_cache_trusted() {
     [ "$_id" = "$(command stat -c %d:%i -- "$_c" 2>/dev/null)" ] || return 1
 }
 
+# Why a refused cache was refused, for the diagnostic only (#1941). This
+# re-inspects the PATH after a check failed. It never gates trust: the checks
+# above decide, and a race here can at worst mislabel the reason. Prints
+# metadata only (type, uid, mode), never contents.
+_op_secrets_cache_explain() {
+    local _c="$1" _mode _uid
+    if [ -L "$_c" ]; then
+        printf 'is a symlink'
+    elif [ ! -f "$_c" ]; then
+        printf 'is not a regular file'
+    elif [ ! -r "$_c" ]; then
+        printf 'is not readable'
+    elif [ ! -O "$_c" ]; then
+        _uid=$(command stat -c %u -- "$_c" 2>/dev/null) || _uid="?"
+        printf 'is owned by uid %s, not %s' "$_uid" "${EUID:-?}"
+    elif ! _mode=$(command stat -c %a -- "$_c" 2>/dev/null); then
+        printf 'could not be stat-ed'
+    elif [ "$_mode" != "600" ]; then
+        printf 'has mode %s (want 600)' "$_mode"
+    else
+        printf 'changed while being read'
+    fi
+}
+
+# Report a refused cache once per shell on stderr (#1941). Silent when the path
+# is gone (no cache, or unlinked mid-read), and after the first report: the
+# flag is a plain shell variable, so forked subshells see it but children
+# don't. Never fails, even with fd 2 closed.
+_op_secrets_cache_refused() {
+    local _c="$1"
+    [ -e "$_c" ] || [ -L "$_c" ] || return 0
+    [ -z "${_OP_SECRETS_CACHE_WARNED:-}" ] || return 0
+    _OP_SECRETS_CACHE_WARNED=1
+    printf 'op-secrets-cache: refusing %s: %s; cached secrets are unavailable (see docs/claude-code/secrets-and-setup.md, Troubleshooting)\n' \
+        "$_c" "$(_op_secrets_cache_explain "$_c")" >&2 2>/dev/null || :
+    return 0
+}
+
+# load runs in every shell, so it reports only when a human is looking.
+_op_secrets_cache_load_refused() {
+    case "$-" in
+        *i*) _op_secrets_cache_refused "$1" ;;
+    esac
+    return 0
+}
+
+op_secrets_cache_check() {
+    local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
+    if _op_secrets_cache_openable "$_cache" &&
+        { { :; } 2>/dev/null 9<"$_cache"; } &&
+        _op_secrets_cache_trusted "$_cache" 9<"$_cache"; then
+        return 0
+    fi
+    _op_secrets_cache_refused "$_cache"
+    return 1
+}
+
 # Print the value of NAME from the cache. The cache is sourced inside a
 # subshell, so nothing it exports reaches the caller's environment.
 op_secrets_cache_get() {
@@ -76,20 +140,29 @@ op_secrets_cache_get() {
     case "$_name" in
         '' | *[!A-Za-z0-9_]* | [0-9]*) return 2 ;;
     esac
-    _op_secrets_cache_openable "$_cache" || return 1
+    _op_secrets_cache_openable "$_cache" || {
+        _op_secrets_cache_refused "$_cache"
+        return 1
+    }
     # Silent probe: an unreadable cache, or one unlinked after the pre-open
     # checks, would fail the 9< open below with an error printed at shell
     # start. 2>/dev/null precedes 9< so the probe's failure is silent, and it
     # needs no open fd 2 from the caller. The probe guards against noise only;
     # the trust checks judge the real fd 9.
-    { :; } 2>/dev/null 9<"$_cache" || return 1
+    { :; } 2>/dev/null 9<"$_cache" || {
+        _op_secrets_cache_refused "$_cache"
+        return 1
+    }
     _op_secrets_cache_get_open "$_name" "$_cache" 9<"$_cache"
 }
 
 # op_secrets_cache_get with the cache already open on fd 9.
 _op_secrets_cache_get_open() {
     local _name="$1" _cache="$2"
-    _op_secrets_cache_trusted "$_cache" || return 1
+    _op_secrets_cache_trusted "$_cache" || {
+        _op_secrets_cache_refused "$_cache"
+        return 1
+    }
     (
         set +x
         # shellcheck source=/dev/null
@@ -101,8 +174,15 @@ _op_secrets_cache_get_open() {
 
 op_secrets_cache_load() {
     local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
-    _op_secrets_cache_openable "$_cache" || return 0
-    { :; } 2>/dev/null 9<"$_cache" || return 0 # silent probe, as in get
+    _op_secrets_cache_openable "$_cache" || {
+        _op_secrets_cache_load_refused "$_cache"
+        return 0
+    }
+    # silent probe, as in get
+    { :; } 2>/dev/null 9<"$_cache" || {
+        _op_secrets_cache_load_refused "$_cache"
+        return 0
+    }
     # load never fails: || : keeps a lost open race from tripping a caller's
     # set -e, and (deliberately) also turns off errexit inside the body,
     # including the legacy OP_SECRETS_EXPORT source of the cache.
@@ -114,7 +194,10 @@ op_secrets_cache_load() {
 # subshell, so its exports reach the caller's shell.
 _op_secrets_cache_load_open() {
     local _cache="$1"
-    _op_secrets_cache_trusted "$_cache" || return 0
+    _op_secrets_cache_trusted "$_cache" || {
+        _op_secrets_cache_load_refused "$_cache"
+        return 0
+    }
 
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)
