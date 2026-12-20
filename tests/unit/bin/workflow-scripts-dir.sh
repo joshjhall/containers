@@ -723,6 +723,28 @@ test_newline_in_candidate_path_refused() {
     teardown
 }
 
+# #1907: a candidate that cannot be resolved physically (`cd -P` fails, here on
+# a non-searchable ancestor) is skipped and resolution falls through to the
+# next source, rather than being judged or printed by its unresolved spelling.
+test_unresolvable_candidate_falls_through() {
+    setup
+    local locked="$TEST_DIR/locked" dev="$TEST_DIR/dev/scripts" got
+    make_scripts_dir "$locked/inner/scripts"
+    make_scripts_dir "$dev"
+    command chmod 0000 "$locked"
+    # Root bypasses the search bit, so the ancestor would not block cd -P.
+    if (cd -P -- "$locked/inner/scripts") 2>/dev/null; then
+        command chmod 0755 "$locked"
+        skip_test "cd -P is not blocked by a mode-0000 ancestor here (running as root?)"
+        teardown
+        return
+    fi
+    got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$locked/inner/scripts" "WORKFLOW_DEV_MOUNT=$dev")"
+    command chmod 0755 "$locked"
+    assert_equals "$dev" "$got" "an unresolvable candidate is skipped in favour of the next trusted source"
+    teardown
+}
+
 # A dangling link can't be judged by its target, so `find -L` reports the link
 # inode itself (0777) and the dir is refused: the gate fails closed. The link is
 # relative so the #1045 containment rule passes it — only the -L scan refuses.
@@ -907,6 +929,7 @@ run_test test_newline_in_entry_name_refused
 run_test test_symlinked_candidate_escaping_link_refused
 run_test test_symlinked_ancestor_resolves_to_physical_path
 run_test test_newline_in_candidate_path_refused
+run_test test_unresolvable_candidate_falls_through
 run_test test_dangling_symlink_refused
 run_test test_nested_writable_entry_refused
 run_test test_scan_depth_boundary
