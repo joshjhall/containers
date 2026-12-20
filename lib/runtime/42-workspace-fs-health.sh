@@ -1117,7 +1117,11 @@ entry_git_dir_is_trusted() {
         fi
         # A back-pointer naming a DIFFERENT entry is the clearest rejection
         # there is: this git dir is already spoken for by another worktree.
-        command echo "$LOG_PREFIX ${entry}: git dir '$git_dir' is registered to '${back_resolved}', not to this entry — not repairing" >&2
+        # Every name here is %q-escaped: the entry, and the paths read out of
+        # its pointer files, are chosen by whoever can write under the
+        # workspace, and printed raw a newline in one would forge a log line.
+        command printf '%s %q: git dir %q is registered to %q, not to this entry — not repairing\n' \
+            "$LOG_PREFIX" "$entry" "$git_dir" "$back_resolved" >&2
         return 1
     fi
 
@@ -1159,7 +1163,8 @@ entry_git_dir_is_trusted() {
         return 1
     fi
 
-    command echo "$LOG_PREFIX ${entry}: git dir '$git_dir' is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health ${entry}' if this is intentional)" >&2
+    command printf "%s %q: git dir %q is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health %q' if this is intentional)\n" \
+        "$LOG_PREFIX" "$entry" "$git_dir" "$entry" >&2
     return 1
 }
 
@@ -1230,7 +1235,7 @@ discover_repos() {
         # different diagnostics: a symlink is a shape this scan does not follow,
         # not a repo whose pointer is suspect.
         if [ -L "$entry" ]; then
-            command echo "$LOG_PREFIX ${entry} is a symlink — not following it" >&2
+            command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
             continue
         fi
 

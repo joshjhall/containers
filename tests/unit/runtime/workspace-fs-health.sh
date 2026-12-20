@@ -610,6 +610,27 @@ test_unopenable_git_dir_report_escapes_the_name() {
         "An embedded newline must not start a forged log line"
 }
 
+test_trust_gate_refusals_escape_planted_names() {
+    # The sibling refusals print names an attacker chooses too: the depth-1
+    # symlink, and the entry plus the git dir its planted pointer names. None
+    # may let an embedded newline start a forged log line.
+    local ws="$TEST_TEMP_DIR/ws-refusal-forge"
+    seed_outside_repo
+    command mkdir -p "$ws"
+    command ln -s "$OUTSIDE_REPO" "$ws/"$'link\n[workspace-fs-health] FORGED-LINK'
+    plant_git_pointer "$ws/"$'evil\n[workspace-fs-health] FORGED-PTR' "$OUTSIDE_REPO/.git"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_contains "$output" "is a symlink" \
+        "The planted symlink should still be refused"
+    assert_contains "$output" "not repairing" \
+        "The planted pointer should still be refused"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "No refusal may let an embedded newline start a forged log line"
+}
+
 test_symlinked_workspace_root_is_followed() {
     # Locks a DELIBERATE asymmetry (#916): depth-1 symlinks are refused, but a
     # symlinked WORKSPACE_ROOT is the operator's own configuration and is
@@ -1692,6 +1713,7 @@ run_test_with_setup test_planted_pointer_at_separate_git_dir_victim_is_refused "
 run_test_with_setup test_planted_pointer_at_workspace_root_is_refused "A planted pointer at the workspace root is refused"
 run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
 run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
+run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
 run_test_with_setup test_symlinked_workspace_root_is_followed "A symlinked WORKSPACE_ROOT is followed"
 run_test_with_setup test_symlinked_workspace_root_still_refuses_depth1_symlinks "A symlinked root still refuses depth-1 symlinks"
 run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordinary repo at the workspace root is still repaired"
