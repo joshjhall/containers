@@ -100,12 +100,13 @@ fixed=0
 failed=0
 for f in "$@"; do
     (fix_one "$f")
-    case $? in
+    rc=$?
+    case $rc in
         0) ;;
         1) fixed=1 ;;
         2) failed=1 ;; # fix_one already named the file
         *)
-            printf 'fix-end-of-file: %s: error\n' "$f" >&2
+            printf 'fix-end-of-file: %s: error (status %s)\n' "$f" "$rc" >&2
             failed=1
             ;;
     esac

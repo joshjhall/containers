@@ -369,6 +369,25 @@ test_non_octal_mode_is_an_error() {
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
+# A per-file subshell killed outright (status 137, so no ERR trap and no
+# die) must still fail the batch with a line naming the file. The awk stub
+# SIGKILLs its parent, which is the hook's per-file subshell.
+test_killed_subshell_is_an_error() {
+    local d stub rc=0 out
+    d=$(new_dir killed)
+    stub=$(new_dir killed-stub)
+    printf '#!/bin/sh\nkill -9 "$PPID"\n' >"$stub/awk"
+    command chmod +x "$stub/awk"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "a killed per-file subshell must exit 2"
+    # bash adds its own "Killed" job notice first; the hook's line is last.
+    assert_equals "fix-end-of-file: $d/keep.txt: error (status 137)" \
+        "$(printf '%s\n' "$out" | command tail -n 1)" \
+        "a killed per-file subshell must be reported naming the file"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+}
+
 # A cmp error (status 2) is not "differs": the hook must exit 2 and leave
 # the original alone rather than overwrite it and report a fix.
 test_cmp_error_is_an_error() {
@@ -414,6 +433,7 @@ run_test test_error_names_file_and_batch_continues "error names file, batch cont
 run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
 run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps original"
 run_test test_non_octal_mode_is_an_error "non-octal stat output exits 2 with one line"
+run_test test_killed_subshell_is_an_error "killed per-file subshell exits 2, names the file"
 run_test test_cmp_error_is_an_error "cmp error exits 2, keeps original"
 run_test test_no_hardcoded_coreutils_paths "no hardcoded coreutils paths"
 
