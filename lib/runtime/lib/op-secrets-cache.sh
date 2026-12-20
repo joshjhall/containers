@@ -25,25 +25,46 @@
 #                                   - print one cached value on stdout (no
 #                                     export); returns 1 when absent/empty.
 #
-# Both read the cache only when _op_secrets_cache_trusted accepts it (a regular
-# file, not a symlink, owned by the current user, mode 0600), and both disable
-# xtrace while a secret may be in flight.
+# Both open the cache ONCE on fd 9 and source /dev/fd/9, never the path, so
+# the file that is checked is the file that is sourced (#1943). Before the open,
+# _op_secrets_cache_openable refuses a non-regular file or a symlink. After it,
+# _op_secrets_cache_trusted judges the open file (regular, owned by the current
+# user, mode 0600, and the same inode the path names). Both disable xtrace while
+# a secret may be in flight.
 
 _OP_SECRETS_CACHE_DEFAULT="/dev/shm/op-secrets-cache"
 
-# Succeed only for a cache that is safe to source (#1904). Sourcing EXECUTES the
-# file, so a symlink (which could point anywhere the user owns) or a cache that
-# others could have written (any mode but 0600) is refused. 45-op-secrets.sh
-# creates the cache 0600 via mktemp, so a genuine cache always passes. One check
-# per line keeps each independently mutation-testable.
-_op_secrets_cache_trusted() {
-    local _c="$1" _mode
+# Pre-open path checks (#1904). Opening a FIFO would block shell startup, and
+# opening a symlink follows it to wherever it points. One check per line keeps
+# each independently mutation-testable.
+#
+# Residual risk (#1943): a same-user swap of the path to a FIFO between these
+# checks and the open can still block the open (a hang, never a bypass: the
+# post-open checks reject a non-regular file). Same user or root only, since
+# /dev/shm is sticky.
+_op_secrets_cache_openable() {
+    local _c="$1"
     [ -f "$_c" ] || return 1
     [ ! -L "$_c" ] || return 1
-    [ -O "$_c" ] || return 1
-    # -L: judge the file's own mode, leaving symlinks to the ! -L check above.
-    _mode=$(command stat -L -c %a -- "$_c" 2>/dev/null) || return 1
+}
+
+# Post-open checks on the file the caller opened on fd 9 (#1943). Sourcing
+# EXECUTES the file, so it must be a regular file, owned by the current user, at
+# mode 0600 (any other mode means others could have written it). 45-op-secrets.sh
+# creates the cache 0600 via mktemp, so a genuine cache always passes. These
+# checks judge the OPEN file, and the callers source /dev/fd/9, so a path swap
+# after the check cannot change what is sourced. The final inode comparison
+# proves fd 9 is the file the path names directly, not one reached through a
+# symlink swapped in before the open.
+_op_secrets_cache_trusted() {
+    local _c="$1" _f="/dev/fd/9" _mode _id
+    [ -f "$_f" ] || return 1
+    [ -O "$_f" ] || return 1
+    # -L: follow /dev/fd/9 to the open file and judge that file's own mode.
+    _mode=$(command stat -L -c %a -- "$_f" 2>/dev/null) || return 1
     [ "$_mode" = "600" ] || return 1
+    _id=$(command stat -L -c %d:%i -- "$_f" 2>/dev/null) || return 1
+    [ "$_id" = "$(command stat -c %d:%i -- "$_c" 2>/dev/null)" ] || return 1
 }
 
 # Print the value of NAME from the cache. The cache is sourced inside a
@@ -53,11 +74,18 @@ op_secrets_cache_get() {
     case "$_name" in
         '' | *[!A-Za-z0-9_]* | [0-9]*) return 2 ;;
     esac
+    _op_secrets_cache_openable "$_cache" || return 1
+    _op_secrets_cache_get_open "$_name" "$_cache" 9<"$_cache"
+}
+
+# op_secrets_cache_get with the cache already open on fd 9.
+_op_secrets_cache_get_open() {
+    local _name="$1" _cache="$2"
     _op_secrets_cache_trusted "$_cache" || return 1
     (
         set +x
         # shellcheck source=/dev/null
-        . "$_cache" 2>/dev/null
+        . /dev/fd/9 2>/dev/null
         [ -n "${!_name:-}" ] || exit 1
         printf '%s' "${!_name}"
     )
@@ -65,6 +93,15 @@ op_secrets_cache_get() {
 
 op_secrets_cache_load() {
     local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
+    _op_secrets_cache_openable "$_cache" || return 0
+    _op_secrets_cache_load_open "$_cache" 9<"$_cache"
+    return 0
+}
+
+# op_secrets_cache_load with the cache already open on fd 9. A function, not a
+# subshell, so its exports reach the caller's shell.
+_op_secrets_cache_load_open() {
+    local _cache="$1"
     _op_secrets_cache_trusted "$_cache" || return 0
 
     local _old_xtrace
@@ -73,7 +110,7 @@ op_secrets_cache_load() {
 
     if [ "${OP_SECRETS_EXPORT:-false}" = "true" ]; then
         # shellcheck source=/dev/null
-        . "$_cache"
+        . /dev/fd/9
         eval "$_old_xtrace"
         return 0
     fi
@@ -96,7 +133,7 @@ op_secrets_cache_load() {
         export "$_n=${_pair#*=}"
     done < <(
         # shellcheck source=/dev/null
-        . "$_cache" 2>/dev/null
+        . /dev/fd/9 2>/dev/null
         for _n in $_names; do
             [ -n "${!_n:-}" ] && printf '%s=%s\0' "$_n" "${!_n}"
         done

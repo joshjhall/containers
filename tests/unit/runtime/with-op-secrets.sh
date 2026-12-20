@@ -73,10 +73,13 @@ _mutant() {
     }
 }
 
-# sed scripts that delete one line of _op_secrets_cache_trusted (#1904).
+# sed scripts that delete guard lines of _op_secrets_cache_openable (pre-open,
+# path) and _op_secrets_cache_trusted (post-open, fd 9) (#1904, #1943).
 _MUT_SYMLINK='/\[ ! -L "\$_c" \] || return 1/d'
-_MUT_OWNER='/\[ -O "\$_c" \] || return 1/d'
+_MUT_OWNER='/\[ -O "\$_f" \] || return 1/d'
 _MUT_MODE='/\[ "\$_mode" = "600" \] || return 1/d'
+_MUT_SAMEFILE='/\[ "\$_id" = .* || return 1/d'
+_MUT_REGULAR='/\[ -f "\$_[cf]" \] || return 1/d'
 
 test_name_resolves_from_cache() {
     assert_equals "KAGI_API_KEY=kagi-from-cache|" \
@@ -292,6 +295,8 @@ test_xtrace_no_leak_and_restored() {
 
 # A symlinked cache is refused even when its target is the user's own 0600
 # cache: sourcing follows the link, so the link could aim anywhere (#1904).
+# Two layers refuse it: the pre-open ! -L check, and the post-open inode
+# comparison (fd 9 is the link's target, lstat of the path is the link) (#1943).
 test_cache_symlink_rejected() {
     local link="$TEST_TEMP_DIR/cache-link"
     command ln -s "$CACHE_FILE" "$link"
@@ -300,17 +305,102 @@ test_cache_symlink_rejected() {
     assert_equals "<unset>[rc=0]" \
         "$(_lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
         "load: symlinked cache exports nothing"
-    local m="$TEST_TEMP_DIR/lib-no-symlink.sh" err
-    err=$(_mutant "$m" "$_MUT_SYMLINK" "$LIB_SRC") || {
+    local ma="$TEST_TEMP_DIR/lib-no-symlink.sh" mb="$TEST_TEMP_DIR/lib-no-symlink-no-samefile.sh" err
+    err=$(_mutant "$ma" "$_MUT_SYMLINK" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "[rc=1]" "$(LIB_SRC="$ma" _lib "op_secrets_cache_get KAGI_API_KEY '$link'" | command tail -n1)" \
+        "! -L removed: the inode check alone still rejects the link (get)"
+    assert_equals "<unset>[rc=0]" \
+        "$(LIB_SRC="$ma" _lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
+        "! -L removed: the inode check alone still rejects the link (load)"
+    err=$(_mutant "$mb" "$_MUT_SYMLINK;$_MUT_SAMEFILE" "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
     assert_equals "kagi-from-cache[rc=0]" \
-        "$(LIB_SRC="$m" _lib "op_secrets_cache_get KAGI_API_KEY '$link'" | command tr -d '\n')" \
-        "Mutant (no symlink guard) is caught: get reads through the link"
+        "$(LIB_SRC="$mb" _lib "op_secrets_cache_get KAGI_API_KEY '$link'" | command tr -d '\n')" \
+        "Mutant (no symlink guard, no inode check) is caught: get reads through the link"
     assert_equals "Cached User[rc=0]" \
-        "$(LIB_SRC="$m" _lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
-        "Mutant (no symlink guard) is caught: load reads through the link"
+        "$(LIB_SRC="$mb" _lib "op_secrets_cache_load '$link'; printf '%s' \"\${GIT_USER_NAME-<unset>}\"" | command tr -d '\n')" \
+        "Mutant (no symlink guard, no inode check) is caught: load reads through the link"
+}
+
+# The post-open checks judge fd 9, and fd 9 must be the file the path names
+# (#1943). Open fd 9 on a DIFFERENT user-owned 0600 file. That is what a swap
+# between the pre-open checks and the open looks like. The inode check refuses it.
+test_cache_fd_path_mismatch_rejected() {
+    local other="$TEST_TEMP_DIR/other-cache"
+    printf 'export KAGI_API_KEY=other\n' >"$other"
+    command chmod 600 "$other"
+    # _lib runs under env -i, so the fd target is spliced in literally.
+    local on_other="_op_secrets_cache_trusted \"\$CACHE\" 9<'$other'"
+    local on_self='_op_secrets_cache_trusted "$CACHE" 9<"$CACHE"'
+    assert_equals "[rc=1]" "$(_lib "$on_other" | command tail -n1)" \
+        "fd 9 on a different file than the path is refused"
+    assert_equals "[rc=0]" "$(_lib "$on_self" | command tail -n1)" \
+        "Positive control: fd 9 on the path's own file is accepted"
+    local m="$TEST_TEMP_DIR/lib-no-samefile.sh" err
+    err=$(_mutant "$m" "$_MUT_SAMEFILE" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "[rc=0]" "$(LIB_SRC="$m" _lib "$on_other" | command tail -n1)" \
+        "Mutant (no inode check) is caught: mismatched fd accepted"
+}
+
+# Check-then-source (#1943): a swap of the path AFTER every check passed must
+# not change what is sourced. A stub `stat` (the lib calls `command stat`, so
+# PATH reaches it) runs the real stat, then on the last check (the lstat of the
+# path) moves an evil 0600 cache over the path. The real lib sources the fd it
+# checked. A mutant that re-opens the path sources the evil file.
+test_cache_swap_after_check_not_sourced() {
+    local real_stat stub="$TEST_TEMP_DIR/stub-bin" pristine="$TEST_TEMP_DIR/pristine-cache"
+    real_stat=$(command -v stat)
+    command mkdir -p "$stub"
+    {
+        printf '#!/bin/bash\n'
+        printf '"%s" "$@" || exit\n' "$real_stat"
+        printf 'if [ "$1" = -c ] && [ "${!#}" = "$SWAP_PATH" ] && [ -f "$SWAP_FROM" ]; then\n'
+        printf '    /bin/mv -f "$SWAP_FROM" "$SWAP_PATH"\n'
+        printf 'fi\n'
+    } >"$stub/stat"
+    command chmod +x "$stub/stat"
+    command cp "$CACHE_FILE" "$pristine"
+
+    # Run $2 against lib $1 with a fresh genuine cache and an evil one queued.
+    _swap_lib() {
+        local evil="$TEST_TEMP_DIR/evil-cache"
+        command cp "$pristine" "$CACHE_FILE"
+        command chmod 600 "$CACHE_FILE"
+        {
+            printf 'export KAGI_API_KEY=%q\n' "evil"
+            printf 'export GIT_USER_NAME=%q\n' "Evil User"
+        } >"$evil"
+        command chmod 600 "$evil"
+        command env -i BASH_ENV= PATH="$stub:/usr/bin:/bin" CACHE="$CACHE_FILE" \
+            SWAP_PATH="$CACHE_FILE" SWAP_FROM="$evil" \
+            bash -c '. "$1"; '"$2"'; printf "\n[rc=%s]" "$?"' _ "$1" 2>&1
+    }
+    local get='op_secrets_cache_get KAGI_API_KEY "$CACHE"'
+    local load='op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"'
+    assert_equals "kagi-from-cache[rc=0]" "$(_swap_lib "$LIB_SRC" "$get" | command tr -d '\n')" \
+        "get: path swapped after the checks, the checked file is sourced"
+    assert_file_contains "$CACHE_FILE" "KAGI_API_KEY=evil" "the stub really swapped the path"
+    assert_equals "Cached User[rc=0]" "$(_swap_lib "$LIB_SRC" "$load" | command tr -d '\n')" \
+        "load: path swapped after the checks, the checked file is sourced"
+
+    # Mutant: re-open the path instead of sourcing the checked fd.
+    local m="$TEST_TEMP_DIR/lib-source-path.sh" err
+    err=$(_mutant "$m" 's|\. /dev/fd/9|. "$_cache"|' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "evil[rc=0]" "$(_swap_lib "$m" "$get" | command tr -d '\n')" \
+        "Mutant (sources the path) is caught: get sources the swapped-in file"
+    assert_equals "Evil User[rc=0]" "$(_swap_lib "$m" "$load" | command tr -d '\n')" \
+        "Mutant (sources the path) is caught: load sources the swapped-in file"
 }
 
 # A cache others could have written (anything but 0600) is refused (#1904).
@@ -374,13 +464,15 @@ test_cache_non_regular_rejected() {
             bash -c '. "$1"; op_secrets_cache_load "$2"; printf "%s\n[rc=%s]" "${GIT_USER_NAME-<unset>}" "$?"' \
             _ "$LIB_SRC" "$fifo" 2>&1 | command tr -d '\n')" \
         "load: FIFO cache exports nothing without blocking"
-    # Mutant (no -f): feed the FIFO from a bounded writer; the mutant sources it.
+    # Mutant (both -f layers removed): feed the FIFO from a bounded writer that
+    # holds its end open briefly, since sourcing /dev/fd/9 re-opens the FIFO and
+    # a reader open blocks until a writer is present.
     local m="$TEST_TEMP_DIR/lib-no-regular.sh" err
-    err=$(_mutant "$m" '/\[ -f "\$_c" \] || return 1/d' "$LIB_SRC") || {
+    err=$(_mutant "$m" "$_MUT_REGULAR" "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    command timeout 10 bash -c 'printf "export KAGI_API_KEY=from-fifo\n" >"$1"' _ "$fifo" &
+    command timeout 10 bash -c 'exec 3>"$1"; printf "export KAGI_API_KEY=from-fifo\n" >&3; sleep 1' _ "$fifo" &
     local writer=$!
     assert_equals "from-fifo[rc=0]" \
         "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
@@ -390,7 +482,7 @@ test_cache_non_regular_rejected() {
     wait "$writer" 2>/dev/null || true
     # Same mutant through load, whose sourcing happens inside a process
     # substitution (a different blocking site, also timeout-bounded).
-    command timeout 10 bash -c 'printf "export GIT_USER_NAME=from-fifo\n" >"$1"' _ "$fifo" &
+    command timeout 10 bash -c 'exec 3>"$1"; printf "export GIT_USER_NAME=from-fifo\n" >&3; sleep 1' _ "$fifo" &
     writer=$!
     assert_equals "from-fifo[rc=0]" \
         "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
@@ -408,6 +500,8 @@ run_test_with_setup test_only_requested_names_leak "Only requested names reach t
 run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
 run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
 run_test_with_setup test_cache_symlink_rejected "Symlinked cache rejected (mutation-checked)"
+run_test_with_setup test_cache_fd_path_mismatch_rejected "fd 9 must be the file the path names (mutation-checked)"
+run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
 run_test_with_setup test_usage_errors "Usage errors exit 2"
