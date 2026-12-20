@@ -310,8 +310,9 @@ test_every_cd_in_fs_health_ends_options() {
     # Static guard for the `cd --` hardening (issue #1948). Most resolve sites
     # take absolute paths from git or from "$WORKSPACE_ROOT/<name>", so no
     # fixture can feed them a dash-leading value and a dropped `--` there would
-    # pass every behavioral test. The fragment is included because the same
-    # relative PROJECT_ROOT flows into its resolvers.
+    # pass every behavioral test. Every sourced fragment is included because
+    # the same relative PROJECT_ROOT flows into their resolvers (#1918 moved
+    # scan_root and discover_repos into the discovery fragment).
     #
     # Every `cd -- ` is deleted from each non-comment line, and any `cd` token
     # still left is a failure. Matching "cd not followed by a dash" instead
@@ -320,7 +321,9 @@ test_every_cd_in_fs_health_ends_options() {
     # line-continued `cd \` and a second bare cd on a line that has one `cd --`.
     local lib_dir f bare
     lib_dir="$(command dirname "$FS_HEALTH_SCRIPT")"
-    for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh"; do
+    for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh" \
+        "$lib_dir/lib/workspace-fs-health-worktrees.sh" \
+        "$lib_dir/lib/workspace-fs-health-discovery.sh"; do
         assert_file_exists "$f" "fs-health source to scan for bare cd: $f"
         bare=$(/usr/bin/grep -nvE '^[[:space:]]*#' "$f" |
             /usr/bin/sed -E 's/(^|[^[:alnum:]_-])cd[[:space:]]+--([[:space:]]|$)/\1\2/g' |

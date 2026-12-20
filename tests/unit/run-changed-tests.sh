@@ -355,11 +355,14 @@ test_runtime_lib_fragment_maps_to_script_suites() {
         return 0
     fi
 
-    out=$(map_to_test "lib/runtime/lib/workspace-fs-health-repo-tree.sh" | command sort)
+    local frag
     expected=$(map_to_test "lib/runtime/42-workspace-fs-health.sh" | command sort)
-    assert_not_empty "$out" "a fs-health fragment must map to at least one suite"
-    assert_equals "$expected" "$out" \
-        "a fs-health fragment must map to exactly the script's suites (#1090)"
+    for frag in repo-tree worktrees discovery; do
+        out=$(map_to_test "lib/runtime/lib/workspace-fs-health-${frag}.sh" | command sort)
+        assert_not_empty "$out" "fs-health fragment ${frag} must map to at least one suite"
+        assert_equals "$expected" "$out" \
+            "fs-health fragment ${frag} must map to exactly the script's suites (#1090, #1918)"
+    done
 
     # Other runtime libs keep their basename mapping.
     out=$(map_to_test "lib/runtime/lib/setup-bindfs.sh")
