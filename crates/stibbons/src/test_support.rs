@@ -128,7 +128,7 @@ mod tests {
     /// Regression for #1909: the probe signal used to be the env var
     /// `STIBBONS_STUB_PROBE`, which a stub inherits — so a value left set in
     /// the shell no-op'd every stub body. Neither that env var nor the sentinel
-    /// mixed in with other args may skip the body.
+    /// mixed in with other args (in either position) may skip the body.
     #[test]
     fn only_the_bare_probe_arg_skips_the_body() {
         let dir = tempfile::tempdir().unwrap();
@@ -140,9 +140,11 @@ mod tests {
         };
         run(&[]);
         run(&[STUB_PROBE_ARG, "x"]);
-        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "0\n2\n", "a body was skipped");
+        run(&["x", STUB_PROBE_ARG]);
+        let expected = "0\n2\n2\n";
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), expected, "a body was skipped");
         run(&[STUB_PROBE_ARG]);
-        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "0\n2\n", "the probe ran the body");
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), expected, "the probe ran the body");
     }
 
     #[test]
