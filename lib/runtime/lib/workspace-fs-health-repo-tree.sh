@@ -78,9 +78,27 @@ fs_git() {
 # Resolve a root's git dir once, physically. Echoes it; non-zero when git will
 # not open the root (nothing to repair either way).
 #
+# Normalized through `pwd -P` (issue #1919) so the pin comes from the SAME
+# resolver as every path it is later compared with — the containment shapes
+# built from `pwd -P`-resolved roots, and fs_health_pin_still_holds. git's
+# realpath keeps the spelling of whatever it was handed (a `gitdir:` pointer's
+# text), and on a case- or normalization-insensitive mount that spelling can
+# differ from getcwd's for the same directory; compared raw, a legitimate repo
+# would read as "changed during the scan" on every start.
+#
 # Args: $1 = root
 fs_health_git_dir_of() {
-    "$FS_HEALTH_GIT" -C "$1" rev-parse --absolute-git-dir 2>/dev/null
+    local git_dir
+    git_dir=$("$FS_HEALTH_GIT" -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    fs_health_physical_git_dir "$git_dir"
+}
+
+# The one place a git-reported git dir is made physical (issue #1919). Non-zero
+# when it cannot be entered, which every caller already treats as "do not pin".
+#
+# Args: $1 = git dir as git reported it
+fs_health_physical_git_dir() {
+    (cd "$1" 2>/dev/null && pwd -P)
 }
 
 # The worktree a linked-worktree admin dir is registered to, read from its
@@ -110,6 +128,10 @@ fs_health_worktree_back_pointer_of() {
 # True while the pinned git dir is still the directory it was pinned as — no
 # path component has since been replaced with a symlink. See the residual note
 # above: this narrows the window before a write, it cannot close it.
+#
+# Both sides are `pwd -P` output: every pin is made physical when it is created
+# (fs_health_physical_git_dir, issue #1919), so only a path that now resolves
+# elsewhere differs — never a second spelling of the same directory.
 #
 # Args: $1 = pinned git dir
 fs_health_pin_still_holds() {
@@ -519,6 +541,12 @@ repair_repo_tree() {
         # below by construction, so the containment check alone would accept
         # it and hand it the write. Any symlinked component of the path makes
         # the physical path differ from <root>/<rel>, which refuses it.
+        #
+        # Byte-for-byte on purpose (issue #1919). On Docker Desktop's VirtioFS
+        # getcwd returns the spelling the lookup used — case and Unicode form
+        # alike — so both sides carry the index's spelling of <rel> and agree.
+        # An inode (-ef) or case-folded match would also accept `sub` -> `SUB`
+        # on a case-sensitive mount, the redirect this check exists to refuse.
         if [ "$sub_resolved" != "${root_resolved}/${rel}" ]; then
             # %q throughout: every path here came off the shared mount, and
             # these refusals fire exactly when that mount is hostile — a crafted

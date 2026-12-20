@@ -542,6 +542,85 @@ test_project_root_relative_repairs_worktree() {
 }
 
 # ============================================================================
+# A second spelling of the same git dir (issue #1919)
+# ============================================================================
+
+# Install a git stub whose `rev-parse --absolute-git-dir` answers with another
+# spelling of the SAME directory (`<parent>/./<name>`); every other call is the
+# real git.
+#
+# It stands in for a case- or Unicode-form-differing `gitdir:` pointer on an
+# insensitive mount: git's realpath keeps the pointer's spelling while getcwd
+# reports its own, so the two resolvers disagree about one directory. A real
+# insensitive mount is not available to the suite, and on the ones measured
+# (Docker Desktop VirtioFS) getcwd echoes the lookup spelling, so the shape has
+# to be simulated to be proven.
+respell_git_dir_stub() {
+    local stub="$TEST_TEMP_DIR/respell-git"
+    local real_git
+    real_git=$(command -v git)
+
+    command cat >"$stub" <<RESPELL_STUB_EOF
+#!/bin/bash
+for _arg in "\$@"; do
+    if [ "\$_arg" = "--absolute-git-dir" ]; then
+        _out=\$("$real_git" "\$@") || exit
+        printf '%s/./%s\n' "\${_out%/*}" "\${_out##*/}"
+        exit 0
+    fi
+done
+exec "$real_git" "\$@"
+RESPELL_STUB_EOF
+    command chmod +x "$stub"
+    export FS_HEALTH_GIT="$stub"
+}
+
+test_respelled_git_dir_still_written_in_single_scope() {
+    # scan_root's pin and the submodule walk's pin both come from git. Compared
+    # raw against the getcwd re-check, every start reported "changed during the
+    # scan" and the write was skipped for the root and its submodule alike.
+    local origin="$TEST_TEMP_DIR/sub-origin-respell"
+    make_committed_repo "$origin"
+    git -C "$PROJECT_ROOT" -c protocol.file.allow=always \
+        submodule add -q "$origin" vendor >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "add submodule" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT/vendor" config --unset core.ignorecase 2>/dev/null || true
+
+    respell_git_dir_stub
+    # Prove the stub really disagrees with getcwd — otherwise the assertions
+    # below would pass on the old code for the wrong reason.
+    assert_equals "$PROJECT_ROOT/./.git" "$("$FS_HEALTH_GIT" -C "$PROJECT_ROOT" rev-parse --absolute-git-dir)" \
+        "Fixture: the stub must answer with a second spelling"
+
+    local output
+    output=$(run_fs_health_stderr insensitive)
+
+    assert_not_contains "$output" "changed during the scan" \
+        "A second spelling of the pinned git dir is not a change"
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT")" \
+        "The root must be repaired when git spells its git dir differently"
+    assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT/vendor")" \
+        "The submodule must be repaired when git spells its git dir differently"
+}
+
+test_respelled_git_dir_still_trusted_at_depth_1() {
+    # The trust gate compared git's spelling against `<pwd -P>/.git`, so an
+    # ordinary repo fell through to the deny branch and was never repaired.
+    local ws="$TEST_TEMP_DIR/ws-respell"
+    make_committed_repo "$ws/app"
+
+    respell_git_dir_stub
+
+    local output
+    output=$(run_fs_health_workspace "$ws" insensitive)
+
+    assert_not_contains "$output" "not repairing" \
+        "An ordinary repo must not be refused over its git dir's spelling"
+    assert_equals "true" "$(get_ignorecase_at "$ws/app")" \
+        "An ordinary depth-1 repo must be repaired when git spells its git dir differently"
+}
+
+# ============================================================================
 # Run all tests
 # ============================================================================
 
@@ -566,6 +645,8 @@ run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system
 run_test_with_setup test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
 run_test_with_setup test_project_root_relative_still_scanned "Relative PROJECT_ROOT still scanned"
 run_test_with_setup test_project_root_relative_repairs_worktree "Relative PROJECT_ROOT still repairs its linked worktrees"
+run_test_with_setup test_respelled_git_dir_still_written_in_single_scope "Second spelling of a pinned git dir is still written (single scope)"
+run_test_with_setup test_respelled_git_dir_still_trusted_at_depth_1 "Second spelling of a depth-1 git dir is still trusted"
 
 # Generate test report
 generate_report
