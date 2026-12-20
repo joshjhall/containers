@@ -388,6 +388,16 @@ test_cache_non_regular_rejected() {
             _ "$m" "$fifo" 2>&1 | command tr -d '\n')" \
         "Mutant (no -f guard) is caught: FIFO sourced"
     wait "$writer" 2>/dev/null || true
+    # Same mutant through load, whose sourcing happens inside a process
+    # substitution (a different blocking site, also timeout-bounded).
+    command timeout 10 bash -c 'printf "export GIT_USER_NAME=from-fifo\n" >"$1"' _ "$fifo" &
+    writer=$!
+    assert_equals "from-fifo[rc=0]" \
+        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+            bash -c '. "$1"; op_secrets_cache_load "$2"; printf "%s\n[rc=%s]" "${GIT_USER_NAME-<unset>}" "$?"' \
+            _ "$m" "$fifo" 2>&1 | command tr -d '\n')" \
+        "Mutant (no -f guard) is caught: load sources the FIFO"
+    wait "$writer" 2>/dev/null || true
 }
 
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
