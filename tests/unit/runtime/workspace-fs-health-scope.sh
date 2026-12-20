@@ -130,6 +130,140 @@ test_named_non_repo_emits_no_empty_diagnostic() {
 }
 
 # ============================================================================
+# Relative PROJECT_ROOT in the cron snapshot (issue #1920)
+# ============================================================================
+# The boot run resolves `.` against its own cwd; the hourly cron leg starts from
+# a different one. The snapshot must therefore carry the absolute directory the
+# operator named, never the literal relative value.
+
+# Run the script from $1 with PROJECT_ROOT=$2 (relative). Returns stderr.
+run_fs_health_relative_root() {
+    (
+        cd "$1" || exit 1
+        export PROJECT_ROOT="$2"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        { bash "$FS_HEALTH_SCRIPT" >/dev/null; } 2>&1
+    )
+}
+
+# Read PROJECT_ROOT back out of the snapshot the way the cron leg does: by
+# sourcing it in a clean subshell, so the assertion sees the unescaped value.
+snapshot_project_root() {
+    (
+        unset PROJECT_ROOT
+        # shellcheck disable=SC1090
+        . "$FS_HEALTH_ENV_FILE"
+        command printf '%s' "${PROJECT_ROOT-<unset>}"
+    )
+}
+
+test_relative_project_root_is_persisted_absolute() {
+    run_fs_health_relative_root "$PROJECT_ROOT" "." >/dev/null
+
+    assert_file_exists "$FS_HEALTH_ENV_FILE" \
+        "A relative root that passed every gate still arms the cron leg"
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "The snapshot must hold the resolved absolute root, not '.' (issue #1920)"
+}
+
+test_relative_subdir_project_root_is_persisted_absolute() {
+    # A multi-component relative path, resolved from the PARENT of the repo —
+    # pins that resolution is against the run's cwd, not a basename guess.
+    run_fs_health_relative_root "$TEST_TEMP_DIR" "./project" >/dev/null
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A relative ./project root is persisted as its absolute path"
+}
+
+test_relative_root_under_symlinked_cwd_is_persisted_physical() {
+    # Both fixtures above are plain directories, so `pwd` and `pwd -P` agree
+    # there. Enter through a symlink so the two differ: the persisted value must
+    # be the physical path, which is what the denylist also compared.
+    local link="$TEST_TEMP_DIR/cwd-link"
+    command ln -s "$PROJECT_ROOT" "$link"
+    run_fs_health_relative_root "$link" "." >/dev/null
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A relative root reached through a symlinked cwd is persisted physically"
+}
+
+test_relative_root_ignores_inherited_cdpath() {
+    # With CDPATH set, bash's `cd project` searches CDPATH and prints the match,
+    # so resolution could land on a decoy instead of the cwd-relative repo the
+    # .git gate tested — or capture a two-line value.
+    make_repo "$TEST_TEMP_DIR/decoy/project"
+    (
+        cd "$TEST_TEMP_DIR" || exit 1
+        export CDPATH="$TEST_TEMP_DIR/decoy"
+        export PROJECT_ROOT="project"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    )
+
+    local expected
+    expected=$(cd "$PROJECT_ROOT" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "An inherited CDPATH must not redirect the persisted root to a decoy"
+}
+
+test_dash_leading_relative_root_is_persisted_absolute() {
+    # A bare `-repo` is a legal relative directory name, but without `cd --`
+    # bash parses it as an option and the resolution fails (the run then bails
+    # out and clears the snapshot). Pins the `--` on the snapshot resolver.
+    make_repo "$TEST_TEMP_DIR/-repo"
+    run_fs_health_relative_root "$TEST_TEMP_DIR" "-repo" >/dev/null
+
+    local expected
+    expected=$(cd -- "$TEST_TEMP_DIR/-repo" && pwd -P)
+    assert_equals "$expected" "$(snapshot_project_root)" \
+        "A dash-leading relative root is resolved, not parsed as a cd option"
+}
+
+test_relative_root_resolving_to_system_dir_is_refused() {
+    # The issue's threat model from the other side: a relative root is vetted
+    # by the denylist against the directory it names FROM THIS cwd. `.` run
+    # from a system tree must be refused and must clear a stale snapshot, never
+    # rewrite it. The existing denylist tests only pass absolute values.
+    local dir output
+    for dir in /home /; do
+        command mkdir -p "$(command dirname "$FS_HEALTH_ENV_FILE")"
+        command echo "PROJECT_ROOT='/stale'" >"$FS_HEALTH_ENV_FILE"
+
+        output=$(run_fs_health_relative_root "$dir" ".")
+
+        assert_contains "$output" "refusing to scan PROJECT_ROOT='.'" \
+            "A relative root naming $dir is refused by the denylist"
+        assert_file_not_exists "$FS_HEALTH_ENV_FILE" \
+            "Refusing a relative root naming $dir clears the stale snapshot"
+    done
+}
+
+test_absolute_project_root_is_persisted_verbatim() {
+    # Absolute roots are NOT pwd -P'd: a symlinked mount must keep following
+    # its link on the hourly leg. Route the root through a symlink so a
+    # resolve-everything regression changes the stored value.
+    local link="$TEST_TEMP_DIR/project-link"
+    command ln -s "$PROJECT_ROOT" "$link"
+    (
+        export PROJECT_ROOT="$link"
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        bash "$FS_HEALTH_SCRIPT" >/dev/null 2>&1
+    )
+
+    assert_equals "$link" "$(snapshot_project_root)" \
+        "An absolute PROJECT_ROOT is persisted exactly as the operator spelled it"
+}
+
+# ============================================================================
 # Run all tests
 # ============================================================================
 
@@ -138,6 +272,14 @@ run_test_with_setup test_exported_empty_project_root_is_reported "Exported-but-e
 run_test_with_setup test_exported_empty_project_root_exits_zero "Exported-but-empty PROJECT_ROOT still exits 0 (#917)"
 run_test_with_setup test_unset_project_root_emits_no_empty_diagnostic "Unset PROJECT_ROOT does not trip the empty diagnostic (#917)"
 run_test_with_setup test_named_non_repo_emits_no_empty_diagnostic "Named non-repo root does not trip the empty diagnostic (#917)"
+
+run_test_with_setup test_relative_project_root_is_persisted_absolute "Relative PROJECT_ROOT='.' is persisted absolute (#1920)"
+run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
+run_test_with_setup test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
+run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
+run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
+run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
+run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
 
 # Generate test report
 generate_report

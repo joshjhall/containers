@@ -166,6 +166,14 @@ fi
 # Configuration
 # ============================================================================
 
+# Every path this script vets or persists is resolved with `cd "$x" && pwd -P`.
+# An inherited CDPATH makes bash's `cd` search it for a bare relative name (and
+# print the match to stdout), so the denylist, the snapshot and the scan could
+# each resolve `project` to a different directory than the cwd-relative one the
+# .git gate tested (issue #1920 review). Cleared once here so no call site can
+# forget it.
+unset CDPATH
+
 # Scope resolution (issue #828).
 #
 # The DISTINCTION is whether PROJECT_ROOT was supplied, not what it contains —
@@ -247,7 +255,7 @@ esac
 fs_health_root_is_scannable() {
     local name="$1" value="$2" resolved candidate
 
-    resolved=$(cd "$value" 2>/dev/null && pwd -P) || resolved=""
+    resolved=$(cd -- "$value" 2>/dev/null && pwd -P) || resolved=""
     # Collapse repeated leading slashes before comparing. `pwd -P` does NOT do
     # this for the two-slash case: POSIX explicitly permits an implementation to
     # treat a leading `//` as distinct, and this one does — measured, `cd // &&
@@ -1356,6 +1364,34 @@ if [ "$FS_HEALTH_SCOPE" = "single" ]; then
         remove_env_snapshot
         exit 0
     fi
+
+    # Persist a RELATIVE root as the absolute directory it named (issue #1920).
+    # This run resolved `.` against its own cwd, but the hourly cron leg starts
+    # somewhere else (typically $HOME), so a literal `.` in the snapshot would
+    # point it at a directory nobody named and the denylist never vetted — a
+    # dotfiles repo at $HOME would pass and have core.ignorecase rewritten.
+    # Resolved here, AFTER the denylist and .git gates, so only a root this run
+    # validated is ever persisted. An absolute root is kept verbatim: it already
+    # means the same thing from every cwd, and resolving it would freeze a
+    # symlinked mount to whatever it pointed at during this boot.
+    case "$PROJECT_ROOT" in
+        /*) ;;
+        *)
+            # The .git test above already needed search permission on this
+            # directory, so the cd only fails if the root vanished or changed
+            # in between — a race no fixture can stage reliably, which is why
+            # this branch has no test yet (tracked in #1948, along with `cd --`
+            # for the remaining call sites). The scan could not enter the root
+            # either. Bail out like the other single-scope gates, clearing the
+            # snapshot rather than arming the hourly leg with the relative value.
+            if ! SNAPSHOT_PROJECT_ROOT=$(cd -- "$PROJECT_ROOT" 2>/dev/null && pwd -P) ||
+                [ -z "$SNAPSHOT_PROJECT_ROOT" ]; then
+                command echo "$LOG_PREFIX cannot resolve PROJECT_ROOT='$PROJECT_ROOT' to an absolute path — nothing to inspect" >&2
+                remove_env_snapshot
+                exit 0
+            fi
+            ;;
+    esac
 
     # No git dir passed: single scope has no discovery gate (the operator named
     # the root), so scan_root pins it itself.
