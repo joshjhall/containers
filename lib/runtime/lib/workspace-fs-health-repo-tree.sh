@@ -45,7 +45,13 @@
 #
 # --work-tree pins the other half: with --git-dir alone git would take the
 # work tree from core.worktree in that git dir's config, a value the shared
-# mount can also write.
+# mount can also write. It is spelled `.`, not "$root": git resolves a relative
+# --work-tree against the directory -C already moved into, so a relative root
+# (a relative PROJECT_ROOT, and every submodule root beneath it) would name
+# <root>/<root>. Measured: `config` and `ls-files` tolerate that, but
+# `rev-parse --show-toplevel` answers the nonexistent path, and
+# repair_linked_worktrees then skipped every linked worktree without a word.
+# The pinned git dir needs no such care — it is always absolute.
 #
 # RESIDUAL, ACCEPTED. A path is all the git CLI can be given, so this cannot
 # pin an inode: replacing the pinned git dir DIRECTORY itself (rename it, put a
@@ -66,7 +72,7 @@
 fs_git() {
     local root="$1" git_dir="$2"
     shift 2
-    "$FS_HEALTH_GIT" -C "$root" --git-dir="$git_dir" --work-tree="$root" "$@"
+    "$FS_HEALTH_GIT" -C "$root" --git-dir="$git_dir" --work-tree=. "$@"
 }
 
 # Resolve a root's git dir once, physically. Echoes it; non-zero when git will
