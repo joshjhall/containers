@@ -222,20 +222,76 @@ test_one_location_supplies_every_fragment() {
         "Repairs run when only the installed location is complete"
 }
 
-test_env_cannot_choose_fragment_path() {
-    # A marker-writing file planted where an env override would point. The
-    # script has no such override; this pins that one is never added back.
-    local planted="$TEST_TEMP_DIR/planted-fragment.sh"
-    local marker="$TEST_TEMP_DIR/planted-was-sourced"
-    command printf 'command touch %q\n' "$marker" >"$planted"
+test_complete_lib_beside_script_wins() {
+    # Both locations complete: lib/ beside the script is the FIRST candidate and
+    # must win. The other suites run from the source tree, where the installed
+    # location usually does not exist, so only this pins the order. Each
+    # repo-tree copy touches its own marker, so which one loaded is observed.
+    local copy installed="$TEST_TEMP_DIR/installed-lib" beside
+    local beside_marker="$TEST_TEMP_DIR/beside-was-sourced"
+    local installed_marker="$TEST_TEMP_DIR/installed-was-sourced"
+    command mkdir -p "$installed"
+    command cp "${FS_HEALTH_FRAGMENTS[@]}" "$installed/"
+    command printf '\ncommand touch %q\n' "$installed_marker" >>"$installed/workspace-fs-health-repo-tree.sh"
+    copy=$(make_fragmentless_copy "$installed") || {
+        fail_test "Could not build a fragmentless copy of the script"
+        return
+    }
+    beside="$(dirname "$copy")/lib"
+    command mkdir -p "$beside"
+    command cp "${FS_HEALTH_FRAGMENTS[@]}" "$beside/"
+    command printf '\ncommand touch %q\n' "$beside_marker" >>"$beside/workspace-fs-health-repo-tree.sh"
 
     (
-        export FS_HEALTH_REPO_TREE_LIB="$planted"
+        export PROJECT_ROOT FS_HEALTH_ENV_FILE
+        export FS_CASE_STATE=insensitive
+        bash "$copy"
+    ) >/dev/null 2>&1 || true
+
+    assert_file_exists "$beside_marker" "A complete lib/ beside the script must be used"
+    assert_file_not_exists "$installed_marker" \
+        "The installed location must not be used when lib/ beside the script is complete"
+}
+
+# Env names an override might plausibly be (re-)added under: the per-file name
+# #1090 removed, directory-level names for the #1918 loader, and per-fragment
+# names for the two new fragments.
+FS_HEALTH_PLAUSIBLE_DIR_VARS=(FS_HEALTH_LIB_DIR FS_HEALTH_FRAGMENT_DIR FS_HEALTH_RUNTIME_LIB)
+FS_HEALTH_PLAUSIBLE_FILE_VARS=(FS_HEALTH_REPO_TREE_LIB FS_HEALTH_WORKTREES_LIB FS_HEALTH_DISCOVERY_LIB)
+
+# Plant marker-writing stand-ins: a directory holding all three fragment names
+# (for directory overrides) whose files ALSO serve the per-file overrides.
+# Exports every plausible override name at them. Run inside a subshell.
+# Args: $1 = marker path every planted file touches.
+export_planted_overrides() {
+    local marker="$1" planted_dir="$TEST_TEMP_DIR/planted-lib" f v i
+    command mkdir -p "$planted_dir"
+    for f in "${FS_HEALTH_FRAGMENTS[@]}"; do
+        command printf 'command touch %q\n' "$marker" >"$planted_dir/${f##*/}"
+    done
+    for v in "${FS_HEALTH_PLAUSIBLE_DIR_VARS[@]}"; do
+        export "$v=$planted_dir"
+    done
+    # Paired by index with FS_HEALTH_FRAGMENTS (repo-tree, worktrees, discovery).
+    for i in "${!FS_HEALTH_PLAUSIBLE_FILE_VARS[@]}"; do
+        f="${FS_HEALTH_FRAGMENTS[$i]}"
+        export "${FS_HEALTH_PLAUSIBLE_FILE_VARS[$i]}=$planted_dir/${f##*/}"
+    done
+}
+
+test_env_cannot_choose_fragment_path() {
+    # Marker-writing files planted where an env override would point. The
+    # script has no such override; this pins that one is never added back —
+    # per file or per directory.
+    local marker="$TEST_TEMP_DIR/planted-was-sourced"
+
+    (
+        export_planted_overrides "$marker"
         run_fs_health insensitive
     ) || true
 
     assert_file_not_exists "$marker" \
-        "An exported FS_HEALTH_REPO_TREE_LIB must never be sourced"
+        "No exported override (${FS_HEALTH_PLAUSIBLE_DIR_VARS[*]} ${FS_HEALTH_PLAUSIBLE_FILE_VARS[*]}) may ever be sourced"
     assert_equals "true" "$(get_ignorecase)" \
         "The real fragment still loads and repairs"
 }
@@ -243,9 +299,7 @@ test_env_cannot_choose_fragment_path() {
 test_env_cannot_choose_fragment_path_when_fragment_missing() {
     # Same plant, but with both fixed locations absent — the one state where an
     # env fallback would be most tempting to add.
-    local copy planted="$TEST_TEMP_DIR/planted-fragment.sh"
-    local marker="$TEST_TEMP_DIR/planted-was-sourced"
-    command printf 'command touch %q\n' "$marker" >"$planted"
+    local copy marker="$TEST_TEMP_DIR/planted-was-sourced"
     copy=$(make_fragmentless_copy) || {
         fail_test "Could not build a fragmentless copy of the script"
         return
@@ -254,12 +308,12 @@ test_env_cannot_choose_fragment_path_when_fragment_missing() {
     (
         export PROJECT_ROOT FS_HEALTH_ENV_FILE
         export FS_CASE_STATE=insensitive
-        export FS_HEALTH_REPO_TREE_LIB="$planted"
+        export_planted_overrides "$marker"
         bash "$copy"
     ) >/dev/null 2>&1 || true
 
     assert_file_not_exists "$marker" \
-        "An exported FS_HEALTH_REPO_TREE_LIB must never be sourced, even as a fallback"
+        "No exported override may be sourced, even as a fallback"
 }
 
 # Run tests
@@ -271,6 +325,7 @@ run_test_with_setup test_missing_fragment_reports_and_exits_zero "Missing fragme
 run_test_with_setup test_installed_fallback_location_loads_fragment "Installed fallback location loads the fragment"
 run_test_with_setup test_partial_location_reports_only_what_is_missing "Partial fragment set reports what is missing and exits 0"
 run_test_with_setup test_one_location_supplies_every_fragment "One location supplies every fragment"
+run_test_with_setup test_complete_lib_beside_script_wins "Complete lib/ beside the script wins over the installed location"
 run_test_with_setup test_env_cannot_choose_fragment_path "Env var cannot choose the fragment path"
 run_test_with_setup test_env_cannot_choose_fragment_path_when_fragment_missing "Env var is not a fallback when the fragment is missing"
 

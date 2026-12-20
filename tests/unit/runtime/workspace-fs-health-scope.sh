@@ -319,11 +319,18 @@ test_every_cd_in_fs_health_ends_options() {
     # would let an option-led `cd -P "$x"` through, which still parses a
     # dash-leading operand as an option. Deleting first also catches a
     # line-continued `cd \` and a second bare cd on a line that has one `cd --`.
-    local lib_dir f bare
+    #
+    # The fragments are GLOBBED, not listed, so a fragment split out later is
+    # scanned without anyone remembering to add it here; the count floor keeps
+    # an empty or shrunken match from passing on unscanned code.
+    local lib_dir f bare fragments
     lib_dir="$(command dirname "$FS_HEALTH_SCRIPT")"
-    for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh" \
-        "$lib_dir/lib/workspace-fs-health-worktrees.sh" \
-        "$lib_dir/lib/workspace-fs-health-discovery.sh"; do
+    fragments=("$lib_dir"/lib/workspace-fs-health-*.sh)
+    if [ "${#fragments[@]}" -lt 3 ] || [ ! -f "${fragments[0]}" ]; then
+        fail_test "expected >= 3 fs-health fragments under $lib_dir/lib, found: ${fragments[*]}"
+        return
+    fi
+    for f in "$FS_HEALTH_SCRIPT" "${fragments[@]}"; do
         assert_file_exists "$f" "fs-health source to scan for bare cd: $f"
         bare=$(/usr/bin/grep -nvE '^[[:space:]]*#' "$f" |
             /usr/bin/sed -E 's/(^|[^[:alnum:]_-])cd[[:space:]]+--([[:space:]]|$)/\1\2/g' |
