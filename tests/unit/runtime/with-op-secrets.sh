@@ -454,6 +454,16 @@ test_cache_closed_stderr_resolves() {
     assert_equals "Cached User[rc=0]" \
         "$(_lib '{ op_secrets_cache_load "$CACHE"; } 2>&-; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
         "load: resolves with the caller's stderr closed"
+    # Mutant: make get's probe depend on the caller's fd 2 (the cycle-3
+    # regression shape: an 8>&2 dup fails when fd 2 is closed).
+    local m="$TEST_TEMP_DIR/lib-probe-needs-fd2.sh" err
+    err=$(_mutant "$m" 's/^    { :; } 2>\/dev\/null 9<"\$_cache" || return 1$/    { :; } 8>\&2 2>\/dev\/null 9<"$_cache" || return 1/' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "[rc=1]" \
+        "$(LIB_SRC="$m" _lib 'op_secrets_cache_get KAGI_API_KEY "$CACHE" 2>&-' | command tr -d '\n')" \
+        "Mutant (probe needs fd 2) is caught: get fails with stderr closed"
 }
 
 # Check-then-source (#1943): a swap of the path AFTER every check passed must
@@ -600,7 +610,7 @@ run_test_with_setup test_cache_fd_non_regular_rejected "Post-open -f refuses a n
 run_test_with_setup test_cache_unreadable_silent "Unreadable cache refused silently (mutation-checked)"
 run_test_with_setup test_cache_body_stderr_preserved "Silenced open keeps the body's stderr (mutation-checked)"
 run_test_with_setup test_cache_load_lost_race_set_e "Lost open race silent; load never trips set -e (mutation-checked)"
-run_test_with_setup test_cache_closed_stderr_resolves "Readers resolve with the caller's stderr closed"
+run_test_with_setup test_cache_closed_stderr_resolves "Readers resolve with the caller's stderr closed (mutation-checked)"
 run_test_with_setup test_cache_swap_after_check_not_sourced "Path swap after the checks is not sourced (mutation-checked)"
 run_test_with_setup test_cache_mode_rejected "Non-0600 cache rejected (mutation-checked)"
 run_test_with_setup test_cache_non_regular_rejected "Non-regular (FIFO) cache rejected (mutation-checked)"
