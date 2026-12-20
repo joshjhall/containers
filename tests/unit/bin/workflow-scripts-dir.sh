@@ -411,6 +411,14 @@ guarded_privileged_rm() {
     "${as_root[@]}" /usr/bin/rm -rf -- "$path"
 }
 
+# Print `uid:gid` of the `nobody` account — a non-root user distinct from the
+# invoking one — or return 1 when there is none (callers then skip).
+foreign_owner() {
+    /usr/bin/id nobody >/dev/null 2>&1 || return 1
+    [ "$(/usr/bin/id -u nobody)" != "$(/usr/bin/id -u)" ] || return 1
+    command printf '%s:%s\n' "$(/usr/bin/id -u nobody)" "$(/usr/bin/id -g nobody)"
+}
+
 # Create a scripts dir under the scratch base owned by $1 with mode $2; prints
 # the fixture root (the thing to hand to guarded_privileged_rm).
 make_owned_scripts_dir() {
@@ -476,9 +484,7 @@ test_other_user_owned_dir_refused() {
         return 0
     fi
     local other
-    if /usr/bin/id nobody >/dev/null 2>&1 && [ "$(/usr/bin/id -u nobody)" != "$(/usr/bin/id -u)" ]; then
-        other="$(/usr/bin/id -u nobody):$(/usr/bin/id -g nobody)"
-    else
+    if ! other="$(foreign_owner)"; then
         skip_test "no 'nobody' account distinct from the invoking user"
         teardown
         return 0
@@ -504,9 +510,7 @@ test_other_user_owned_entry_refused() {
         return 0
     fi
     local other
-    if /usr/bin/id nobody >/dev/null 2>&1 && [ "$(/usr/bin/id -u nobody)" != "$(/usr/bin/id -u)" ]; then
-        other="$(/usr/bin/id -u nobody):$(/usr/bin/id -g nobody)"
-    else
+    if ! other="$(foreign_owner)"; then
         skip_test "no 'nobody' account distinct from the invoking user"
         teardown
         return 0
@@ -522,6 +526,61 @@ test_other_user_owned_entry_refused() {
     err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$fixture/scripts" 2>&1 >/dev/null || true)"
     assert_contains "$err" "refusing $fixture/scripts" "stderr names the dir refused for its foreign-owned entry"
     guarded_privileged_rm "$fixture"
+    teardown
+}
+
+# The owner rule reaches every entry the `find -L` scan does, not just a depth-1
+# file (#1049): a foreign-owned nested file, subdirectory, and in-tree symlink
+# target are each refused. Every entry stays 0644/0755, so only ownership can
+# refuse, and each fixture is first proven trusted so the chown is the sole
+# cause. The link target is in-tree on purpose: an out-of-tree link is refused
+# by the escape check (#1045) whoever owns it, so it can't isolate this rule.
+test_other_user_owned_nested_entries_refused() {
+    setup
+    if ! have_root; then
+        skip_test "needs a root runner or passwordless sudo to create another user's entries"
+        teardown
+        return 0
+    fi
+    local other
+    if ! other="$(foreign_owner)"; then
+        skip_test "no 'nobody' account distinct from the invoking user"
+        teardown
+        return 0
+    fi
+    local kind fixture d chown_target got rc err
+    for kind in "nested file" "subdirectory" "symlink target"; do
+        command mkdir -p "$TEST_SCRATCH_BASE"
+        fixture="$(command mktemp -d "$TEST_SCRATCH_BASE/wsd-nested.XXXXXX")"
+        command chmod 0755 "$fixture"
+        d="$fixture/scripts"
+        make_scripts_dir "$d"
+        command mkdir -p "$d/lib/inner"
+        command chmod 0755 "$d/lib" "$d/lib/inner"
+        command touch "$d/lib/helper.sh"
+        command chmod 0644 "$d/lib/helper.sh"
+        # Every chowned entry sits at depth 2, so a rule that only checked
+        # owners at depth 1 (or without -L) would let all three through.
+        case "$kind" in
+            "nested file") chown_target="$d/lib/helper.sh" ;;
+            "subdirectory") chown_target="$d/lib/inner" ;;
+            "symlink target")
+                # The link is ours; only what it resolves to is foreign-owned.
+                command ln -s lib/helper.sh "$d/helper-link.sh"
+                chown_target="$d/lib/helper.sh"
+                ;;
+        esac
+        got="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d")"
+        assert_equals "$d" "$got" "the $kind fixture is trusted before the chown"
+        # No -R and no -h: the chown touches exactly one entry, never a link.
+        "${as_root[@]}" /usr/bin/chown "$other" "$chown_target"
+        rc=0
+        run_resolver "WORKFLOW_SCRIPTS_DIR=$d" >/dev/null 2>&1 || rc=$?
+        assert_not_equals "0" "$rc" "a foreign-owned $kind is refused"
+        err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$d" 2>&1 >/dev/null || true)"
+        assert_contains "$err" "refusing $d" "stderr names the dir refused for its foreign-owned $kind"
+        guarded_privileged_rm "$fixture"
+    done
     teardown
 }
 
@@ -1013,6 +1072,7 @@ run_test test_root_owned_dir_accepted
 run_test test_root_owned_writable_refused
 run_test test_other_user_owned_dir_refused
 run_test test_other_user_owned_entry_refused
+run_test test_other_user_owned_nested_entries_refused
 run_test test_guarded_privileged_rm_refuses_outside_scratch
 run_test test_not_found
 
