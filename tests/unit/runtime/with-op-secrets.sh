@@ -758,6 +758,41 @@ test_cache_refusal_diagnostic() {
         "with-op-secrets: an older lib without check still resolves, silently"
     command chmod 644 "$CACHE_FILE"
 
+    # Interactive load reports from each of its three refusal sites: the
+    # pre-open path check (symlink), the probe open (unreadable) and the
+    # post-open trust check (mode, above). Each site is mutation-checked.
+    local ilink="$TEST_TEMP_DIR/cache-ilink" iload
+    command ln -s "$CACHE_FILE" "$ilink"
+    iload="op_secrets_cache_load '$ilink'"
+    assert_contains "$(_ilib "$iload")" "refusing $ilink: is a symlink" "interactive load: symlink (pre-open) reported"
+    local mi1="$TEST_TEMP_DIR/lib-load-openable-quiet.sh"
+    err=$(_mutant "$mi1" '/^op_secrets_cache_load() {$/,/^}$/{/_op_secrets_cache_openable "\$_cache" || {$/{n;d}}' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$mi1" _ilib "$iload")" "refusing" \
+        "Mutant (no report at load's pre-open site) is caught"
+    if [ "$(id -u)" != 0 ]; then
+        command chmod 000 "$CACHE_FILE"
+        assert_contains "$(_ilib 'op_secrets_cache_load "$CACHE"')" "is not readable" \
+            "interactive load: unreadable (probe) reported"
+        local mi2="$TEST_TEMP_DIR/lib-load-probe-quiet.sh"
+        err=$(_mutant "$mi2" '/# silent probe, as in get$/{n;n;d}' "$LIB_SRC") || {
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
+        assert_not_contains "$(LIB_SRC="$mi2" _ilib 'op_secrets_cache_load "$CACHE"')" "refusing" \
+            "Mutant (no report at load's probe site) is caught"
+        command chmod 644 "$CACHE_FILE"
+    fi
+    local mi3="$TEST_TEMP_DIR/lib-load-trusted-quiet.sh"
+    err=$(_mutant "$mi3" '/^_op_secrets_cache_load_open() {$/,/^}$/{/_op_secrets_cache_trusted "\$_cache" || {$/{n;d}}' "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_not_contains "$(LIB_SRC="$mi3" _ilib 'op_secrets_cache_load "$CACHE"')" "refusing" \
+        "Mutant (no report at load's trust site) is caught"
+
     # Mutants: a silenced reporter, and a reporter without the once-guard.
     local m="$TEST_TEMP_DIR/lib-silent-refusal.sh" mo="$TEST_TEMP_DIR/lib-refusal-every-time.sh"
     err=$(_mutant "$m" '/^    _OP_SECRETS_CACHE_WARNED=1$/a\    return 0' "$LIB_SRC") || {
