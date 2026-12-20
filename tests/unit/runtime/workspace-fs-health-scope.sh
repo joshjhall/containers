@@ -263,6 +263,73 @@ test_absolute_project_root_is_persisted_verbatim() {
         "An absolute PROJECT_ROOT is persisted exactly as the operator spelled it"
 }
 
+test_unresolvable_relative_root_bails_out_and_clears_snapshot() {
+    # The bail-out after the .git gate (issue #1948). The gate and `cd` need
+    # the same search permission, so on a real filesystem the branch is reached
+    # only by a race. Drive it deterministically with an exported `cd` function
+    # that refuses this one root: an exported function reaches the script's own
+    # bash, where a PATH stub would not (/etc/bash_env rebuilds PATH —
+    # .claude/memory/bash-env-breaks-path-stubs.md), and functions shadow the
+    # builtin. The denylist resolver then sees "" and falls back to the literal
+    # `.`, which it allows, and `[ -e ./.git ]` never calls cd — so the snapshot
+    # resolution is the first thing the refusal stops.
+    command mkdir -p "$(command dirname "$FS_HEALTH_ENV_FILE")"
+    command echo "PROJECT_ROOT='/stale'" >"$FS_HEALTH_ENV_FILE"
+
+    local output rc=0
+    output=$(
+        cd "$PROJECT_ROOT" || exit 1
+        cd() {
+            if [ "${!#}" = "." ]; then
+                return 1
+            fi
+            builtin cd "$@"
+        }
+        export -f cd
+        export PROJECT_ROOT="."
+        # insensitive, so a scan that wrongly ran past the bail-out would write
+        # core.ignorecase=true and fail the last assertion below — under
+        # sensitive the ignorecase check returns early and that assertion
+        # could never fire.
+        export FS_CASE_STATE=insensitive
+        export FS_HEALTH_ENV_FILE
+        { bash "$FS_HEALTH_SCRIPT" >/dev/null; } 2>&1
+    ) || rc=$?
+
+    assert_equals "0" "$rc" \
+        "An unresolvable relative root must not fail container startup"
+    assert_contains "$output" "cannot resolve PROJECT_ROOT='.' to an absolute path" \
+        "The bail-out names the root it could not resolve"
+    assert_file_not_exists "$FS_HEALTH_ENV_FILE" \
+        "The bail-out clears a stale snapshot instead of arming the cron leg (#1920)"
+    assert_equals "unset" "$(get_ignorecase)" \
+        "Nothing is scanned or repaired after the bail-out"
+}
+
+test_every_cd_in_fs_health_ends_options() {
+    # Static guard for the `cd --` hardening (issue #1948). Most resolve sites
+    # take absolute paths from git or from "$WORKSPACE_ROOT/<name>", so no
+    # fixture can feed them a dash-leading value and a dropped `--` there would
+    # pass every behavioral test. The fragment is included because the same
+    # relative PROJECT_ROOT flows into its resolvers.
+    #
+    # Every `cd -- ` is deleted from each non-comment line, and any `cd` token
+    # still left is a failure. Matching "cd not followed by a dash" instead
+    # would let an option-led `cd -P "$x"` through, which still parses a
+    # dash-leading operand as an option. Deleting first also catches a
+    # line-continued `cd \` and a second bare cd on a line that has one `cd --`.
+    local lib_dir f bare
+    lib_dir="$(command dirname "$FS_HEALTH_SCRIPT")"
+    for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh"; do
+        assert_file_exists "$f" "fs-health source to scan for bare cd: $f"
+        bare=$(/usr/bin/grep -nvE '^[[:space:]]*#' "$f" |
+            /usr/bin/sed -E 's/(^|[^[:alnum:]_-])cd[[:space:]]+--([[:space:]]|$)/\1\2/g' |
+            /usr/bin/grep -E '(^|[^[:alnum:]_-])cd([[:space:]]|$)' || true)
+        assert_equals "" "$bare" \
+            "Every cd in ${f##*/} must end option parsing with -- (issue #1948)"
+    done
+}
+
 # ============================================================================
 # Run all tests
 # ============================================================================
@@ -280,6 +347,8 @@ run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root i
 run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
 run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
+run_test_with_setup test_unresolvable_relative_root_bails_out_and_clears_snapshot "Unresolvable relative root bails out and clears the snapshot (#1948)"
+run_test_with_setup test_every_cd_in_fs_health_ends_options "Every cd in fs-health ends option parsing with -- (#1948)"
 
 # Generate test report
 generate_report
