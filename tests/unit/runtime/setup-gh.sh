@@ -652,6 +652,7 @@ run_test_with_setup test_stored_token_takes_skip_path "#1893: stored token + def
 run_test_with_setup test_legacy_snippet_helper_absent_is_noop "#1721: rc-snippet helper absent degrades to a no-op"
 run_test_with_setup test_legacy_snippet_uses_shared_helper "#1721: migration runs through the shared rc-snippet helper"
 run_test_with_setup test_legacy_snippet_copy_back_failure_warns "#1721: failed copy-back warns with the kept copy and a restore command"
+run_test_with_setup test_copy_back_failure_skips_v2_removal "#1929: gh copy-back failure skips the v2 removal; kept copy intact"
 run_test_with_setup test_legacy_snippet_override_ignored_without_test_mode "#1749: RC_SNIPPET_LIB ignored outside TEST_MODE"
 run_test_with_setup test_legacy_snippet_older_helper_without_report_is_noop "#1752: older helper without the report function is a no-op"
 run_test_with_setup test_legacy_snippet_report_uses_matching_loggers "#1752: removal goes to _info, copy-back failure to _warn"

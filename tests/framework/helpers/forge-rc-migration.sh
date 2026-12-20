@@ -247,6 +247,57 @@ STUB
     command chmod +x "$TEST_TEMP_DIR/catstub/cat"
 }
 
+# Install a cat stub whose FIRST copy-back of a .bashrc.XXXXXX temp file
+# writes the full content but still exits 1 (a write error after the data
+# landed); later copy-backs succeed. Unlike plain truncation, the rc then
+# still holds every remaining block, so a follow-on removal would really run.
+_install_first_copy_back_fails_after_write_cat() {
+    command mkdir -p "$TEST_TEMP_DIR/catstub"
+    command cat >"$TEST_TEMP_DIR/catstub/cat" <<STUB
+#!/bin/sh
+marker="$TEST_TEMP_DIR/copy-back.failed"
+STUB
+    command cat >>"$TEST_TEMP_DIR/catstub/cat" <<'STUB'
+case "$1" in
+    *.bashrc.??????)
+        if [ ! -e "$marker" ]; then
+            : >"$marker"
+            /bin/cat "$@"
+            exit 1
+        fi ;;
+esac
+exec /bin/cat "$@"
+STUB
+    command chmod +x "$TEST_TEMP_DIR/catstub/cat"
+}
+
+# #1929: a copy-back failure on the pre-#1711 block stops the migration — the
+# v2 removal must not run against the partly written rc, or the kept copy the
+# operator restores would still hold the v2 export block.
+test_copy_back_failure_skips_v2_removal() {
+    _frc_write_legacy_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/legacy.rc"
+    _frc_write_v2_rc
+    command mv "$TEST_HOME/.bashrc" "$TEST_TEMP_DIR/v2.rc"
+    command cat "$TEST_TEMP_DIR/legacy.rc" "$TEST_TEMP_DIR/v2.rc" >"$TEST_HOME/.bashrc"
+    _install_first_copy_back_fails_after_write_cat
+    local rc=0 output kept
+    output=$(_run_setup_authed PATH="$TEST_TEMP_DIR/catstub:$TEST_TEMP_DIR/bin:$PATH" \
+        TEST_MODE=1 RC_SNIPPET_LIB="$PROJECT_ROOT/lib/runtime/lib/rc-snippet.sh") || rc=$?
+    assert_equals "0" "$rc" "setup-$FRC_CMD still exits 0 when the first copy-back fails"
+    assert_file_exists "$TEST_TEMP_DIR/copy-back.failed" "The failing copy-back actually fired"
+    assert_equals "1" "$(printf '%s\n' "$output" | command grep -c "could not rewrite")" \
+        "Exactly one copy-back failure is reported"
+    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
+        "The v2 removal is skipped after the copy-back failure"
+    assert_contains "$output" "[setup-$FRC_CMD] WARN: skipped the v2 (#1711) token snippet removal; re-run setup-$FRC_CMD after restoring $TEST_HOME/.bashrc" \
+        "The skipped v2 removal is warned about with a re-run hint"
+    kept=$(printf '%s\n' "$output" | command sed -n "s/.*saved at \(.*\.bashrc\.[^ ]*\) — restore.*/\1/p")
+    assert_file_exists "$kept" "The warning names a kept file that exists"
+    assert_file_contains "$kept" "^$FRC_HDR (v2" "The kept copy still holds the v2 block"
+    assert_file_not_contains "$kept" "$FRC_LEGACY_MATCH" "The kept copy has the pre-#1711 block removed"
+}
+
 # #1721: an older image without the shared helper must not fail the setup
 # script — the legacy block is simply left in place and v3 still appended.
 test_legacy_snippet_helper_absent_is_noop() {

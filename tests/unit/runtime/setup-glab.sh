@@ -679,7 +679,8 @@ FRC_CMD=glab
 FRC_TOKEN_VAR=GITLAB_TOKEN
 FRC_SCRIPT="$SETUP_GLAB_SCRIPT"
 FRC_STUB_TOKEN="fake-gitlab-stored-token-5555"
-FRC_HINT_CMD="glab config get token --host gitlab.com"
+# The hint is operator-facing text, not a command this suite runs.
+FRC_HINT_CMD="glab config get token --host gitlab.com | tr -d '[:space:]'" # enforce-command-prefix: off
 FRC_ENV_UNSET=GITLAB_HOST
 # The pre-#1711 header — the v2 header carries a suffix, so this is exact.
 FRC_LEGACY_MATCH='^# setup-glab: GITLAB_TOKEN$'
@@ -719,10 +720,24 @@ after
 RC
 }
 
+# #1929: the hint must name the real host — the shared hint test runs only
+# with GITLAB_HOST unset, so it cannot tell a hardcoded gitlab.com apart.
+test_hint_uses_non_default_host() {
+    local output want="--host gitlab.example.com | tr -d '[:space:]'" # enforce-command-prefix: off
+    output=$(_run_setup_authed GITLAB_HOST=gitlab.example.com) || true
+    assert_file_contains "$TEST_TEMP_DIR/glab.calls" "auth status --hostname gitlab.example.com" \
+        "The stub was asked about the non-default host"
+    assert_contains "$output" "$want" \
+        "The skip hint names the configured GITLAB_HOST"
+    assert_not_contains "$output" "--host gitlab.com " \
+        "The skip hint does not fall back to gitlab.com"
+}
+
 # shellcheck source=tests/framework/helpers/forge-rc-migration.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/forge-rc-migration.sh"
 
 run_test_with_setup test_provider_auth_does_not_export_token "#1711: provider-authenticated glab leaves GITLAB_TOKEN out of shells"
+run_test_with_setup test_hint_uses_non_default_host "#1929: glab skip hint names a non-default GITLAB_HOST"
 run_test_with_setup test_stored_token_not_exported_by_default "#1893: glab-stored token not exported by default; probe shell is token-free"
 run_test_with_setup test_force_export_without_stored_token "#1711: FORGE_TOKEN_EXPORT=true forces the glab export"
 run_test_with_setup test_legacy_snippet_migrated "#1711: pre-#1711 glab bashrc block migrated"
@@ -732,6 +747,7 @@ run_test_with_setup test_stored_token_takes_skip_path "#1893: stored token + def
 run_test_with_setup test_legacy_snippet_helper_absent_is_noop "#1721: rc-snippet helper absent degrades to a no-op"
 run_test_with_setup test_legacy_snippet_uses_shared_helper "#1721: glab migration runs through the shared rc-snippet helper"
 run_test_with_setup test_legacy_snippet_copy_back_failure_warns "#1721: failed copy-back warns with the kept copy and a restore command"
+run_test_with_setup test_copy_back_failure_skips_v2_removal "#1929: glab copy-back failure skips the v2 removal; kept copy intact"
 run_test_with_setup test_legacy_snippet_override_ignored_without_test_mode "#1749: RC_SNIPPET_LIB ignored outside TEST_MODE"
 run_test_with_setup test_legacy_snippet_older_helper_without_report_is_noop "#1752: older helper without the report function is a no-op"
 run_test_with_setup test_legacy_snippet_report_uses_matching_loggers "#1752: removal goes to _info, copy-back failure to _warn"

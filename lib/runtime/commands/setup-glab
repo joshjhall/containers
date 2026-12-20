@@ -89,7 +89,7 @@ main() {
         [ -n "${GITLAB_TOKEN:-}" ] && _have_token=true
         eval "$_xt"
         if [ "$_have_token" = false ] && ! _should_export_token; then
-            _skip "not exporting GITLAB_TOKEN into shells: glab reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITLAB_TOKEN=\"\$(glab config get token --host ${host})\" cmd)"
+            _skip "not exporting GITLAB_TOKEN into shells: glab reads its own config (set FORGE_TOKEN_EXPORT=true to opt in, or pass it to one command: GITLAB_TOKEN=\"\$(glab config get token --host ${host} | tr -d '[:space:]')\" cmd)"
         fi
         _persist_token
         return 0
@@ -221,6 +221,14 @@ _remove_legacy_snippet() {
     # An older helper without the report function degrades to a no-op too.
     declare -F rc_remove_block_report >/dev/null || return 0
     rc_remove_block_report "$1" "$_LEGACY_SNIPPET" "pre-#1711 token snippet" _info _warn
+    # A failed copy-back (status 2) leaves $1 partly written and the only
+    # complete copy at RC_REMOVE_BLOCK_KEPT (set on that status alone, #1929):
+    # a second removal would edit the partial file, so the kept copy — the one
+    # the operator restores — would still hold the v2 block. Stop here instead.
+    if [ -n "${RC_REMOVE_BLOCK_KEPT:-}" ]; then
+        _warn "skipped the v2 (#1711) token snippet removal; re-run setup-glab after restoring $1"
+        return 0
+    fi
     rc_remove_block_report "$1" "$_V2_SNIPPET" "v2 (#1711) token snippet" _info _warn
     return 0
 }
