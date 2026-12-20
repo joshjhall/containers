@@ -1159,6 +1159,17 @@ entry_git_dir_is_trusted() {
         return 1
     fi
 
+    # Make the pin physical ONCE, here, before anything compares or stores it
+    # (issue #1919): entry_resolved is `pwd -P` output, and git's realpath
+    # keeps whatever spelling the `.git` pointer was written in. Fails closed —
+    # a git dir that cannot be entered is not one this run will write through —
+    # and keeps #922's order: a swap landing after git ran resolves somewhere
+    # other than <entry>/.git and is refused below exactly as before.
+    if ! git_dir=$(fs_health_physical_git_dir "$git_dir"); then
+        command printf '%s %q: git dir cannot be entered — not repairing\n' "$LOG_PREFIX" "$entry" >&2
+        return 1
+    fi
+
     # Ordinary repo: the git dir is the entry's own .git.
     if [ "$git_dir" = "${entry_resolved}/.git" ]; then
         FS_HEALTH_TRUSTED_GIT_DIR="$git_dir"
@@ -1308,6 +1319,10 @@ discover_repos() {
         # the result to be exactly <workspace>/<name> refuses that swap no matter
         # when it lands — a symlink resolves somewhere else — and the RESOLVED
         # path is what the gate, the .git test and the repairs all use.
+        #
+        # Kept byte-for-byte on case-insensitive mounts too (issue #1919): on
+        # Docker Desktop's VirtioFS getcwd echoes the spelling the lookup used,
+        # which here is find's own readdir name, so a real directory matches.
         name="${entry##*/}"
         entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || continue
         if [ "$entry_resolved" != "${ws_resolved}/${name}" ]; then
