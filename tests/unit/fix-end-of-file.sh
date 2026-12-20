@@ -162,27 +162,104 @@ test_failed_rename_keeps_original() {
     assert_equals "ax" "$(content_of "$d/keep.txt")" \
         "a failed rename must leave the original untouched"
     assert_not_contains "$out" "Fixed:" "a failed rename must not report a fix"
+    assert_contains "$out" "fix-end-of-file: $d/keep.txt: command failed: command mv" \
+        "a failed rename must name the file and the failing command"
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
-# A symlink is replaced by the fixed file, never written through to its
-# target (the target may live outside the repo).
-test_symlink_target_untouched() {
-    local d rc=0 kind=regular
+# A symlink is skipped: the link stays a link and its target (which may live
+# outside the repo) is not written through (#1896).
+test_symlink_skipped() {
+    local d rc=0 out kind=regular
     d=$(new_dir symlink)
     printf 'a' >"$d/target.txt"
-    command chmod 640 "$d/target.txt"
     command ln -s target.txt "$d/link.txt"
-    bash "$HOOK" "$d/link.txt" >/dev/null 2>&1 || rc=$?
-    assert_equals "1" "$rc" "the link path must be reported as fixed"
+    out=$(bash "$HOOK" "$d/link.txt" 2>&1) || rc=$?
+    assert_equals "0" "$rc" "a symlink must be skipped, exit 0 (output: $out)"
+    assert_equals "" "$out" "a skipped symlink must produce no output"
+    [ -L "$d/link.txt" ] && kind=symlink
+    assert_equals "symlink" "$kind" "the link must stay a symlink"
+    assert_equals "target.txt" "$(command readlink "$d/link.txt")" \
+        "the link must still point at its target"
     assert_equals "ax" "$(content_of "$d/target.txt")" \
         "the symlink target must not be modified"
-    [ -L "$d/link.txt" ] && kind=symlink
-    assert_equals "regular" "$kind" "the link must be replaced, not written through"
-    assert_equals "$(printf 'a\nx')" "$(content_of "$d/link.txt")" \
-        "the replacement must hold the fixed content"
-    assert_equals "640" "$(mode_of "$d/link.txt")" \
-        "the replacement must take the target's mode, not the link's 0777"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# An unreadable file is an error naming the file, not a silent "binary"
+# skip (#1896). Root reads through 0000, so skip there.
+test_unreadable_file_is_an_error() {
+    if [ "$(command id -u)" = "0" ]; then
+        skip_test "root ignores 0000; unreadable behaviour is untestable"
+        return 0
+    fi
+    local d rc=0 out
+    d=$(new_dir unread)
+    printf 'a' >"$d/secret.txt"
+    command chmod 000 "$d/secret.txt"
+    out=$(bash "$HOOK" "$d/secret.txt" 2>&1) || rc=$?
+    command chmod 600 "$d/secret.txt"
+    assert_equals "2" "$rc" "an unreadable file must exit 2 (output: $out)"
+    assert_equals "fix-end-of-file: $d/secret.txt: cannot read file" "$out" \
+        "the error must name the unreadable file"
+    assert_equals "ax" "$(content_of "$d/secret.txt")" "the file must be untouched"
+}
+
+# The root-proof variant: grep reporting a read error (status 2) must not
+# be read as "binary" (status 1).
+test_grep_read_error_is_an_error() {
+    local d stub rc=0 out
+    d=$(new_dir grepq)
+    stub=$(new_dir grepq-stub)
+    printf '#!/bin/sh\nexit 2\n' >"$stub/grep"
+    command chmod +x "$stub/grep"
+    printf 'a' >"$d/keep.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "a grep read error must exit 2, not skip (output: $out)"
+    assert_equals "fix-end-of-file: $d/keep.txt: cannot read file (grep status 2)" "$out" \
+        "the error must name the file"
+    assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# Relative names that look like options (`-x.txt`) or awk assignments
+# (`a=b.txt`) must be processed as files (#1896).
+test_option_like_filenames() {
+    local d rc=0 out
+    d=$(new_dir dashname)
+    printf 'a' >"$d/-x.txt"
+    printf 'b' >"$d/a=b.txt"
+    out=$(cd "$d" && bash "$HOOK" -x.txt a=b.txt 2>&1) || rc=$?
+    assert_equals "1" "$rc" "option-like names must be fixed, exit 1 (output: $out)"
+    assert_equals "$(printf 'Fixed: -x.txt\nFixed: a=b.txt')" "$out" \
+        "both files must be reported under their given names"
+    assert_equals "$(printf 'a\nx')" "$(content_of "$d/-x.txt")" "-x.txt must be fixed"
+    assert_equals "$(printf 'b\nx')" "$(content_of "$d/a=b.txt")" "a=b.txt must be fixed"
+    assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
+}
+
+# An error on one file names that file, the rest of the batch is still
+# fixed, and the batch exits 2 (#1896). The grep stub fails only bad.txt.
+test_error_names_file_and_batch_continues() {
+    local d stub rc=0 out
+    d=$(new_dir batcherr)
+    stub=$(new_dir batcherr-stub)
+    command cat >"$stub/grep" <<STUB
+#!/bin/sh
+case "\$*" in *bad.txt*) exit 2 ;; esac
+exec $(command -v grep) "\$@"
+STUB
+    command chmod +x "$stub/grep"
+    printf 'a' >"$d/bad.txt"
+    printf 'b' >"$d/good.txt"
+    out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/bad.txt" "$d/good.txt" 2>&1) || rc=$?
+    assert_equals "2" "$rc" "an error anywhere in the batch must exit 2 (output: $out)"
+    assert_contains "$out" "fix-end-of-file: $d/bad.txt: cannot read file" \
+        "the error must name the failing file"
+    assert_contains "$out" "Fixed: $d/good.txt" "a later file must still be processed"
+    assert_equals "$(printf 'b\nx')" "$(content_of "$d/good.txt")" \
+        "the later file's fix must land"
+    assert_equals "ax" "$(content_of "$d/bad.txt")" "the failing file must be untouched"
 }
 
 # The macOS host has BSD stat, which rejects `-c`. A PATH stub that refuses
@@ -208,8 +285,8 @@ STUB
     command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/bsd.txt" \
         >/dev/null 2>&1 || rc=$?
     assert_equals "1" "$rc" "the file must be fixed via the BSD branch"
-    assert_equals "-L -f %Lp $d/bsd.txt" "$(command cat "$stub/calls" 2>/dev/null)" \
-        "the hook must fall back to BSD \`stat -L -f\` exactly once"
+    assert_equals "-f %Lp $d/bsd.txt" "$(command cat "$stub/calls" 2>/dev/null)" \
+        "the hook must fall back to BSD \`stat -f\` exactly once"
     assert_equals "640" "$(mode_of "$d/bsd.txt")" "the BSD branch must keep the mode"
     assert_equals "0" "$(leftovers "$d")" "no .eof.* temp file may remain"
 }
@@ -226,7 +303,8 @@ test_unreadable_mode_is_an_error() {
     out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
     assert_equals "2" "$rc" "an unreadable mode must exit 2, not the \"fixed\" 1"
     assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
-    assert_not_contains "$out" "Fixed:" "a failed mode copy must not report a fix"
+    assert_equals "fix-end-of-file: $d/keep.txt: cannot read file mode" "$out" \
+        "a failed mode read must be one clear line naming the file (#1896)"
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
@@ -242,7 +320,8 @@ test_cmp_error_is_an_error() {
     out=$(command env -u BASH_ENV PATH="$stub:$PATH" bash "$HOOK" "$d/keep.txt" 2>&1) || rc=$?
     assert_equals "2" "$rc" "a cmp error must exit 2, not the \"fixed\" 1"
     assert_equals "ax" "$(content_of "$d/keep.txt")" "the original must be untouched"
-    assert_not_contains "$out" "Fixed:" "a cmp error must not report a fix"
+    assert_equals "fix-end-of-file: $d/keep.txt: cmp failed (status 2)" "$out" \
+        "a cmp error must name the file"
     assert_equals "0" "$(leftovers "$d")" "temp file must be removed on failure"
 }
 
@@ -263,7 +342,11 @@ run_test test_mode_preserved "file mode survives the fix"
 run_test test_readonly_clean_file_passes "read-only clean file exits 0"
 run_test test_readonly_dirty_file_is_fixed "read-only dirty file is fixed, stays 0444"
 run_test test_failed_rename_keeps_original "failed rename keeps original, removes temp file"
-run_test test_symlink_target_untouched "symlink target is not written through"
+run_test test_symlink_skipped "symlink is skipped, link and target untouched"
+run_test test_unreadable_file_is_an_error "unreadable file exits 2, names the file"
+run_test test_grep_read_error_is_an_error "grep read error exits 2, not a binary skip"
+run_test test_option_like_filenames "-x.txt and a=b.txt are processed as files"
+run_test test_error_names_file_and_batch_continues "error names file, batch continues, exit 2"
 run_test test_bsd_stat_fallback "BSD stat fallback keeps the mode"
 run_test test_unreadable_mode_is_an_error "unreadable mode exits 2, keeps original"
 run_test test_cmp_error_is_an_error "cmp error exits 2, keeps original"

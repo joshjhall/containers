@@ -1,60 +1,111 @@
 #!/usr/bin/env bash
 # Pre-commit hook: ensure text files end with exactly one newline.
 # Strips any trailing blank lines, guarantees final '\n'. In-place fix.
-# Exit 1 = changes made, exit 0 = clean.
+# Exit 0 = clean, 1 = changes made, 2 = error (see the exit contract below).
+#
+# Skipped: missing paths, empty files, binary files and symlinks. A symlink
+# is left alone, link and target both: pre-commit's own end-of-file-fixer
+# excludes symlinks too, and the target may live outside the repo.
 #
 # Runs on the macOS host as well as in the container, so coreutils are
 # called through the `command` builtin (PATH lookup, alias-proof) rather
 # than hardcoded /usr/bin paths: macOS ships rm/mv/chmod in /bin only, and a
 # missing /usr/bin/rm used to fail every commit and strand the temp file
 # (#1879).
-set -euo pipefail
+#
+# Exit contract (lefthook and auto-patch.yml): 0 = clean, 1 = fixed, 2 =
+# error. Each file is processed in its own subshell, so an error in one
+# file is reported (naming the file) and the rest of the batch still runs;
+# the hook then exits 2. The parent deliberately runs without `set -e` or
+# an ERR trap: either would fire on a subshell's "fixed" status 1.
+set -uo pipefail
 
-# Exit contract (lefthook and auto-patch.yml): 0 = clean, 1 = fixed, any
-# other status = error. A failing command under `set -e` usually exits 1,
-# which would read as "fixed", so map every internal failure to 2. The
-# EXIT trap still runs afterwards and removes a half-made temp file.
-tmpfile=""
-trap 'exit 2' ERR
-trap '[ -n "$tmpfile" ] && command rm -f "$tmpfile"' EXIT
+# Status 0 = clean or skipped, 1 = fixed, 2 = error (already reported).
+fix_one() {
+    # A failing command under `set -e` usually exits 1, which would read
+    # as "fixed", so the ERR trap maps every internal failure to 2. This
+    # works only because the caller runs the subshell as a plain command:
+    # in an `||`/`if` context bash ignores `set -e`, even if set inside.
+    set -Ee
+    local f=$1 p cmp_rc=0 grep_rc=0 mode=""
+    # Not local: the EXIT trap runs after fix_one returns, out of its scope.
+    # The subshell keeps it from leaking to the parent.
+    tmpfile=""
+    die() {
+        printf 'fix-end-of-file: %s: %s\n' "$f" "$*" >&2
+        exit 2
+    }
+    trap 'die "command failed: $BASH_COMMAND"' ERR
+    # Removes a half-made temp file on any exit, including the ERR path.
+    trap 'if [ -n "$tmpfile" ]; then command rm -f "$tmpfile"; fi' EXIT
 
-fixed=0
-for f in "$@"; do
-    [ -f "$f" ] || continue
-    [ -s "$f" ] || continue                         # skip empty
-    command grep -Iq . "$f" 2>/dev/null || continue # skip binary
+    # A relative path gets a ./ prefix so a name like `-x.txt` can't be
+    # read as an option, nor `a=b.txt` as an awk variable assignment.
+    case $f in
+        /*) p=$f ;;
+        *) p=./$f ;;
+    esac
 
-    tmpfile=$(command mktemp "${f}.eof.XXXXXX")
+    if [ -L "$p" ] || [ ! -f "$p" ] || [ ! -s "$p" ]; then
+        return 0 # symlink, missing/not a regular file, or empty
+    fi
+    [ -r "$p" ] || die "cannot read file"
+    # grep: 0 = text, 1 = binary (no match under -I), >1 = read error.
+    command grep -Iq . "$p" || grep_rc=$?
+    [ "$grep_rc" -le 1 ] || die "cannot read file (grep status $grep_rc)"
+    [ "$grep_rc" -eq 0 ] || return 0 # binary
+
+    tmpfile=$(command mktemp "${p}.eof.XXXXXX")
     # awk reads each record (line without trailing \n); END trims trailing
     # empty records then prints the rest — `print` adds one \n per line, so
     # the file ends with exactly one newline.
     command awk '{ line[NR]=$0; n=NR } END {
         while (n > 0 && line[n] == "") n--
         for (i = 1; i <= n; i++) print line[i]
-    }' "$f" >"$tmpfile"
+    }' "$p" >"$tmpfile"
 
     # cmp: 0 = same, 1 = differ, >1 = error. Branch on the status rather
     # than `if !`, which would read an error as "differs" (and skip ERR).
-    cmp_rc=0
-    command cmp -s "$f" "$tmpfile" || cmp_rc=$?
-    [ "$cmp_rc" -le 1 ] || exit 2
-    if [ "$cmp_rc" -eq 1 ]; then
-        # mktemp creates the file 0600; give it the original's mode only
-        # now, after the write, so a read-only original can't block it.
-        # GNU `stat -c` first, BSD/macOS `stat -f` as the fallback (GNU-only
-        # `chmod --reference` would silently no-op on the host). `-L` reads
-        # a symlink's target, not the link's own 0777.
-        command chmod "$(command stat -L -c '%a' "$f" 2>/dev/null ||
-            command stat -L -f '%Lp' "$f")" "$tmpfile"
-        # Atomic rename: the original stays intact until the fixed copy
-        # replaces it, and a symlink is replaced rather than written through.
-        command mv "$tmpfile" "$f"
-        echo "Fixed: $f"
-        fixed=1
-    else
-        command rm -f "$tmpfile"
+    command cmp -s "$p" "$tmpfile" || cmp_rc=$?
+    [ "$cmp_rc" -le 1 ] || die "cmp failed (status $cmp_rc)"
+    if [ "$cmp_rc" -eq 0 ]; then
+        return 0 # clean; the EXIT trap removes the temp file
     fi
+
+    # mktemp creates the file 0600; give it the original's mode only now,
+    # after the write, so a read-only original can't block it. GNU
+    # `stat -c` first, BSD/macOS `stat -f` as the fallback (GNU-only
+    # `chmod --reference` would silently no-op on the host). Both forms'
+    # stderr is dropped and the result checked: on GNU, `-f` means
+    # --file-system and prints a status block that must never reach chmod.
+    mode=$(command stat -c '%a' "$p" 2>/dev/null) ||
+        mode=$(command stat -f '%Lp' "$p" 2>/dev/null) || mode=""
+    case $mode in
+        '' | *[!0-7]*) die "cannot read file mode" ;;
+    esac
+    command chmod "$mode" "$tmpfile"
+    # Atomic rename: the original stays intact until the fixed copy
+    # replaces it.
+    command mv "$tmpfile" "$p"
     tmpfile=""
+    echo "Fixed: $f"
+    exit 1 # fixed (fix_one always runs in a subshell)
+}
+
+fixed=0
+failed=0
+for f in "$@"; do
+    (fix_one "$f")
+    case $? in
+        0) ;;
+        1) fixed=1 ;;
+        2) failed=1 ;; # fix_one already named the file
+        *)
+            printf 'fix-end-of-file: %s: error\n' "$f" >&2
+            failed=1
+            ;;
+    esac
 done
 
+[ "$failed" -eq 0 ] || exit 2
 exit "$fixed"
