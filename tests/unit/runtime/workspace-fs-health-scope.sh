@@ -263,6 +263,45 @@ test_absolute_project_root_is_persisted_verbatim() {
         "An absolute PROJECT_ROOT is persisted exactly as the operator spelled it"
 }
 
+test_unresolvable_relative_root_bails_out_and_clears_snapshot() {
+    # The bail-out after the .git gate (issue #1948). The gate and `cd` need
+    # the same search permission, so on a real filesystem the branch is reached
+    # only by a race. Drive it deterministically with an exported `cd` function
+    # that refuses this one root: an exported function reaches the script's own
+    # bash, where a PATH stub would not (/etc/bash_env rebuilds PATH —
+    # .claude/memory/bash-env-breaks-path-stubs.md), and functions shadow the
+    # builtin. The denylist resolver then sees "" and falls back to the literal
+    # `.`, which it allows, and `[ -e ./.git ]` never calls cd — so the snapshot
+    # resolution is the first thing the refusal stops.
+    command mkdir -p "$(command dirname "$FS_HEALTH_ENV_FILE")"
+    command echo "PROJECT_ROOT='/stale'" >"$FS_HEALTH_ENV_FILE"
+
+    local output rc=0
+    output=$(
+        cd "$PROJECT_ROOT" || exit 1
+        cd() {
+            if [ "${!#}" = "." ]; then
+                return 1
+            fi
+            builtin cd "$@"
+        }
+        export -f cd
+        export PROJECT_ROOT="."
+        export FS_CASE_STATE=sensitive
+        export FS_HEALTH_ENV_FILE
+        { bash "$FS_HEALTH_SCRIPT" >/dev/null; } 2>&1
+    ) || rc=$?
+
+    assert_equals "0" "$rc" \
+        "An unresolvable relative root must not fail container startup"
+    assert_contains "$output" "cannot resolve PROJECT_ROOT='.' to an absolute path" \
+        "The bail-out names the root it could not resolve"
+    assert_file_not_exists "$FS_HEALTH_ENV_FILE" \
+        "The bail-out clears a stale snapshot instead of arming the cron leg (#1920)"
+    assert_equals "unset" "$(get_ignorecase)" \
+        "Nothing is scanned or repaired after the bail-out"
+}
+
 # ============================================================================
 # Run all tests
 # ============================================================================
@@ -280,6 +319,7 @@ run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root i
 run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
 run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
 run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
+run_test_with_setup test_unresolvable_relative_root_bails_out_and_clears_snapshot "Unresolvable relative root bails out and clears the snapshot (#1948)"
 
 # Generate test report
 generate_report

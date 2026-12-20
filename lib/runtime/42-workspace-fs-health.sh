@@ -166,7 +166,7 @@ fi
 # Configuration
 # ============================================================================
 
-# Every path this script vets or persists is resolved with `cd "$x" && pwd -P`.
+# Every path this script vets or persists is resolved with `cd -- "$x" && pwd -P`.
 # An inherited CDPATH makes bash's `cd` search it for a bare relative name (and
 # print the match to stdout), so the denylist, the snapshot and the scan could
 # each resolve `project` to a different directory than the cwd-relative one the
@@ -680,7 +680,7 @@ detect_case_state() {
 # A missing fragment reports and exits 0: this script must never be why a
 # container fails to start. The env snapshot is left alone, so a broken image
 # does not also silently disable the hourly leg once fixed.
-_fs_health_repo_tree_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/lib/workspace-fs-health-repo-tree.sh"
+_fs_health_repo_tree_lib="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/lib/workspace-fs-health-repo-tree.sh"
 if [ ! -f "$_fs_health_repo_tree_lib" ]; then
     _fs_health_repo_tree_lib="/opt/container-runtime/lib/workspace-fs-health-repo-tree.sh"
 fi
@@ -756,8 +756,8 @@ repair_linked_worktrees() {
     common_dir=$(fs_git "$project_root" "$pinned_git_dir" rev-parse --git-common-dir 2>/dev/null) || return 0
 
     # Relative outputs are relative to the repo root, so resolve from there.
-    git_dir=$(cd "$project_root" 2>/dev/null && cd "$git_dir" 2>/dev/null && pwd -P) || return 0
-    common_dir=$(cd "$project_root" 2>/dev/null && cd "$common_dir" 2>/dev/null && pwd -P) || return 0
+    git_dir=$(cd -- "$project_root" 2>/dev/null && cd -- "$git_dir" 2>/dev/null && pwd -P) || return 0
+    common_dir=$(cd -- "$project_root" 2>/dev/null && cd -- "$common_dir" 2>/dev/null && pwd -P) || return 0
     [ "$git_dir" = "$common_dir" ] || return 0
 
     # Resolve the main worktree's own path so its entry can be skipped below.
@@ -771,7 +771,7 @@ repair_linked_worktrees() {
     # absolute path — but it is a confusing duplicate diagnostic for the very
     # root the run already covered, so both sides are resolved the same way.
     main_toplevel=$(fs_git "$project_root" "$pinned_git_dir" rev-parse --show-toplevel 2>/dev/null) || return 0
-    main_toplevel=$(cd "$main_toplevel" 2>/dev/null && pwd -P) || return 0
+    main_toplevel=$(cd -- "$main_toplevel" 2>/dev/null && pwd -P) || return 0
 
     # `worktree list --porcelain` emits stanzas whose first line is
     # "worktree <path>". Cut after the first space rather than splitting on
@@ -790,7 +790,7 @@ repair_linked_worktrees() {
         # false, so the entry is still dropped — but only by luck, and the bug
         # would bite anywhere the empty path resolved to something real.
         wt_listed="$wt"
-        wt=$(cd "$wt_listed" 2>/dev/null && pwd -P) || wt="$wt_listed"
+        wt=$(cd -- "$wt_listed" 2>/dev/null && pwd -P) || wt="$wt_listed"
 
         [ "$wt" != "$main_toplevel" ] || continue
 
@@ -936,7 +936,7 @@ FS_HEALTH_SCANNED=""
 # Resolve a path the way the ledger stores it. Falls back to the literal path
 # when it cannot be entered, which keeps an unreadable root comparable to itself.
 fs_health_resolve() {
-    (cd "$1" 2>/dev/null && pwd -P) || command printf '%s' "$1"
+    (cd -- "$1" 2>/dev/null && pwd -P) || command printf '%s' "$1"
 }
 
 # True when this root has already been covered this run.
@@ -1102,7 +1102,7 @@ entry_git_dir_is_trusted() {
     # symlink to a victim between them and both sides name the victim, so the
     # comparison matched and the gate ACCEPTED it. In this order a swap makes
     # git's realpath differ from the path resolved first, which rejects.
-    entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || return 1
+    entry_resolved=$(cd -- "$entry" 2>/dev/null && pwd -P) || return 1
 
     # Git refusing to open the entry is REPORTED, not skipped silently (issue
     # #923). discover_repos has already established a .git exists, so git
@@ -1292,7 +1292,7 @@ discover_repos() {
     local entry name ws_resolved entry_resolved
 
     [ -d "$WORKSPACE_ROOT" ] || return 0
-    ws_resolved=$(cd "$WORKSPACE_ROOT" 2>/dev/null && pwd -P) || return 0
+    ws_resolved=$(cd -- "$WORKSPACE_ROOT" 2>/dev/null && pwd -P) || return 0
 
     # The root gets the SAME trust gate as a depth-1 entry (issue #916). It is
     # the identical shape — a `.git` that may be a pointer — and exempting it
@@ -1345,7 +1345,7 @@ discover_repos() {
         # Docker Desktop's VirtioFS getcwd echoes the spelling the lookup used,
         # which here is find's own readdir name, so a real directory matches.
         name="${entry##*/}"
-        entry_resolved=$(cd "$entry" 2>/dev/null && pwd -P) || continue
+        entry_resolved=$(cd -- "$entry" 2>/dev/null && pwd -P) || continue
         if [ "$entry_resolved" != "${ws_resolved}/${name}" ]; then
             command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
             continue
@@ -1415,11 +1415,11 @@ if [ "$FS_HEALTH_SCOPE" = "single" ]; then
         *)
             # The .git test above already needed search permission on this
             # directory, so the cd only fails if the root vanished or changed
-            # in between — a race no fixture can stage reliably, which is why
-            # this branch has no test yet (tracked in #1948, along with `cd --`
-            # for the remaining call sites). The scan could not enter the root
-            # either. Bail out like the other single-scope gates, clearing the
-            # snapshot rather than arming the hourly leg with the relative value.
+            # in between — a race no filesystem fixture can stage, so the test
+            # (workspace-fs-health-scope.sh, #1948) drives it with an exported
+            # `cd` function instead. The scan could not enter the root either.
+            # Bail out like the other single-scope gates, clearing the snapshot
+            # rather than arming the hourly leg with the relative value.
             if ! SNAPSHOT_PROJECT_ROOT=$(cd -- "$PROJECT_ROOT" 2>/dev/null && pwd -P) ||
                 [ -z "$SNAPSHOT_PROJECT_ROOT" ]; then
                 command echo "$LOG_PREFIX cannot resolve PROJECT_ROOT='$PROJECT_ROOT' to an absolute path — nothing to inspect" >&2

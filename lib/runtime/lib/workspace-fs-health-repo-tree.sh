@@ -98,7 +98,7 @@ fs_health_git_dir_of() {
 #
 # Args: $1 = git dir as git reported it
 fs_health_physical_git_dir() {
-    (cd "$1" 2>/dev/null && pwd -P)
+    (cd -- "$1" 2>/dev/null && pwd -P)
 }
 
 # The worktree a linked-worktree admin dir is registered to, read from its
@@ -122,7 +122,7 @@ fs_health_worktree_back_pointer_of() {
     [ "${recorded##*/}" = ".git" ] || return 1
     # Entering the admin dir first resolves a relative record against it; an
     # absolute one ignores the starting point.
-    (cd "$admin" 2>/dev/null && cd "${recorded%/*}" 2>/dev/null && pwd -P)
+    (cd -- "$admin" 2>/dev/null && cd -- "${recorded%/*}" 2>/dev/null && pwd -P)
 }
 
 # True while the pinned git dir is still the directory it was pinned as — no
@@ -136,7 +136,7 @@ fs_health_worktree_back_pointer_of() {
 # Args: $1 = pinned git dir
 fs_health_pin_still_holds() {
     local now
-    now=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+    now=$(cd -- "$1" 2>/dev/null && pwd -P) || return 1
     [ "$now" = "$1" ]
 }
 
@@ -149,7 +149,7 @@ fs_health_common_dir_of() {
     local common
     common=$(fs_git "$1" "$2" rev-parse --git-common-dir 2>/dev/null) || return 1
     # Relative output is relative to the root git was started in.
-    (cd "$1" 2>/dev/null && cd "$common" 2>/dev/null && pwd -P)
+    (cd -- "$1" 2>/dev/null && cd -- "$common" 2>/dev/null && pwd -P)
 }
 
 # ============================================================================

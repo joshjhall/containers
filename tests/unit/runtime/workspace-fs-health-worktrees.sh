@@ -789,6 +789,26 @@ test_skip_check_does_nothing_with_worktree() {
         "SKIP_CASE_CHECK must not write core.ignorecase"
 }
 
+test_dash_leading_relative_root_reaches_worktrees() {
+    # A relative `-repo` root reaches the worktree pinning as-is, and a bare
+    # `cd "$project_root"` there parses it as an option, fails, and silently
+    # skips every linked worktree (issue #1948). Pins the `--` on that resolve.
+    PROJECT_ROOT="$TEST_TEMP_DIR/-repo"
+    make_repo "$PROJECT_ROOT"
+    add_worktree ".worktrees/issue-1948" >/dev/null
+    stub_stat "0 7"
+
+    local output
+    output=$(
+        cd "$TEST_TEMP_DIR" || exit 1
+        PROJECT_ROOT="-repo"
+        run_fs_health_stderr sensitive
+    )
+
+    assert_contains "$output" "refreshed .worktrees/issue-1948/AGENTS.md" \
+        "A dash-leading relative root must still reach its linked worktrees"
+}
+
 # ============================================================================
 # Run all tests
 # ============================================================================
@@ -821,6 +841,7 @@ run_test_with_setup test_deleted_worktree_dropped_without_disturbing_siblings "D
 run_test_with_setup test_no_worktrees_is_silent "Project with no linked worktrees is silent"
 run_test_with_setup test_skip_fix_reports_worktree_without_writing "SKIP_CASE_FIX reports worktree without writing"
 run_test_with_setup test_skip_check_does_nothing_with_worktree "SKIP_CASE_CHECK skips the worktree pass"
+run_test_with_setup test_dash_leading_relative_root_reaches_worktrees "Dash-leading relative root reaches linked worktrees (#1948)"
 
 # Generate test report
 generate_report
