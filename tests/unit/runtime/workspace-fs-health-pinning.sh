@@ -317,6 +317,160 @@ test_worktree_pointer_out_of_repo_is_refused() {
         "The refused worktree must be reported"
 }
 
+# A committed tracked symlink plus two linked worktrees x and y, each carrying it.
+seed_two_worktrees() {
+    command ln -s f.txt "$PROJECT_ROOT/AGENTS.md"
+    echo "content" >"$PROJECT_ROOT/f.txt"
+    git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "seed link" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/x" -b wt-x >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/y" -b wt-y >/dev/null 2>&1
+}
+
+test_worktree_pointer_cross_pointed_is_refused() {
+    # Issue #1921: x's pointer names y's admin dir — INSIDE this repo's common
+    # dir, so the #922 containment check alone accepts it. The back-pointer in
+    # that admin dir names y, not x, so x must be refused while y is repaired.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" ".worktrees/x: worktree git dir" \
+        "The cross-pointed worktree must be refused by name"
+    assert_contains "$output" "not to this worktree — not repairing" \
+        "The refusal must be the back-pointer refusal, not containment"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A cross-pointed worktree must not be repaired"
+    assert_contains "$output" "refreshed .worktrees/y/AGENTS.md" \
+        "The worktree that owns the admin dir must still be repaired"
+}
+
+test_worktree_back_pointer_via_symlinked_path_still_repaired() {
+    # A back-pointer recorded under another spelling of the same directory — a
+    # registration made where the workspace was reached through a symlink or a
+    # differently-named mount — differs textually from the physical path the
+    # scan compares, and must still be accepted. `worktree add` canonicalizes
+    # the path it records, so the spelling is planted directly.
+    command ln -s f.txt "$PROJECT_ROOT/AGENTS.md"
+    echo "content" >"$PROJECT_ROOT/f.txt"
+    git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "seed link" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/x" -b wt-alias >/dev/null 2>&1
+    command ln -s "$PROJECT_ROOT/.worktrees" "$TEST_TEMP_DIR/wt-alias"
+    local admin_x
+    admin_x=$(git -C "$PROJECT_ROOT/.worktrees/x" rev-parse --absolute-git-dir)
+    command printf '%s\n' "$TEST_TEMP_DIR/wt-alias/x/.git" >"$admin_x/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_not_contains "$output" "not repairing" \
+        "A back-pointer spelled through a symlink must not be refused"
+    assert_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree whose back-pointer is spelled through a symlink must still be repaired"
+}
+
+test_worktree_missing_back_pointer_is_refused() {
+    # x's pointer names an ORPHANED admin dir — y's, with its gitdir record
+    # removed. `worktree list` derives each path from that record, so y drops
+    # out of the listing, but x is still listed (from its own admin dir) and
+    # its pointer passes containment. A record that is absent cannot vouch for
+    # anyone: fail closed, naming the placeholder rather than an empty string.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command rm -f "$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A pointer at an admin dir with no back-pointer must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned to an orphaned admin dir must not be repaired"
+}
+
+test_worktree_back_pointer_not_naming_dot_git_is_refused() {
+    # A record must name a `.git`; anything else is not a worktree registration.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$PROJECT_ROOT/.worktrees/x/notgit" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A back-pointer not naming a .git must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned through a non-.git record must not be repaired"
+}
+
+test_worktree_back_pointer_to_missing_dir_is_refused() {
+    # A record naming a directory that does not exist cannot be resolved, so
+    # it cannot match the worktree: fail closed with the placeholder.
+    seed_two_worktrees
+    local admin_y
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$TEST_TEMP_DIR/does-not-exist/.git" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "registered to \<no\ back-pointer\>" \
+        "A back-pointer naming a missing directory must be refused with the placeholder"
+    assert_not_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree pinned through an unresolvable record must not be repaired"
+}
+
+test_worktree_back_pointer_refusal_escapes_hostile_path() {
+    # The resolved back-pointer is printed in the refusal, and its directory
+    # name is chosen by whoever can write under the workspace: an ESC in it
+    # must reach the log escaped, never raw.
+    seed_two_worktrees
+    local admin_y hostile
+    admin_y=$(git -C "$PROJECT_ROOT/.worktrees/y" rev-parse --absolute-git-dir)
+    hostile="$TEST_TEMP_DIR/evil"$'\e'"[31mred"
+    command mkdir -p "$hostile"
+    plant_git_pointer "$PROJECT_ROOT/.worktrees/x" "$admin_y"
+    command printf '%s\n' "$hostile/.git" >"$admin_y/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_contains "$output" "not to this worktree — not repairing" \
+        "Fixture: the hostile back-pointer must reach the refusal"
+    assert_not_contains "$output" $'\e' \
+        "A hostile back-pointer must not reach the log as a raw escape"
+    assert_contains "$output" '\E[31mred' \
+        "The hostile name must be printed in its escaped form"
+}
+
+test_worktree_relative_back_pointer_still_repaired() {
+    # worktree.useRelativePaths (git 2.48+) records the path relative to the
+    # admin dir (<common>/worktrees/x). Planted directly so the test does not
+    # depend on the installed git's version.
+    seed_two_worktrees
+    local admin_x
+    admin_x=$(git -C "$PROJECT_ROOT/.worktrees/x" rev-parse --absolute-git-dir)
+    command printf '%s\n' "../../../.worktrees/x/.git" >"$admin_x/gitdir"
+
+    local output
+    output=$(FS_HEALTH_STAT="$(stale_stat_stub AGENTS.md)" run_fs_health_stderr sensitive)
+
+    assert_not_contains "$output" "not repairing" \
+        "A relative back-pointer naming this worktree must not be refused"
+    assert_contains "$output" "refreshed .worktrees/x/AGENTS.md" \
+        "A worktree with a relative back-pointer must still be repaired"
+}
+
 # ============================================================================
 # Root validation parity: PROJECT_ROOT gets the WORKSPACE_ROOT denylist
 # ============================================================================
@@ -400,6 +554,13 @@ run_test_with_setup test_submodule_path_symlinked_to_other_repo_is_refused "Gitl
 run_test_with_setup test_refusal_escapes_hostile_path "Refusal prints a hostile path escaped"
 run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
 run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
+run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
+run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
+run_test_with_setup test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
+run_test_with_setup test_worktree_back_pointer_not_naming_dot_git_is_refused "Back-pointer not naming a .git is refused"
+run_test_with_setup test_worktree_back_pointer_to_missing_dir_is_refused "Back-pointer naming a missing directory is refused"
+run_test_with_setup test_worktree_back_pointer_refusal_escapes_hostile_path "Back-pointer refusal prints a hostile path escaped"
+run_test_with_setup test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
 run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
 run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
 run_test_with_setup test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
