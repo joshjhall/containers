@@ -310,15 +310,21 @@ test_every_cd_in_fs_health_ends_options() {
     # Static guard for the `cd --` hardening (issue #1948). Most resolve sites
     # take absolute paths from git or from "$WORKSPACE_ROOT/<name>", so no
     # fixture can feed them a dash-leading value and a dropped `--` there would
-    # pass every behavioral test. Any `cd` followed by something other than
-    # `--` on a non-comment line fails this. The fragment is included because
-    # the same relative PROJECT_ROOT flows into its resolvers.
+    # pass every behavioral test. The fragment is included because the same
+    # relative PROJECT_ROOT flows into its resolvers.
+    #
+    # Every `cd -- ` is deleted from each non-comment line, and any `cd` token
+    # still left is a failure. Matching "cd not followed by a dash" instead
+    # would let an option-led `cd -P "$x"` through, which still parses a
+    # dash-leading operand as an option. Deleting first also catches a
+    # line-continued `cd \` and a second bare cd on a line that has one `cd --`.
     local lib_dir f bare
     lib_dir="$(command dirname "$FS_HEALTH_SCRIPT")"
     for f in "$FS_HEALTH_SCRIPT" "$lib_dir/lib/workspace-fs-health-repo-tree.sh"; do
         assert_file_exists "$f" "fs-health source to scan for bare cd: $f"
-        bare=$(/usr/bin/grep -nE '(^|[^[:alnum:]_-])cd[[:space:]]+[^-[:space:]]' "$f" |
-            /usr/bin/grep -vE '^[0-9]+:[[:space:]]*#' || true)
+        bare=$(/usr/bin/grep -nvE '^[[:space:]]*#' "$f" |
+            /usr/bin/sed -E 's/(^|[^[:alnum:]_-])cd[[:space:]]+--([[:space:]]|$)/\1\2/g' |
+            /usr/bin/grep -E '(^|[^[:alnum:]_-])cd([[:space:]]|$)' || true)
         assert_equals "" "$bare" \
             "Every cd in ${f##*/} must end option parsing with -- (issue #1948)"
     done
