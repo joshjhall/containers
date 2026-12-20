@@ -733,6 +733,31 @@ test_git_dir_registered_to_another_entry_is_refused() {
         "A git dir whose back-pointer names a different entry gets its own refusal"
 }
 
+test_registered_to_refusal_escapes_planted_name() {
+    # The "registered to" refusal prints the entry AND the back-pointer path
+    # read from a pointer file; both are attacker-chosen. Same fixture as the
+    # test above, with an impostor whose name carries a newline: the refusal
+    # must be reached and must not let that newline start a forged log line.
+    local ws="$TEST_TEMP_DIR/ws-misregistered-forge"
+    make_repo "$ws/repo"
+    echo "x" >"$ws/repo/f.txt"
+    git -C "$ws/repo" add -A >/dev/null 2>&1
+    git -C "$ws/repo" commit -qm "seed" >/dev/null 2>&1
+    git -C "$ws/repo" worktree add -q "$ws/real-wt" -b mis-forge-branch >/dev/null 2>&1
+
+    local wt_gitdir
+    wt_gitdir=$(git -C "$ws/real-wt" rev-parse --absolute-git-dir 2>/dev/null)
+    plant_git_pointer "$ws/"$'impostor\n[workspace-fs-health] FORGED-REG' "$wt_gitdir"
+
+    local output
+    output=$(run_fs_health_workspace "$ws" sensitive)
+
+    assert_contains "$output" "is registered to" \
+        "The newline-named impostor should reach the registered-to refusal"
+    assert_equals "0" "$(command printf '%s\n' "$output" | command grep -c '^\[workspace-fs-health\] FORGED' || true)" \
+        "The registered-to refusal must not let an embedded newline forge a log line"
+}
+
 test_workspace_root_home_is_refused() {
     # #916 names this case in the same sentence as '/': "a typo naming `/` or
     # `/home` turns into a wide unattended write sweep". /home is the likelier
@@ -1720,6 +1745,7 @@ run_test_with_setup test_ordinary_repo_at_workspace_root_still_repaired "An ordi
 run_test_with_setup test_workspace_root_double_slash_is_refused "WORKSPACE_ROOT=// is refused"
 run_test_with_setup test_workspace_root_dot_form_is_refused "A path-equivalent root form is refused"
 run_test_with_setup test_git_dir_registered_to_another_entry_is_refused "A git dir registered to another entry is refused"
+run_test_with_setup test_registered_to_refusal_escapes_planted_name "The registered-to refusal escapes a planted name"
 run_test_with_setup test_workspace_root_home_is_refused "WORKSPACE_ROOT=/home is refused"
 run_test_with_setup test_workspace_root_every_system_dir_is_refused "Every denylisted system directory is refused"
 run_test_with_setup test_denylist_sweep_covers_every_script_entry "The sweep's list matches the script's denylist"
