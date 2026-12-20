@@ -1033,4 +1033,53 @@ run_test_with_setup test_legacy_snippet_opt_fallback "#1750: default lookup fall
 
 run_test_with_setup test_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 blocks both removed in one run"
 
+# #1928: the leftover warning matches edited headers, not just exact ones —
+# an edited header defeats the exact removal, so the warning is all that's left.
+test_legacy_header_trailing_space_warned() {
+    _write_gh_legacy_rc
+    command sed -i 's/^# setup-gh: GITHUB_TOKEN$/&   /' "$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c '^# setup-gh: GITHUB_TOKEN   $' "$TEST_HOME/.bashrc")" \
+        "Precondition: the pre-#1711 header has trailing whitespace"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "removed pre-#1711 token snippet" \
+        "A header-edited pre-#1711 block is not reported removed"
+    assert_contains "$output" "WARN: $TEST_HOME/.bashrc still has an older token block ('# setup-gh: GITHUB_TOKEN' —" \
+        "A trailing-whitespace pre-#1711 header is warned about, quoted trimmed"
+}
+
+test_v2_header_appended_comment_warned() {
+    _write_gh_v2_rc
+    command sed -i 's/^\(# setup-gh: GITHUB_TOKEN (v2.*\)$/  \1 # keep\x07/' "$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c '^  # setup-gh: GITHUB_TOKEN (v2.* # keep' "$TEST_HOME/.bashrc")" \
+        "Precondition: the v2 header is indented with a comment appended"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "removed v2 (#1711) token snippet" \
+        "A header-edited v2 block is not reported removed"
+    assert_contains "$output" "still has an older token block ('# setup-gh: GITHUB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto) # keep' —" \
+        "An indented, commented v2 header is warned about, trimmed and control-char free"
+    assert_not_contains "$output" $'\a' "Control characters from the rc never reach the warning"
+}
+
+# #1928: the loose match must not fire on the v3 block (even edited) or on a
+# lookalike stem that is not word-bounded.
+test_v3_and_lookalike_not_warned() {
+    printf 'before\n# setup-gh: GITHUB_TOKENS_NOTE\n  # setup-gh: GITHUB_TOKEN (v3, edited)\n' >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "An edited v3 header and a GITHUB_TOKENS lookalike are not warned about"
+    command printf 'before\n' >"$TEST_HOME/.bashrc"
+    _run_setup_gh_authed >/dev/null || true
+    assert_file_contains "$TEST_HOME/.bashrc" "# setup-gh: GITHUB_TOKEN (v3" "Precondition: the v3 block was appended"
+    output=$(_run_setup_gh_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "A rerun over the current v3 block warns about nothing"
+}
+
+run_test_with_setup test_legacy_header_trailing_space_warned "#1928: trailing-whitespace pre-#1711 header is warned about"
+run_test_with_setup test_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
+run_test_with_setup test_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
+
 generate_report

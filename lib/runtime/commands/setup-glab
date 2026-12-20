@@ -172,14 +172,23 @@ BASHRC
 
 # A superseded block that survived migration was hand-edited (see setup-gh):
 # it still exports the token by default, so warn rather than stay silent.
+# The match is deliberately loose (#1928): any non-v3 header, even edited.
 _warn_leftover_snippets() {
-    local rc="$1" hdr
-    for hdr in '# setup-glab: GITLAB_TOKEN' \
-               '# setup-glab: GITLAB_TOKEN (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto)'; do
-        if command grep -qxF "$hdr" "$rc" 2>/dev/null; then
-            _warn "${rc} still has an older token block ('${hdr}' — hand-edited, or the rc-snippet helper was unavailable) that can export GITLAB_TOKEN into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
-        fi
-    done
+    _warn_leftover_headers "$1" '# setup-glab: GITLAB_TOKEN' GITLAB_TOKEN
+}
+
+# Warn once per non-v3 $2 header line in $1 (see setup-gh for the rationale
+# and the sanitizing of the quoted operator text).
+_warn_leftover_headers() {
+    local rc="$1" stem="$2" var="$3" line
+    while IFS= read -r line; do
+        line="${line//[[:cntrl:]]/}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ "${#line}" -gt 120 ] && line="${line:0:117}..."
+        _warn "${rc} still has an older token block ('${line}' — hand-edited, or the rc-snippet helper was unavailable) that can export ${var} into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
+    done < <(command grep -E "^[[:space:]]*${stem}([[:space:]]|\$)" "$rc" 2>/dev/null \
+        | command grep -vE "^[[:space:]]*${stem}[[:space:]]+\\(v3([^0-9]|\$)")
 }
 
 # Remove the exact superseded blocks from $1 via the shared rc-snippet helper
