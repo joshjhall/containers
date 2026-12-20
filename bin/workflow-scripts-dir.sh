@@ -197,8 +197,11 @@ accept() {
         return 1
         ;;
     esac
-    shown="$dir"
-    [ "$phys" = "$dir" ] || shown="$dir (physically $phys)"
+    # %q the spelling too: it comes from the environment and may hold a newline
+    # (only the PHYSICAL path was refused for one above), which would otherwise
+    # forge extra stderr lines.
+    shown="$(builtin printf '%q' "$dir")"
+    [ "$phys" = "$dir" ] || shown="$shown (physically $(builtin printf '%q' "$phys"))"
     if ! is_trusted_dir "$phys"; then
         command echo "workflow-scripts-dir: refusing $shown — not owned by root or $(/usr/bin/id -un), or it (or an entry in it) is foreign-owned or group/world-writable, or it nests deeper than 3 levels, or it holds a symlink that is absolute or climbs out via ..; skipping (#667/#1026/#1045/#1907)." >&2
         return 1

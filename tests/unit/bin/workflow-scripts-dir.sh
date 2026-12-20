@@ -720,6 +720,17 @@ test_newline_in_candidate_path_refused() {
     err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$tail" 2>&1 >/dev/null)" || rc=$?
     assert_not_equals "0" "$rc" "a candidate whose path ENDS in a newline is refused, not swapped for its sibling"
     assert_contains "$err" "physical path contains a newline" "the trailing-newline candidate is refused for its newline"
+
+    # The SPELLING can hold a newline even when the physical path does not (a
+    # symlink named with one). Refusing such a distrusted candidate must not
+    # let that newline forge an extra, resolver-looking stderr line.
+    local bad="$TEST_DIR/bad/scripts"
+    make_scripts_dir "$bad"
+    command chmod 0666 "$bad/config.sh"
+    command ln -s "$bad" "$TEST_DIR/spell${nl}FORGED"
+    err="$(run_resolver "WORKFLOW_SCRIPTS_DIR=$TEST_DIR/spell${nl}FORGED" 2>&1 >/dev/null || true)"
+    assert_contains "$err" "(physically $bad)" "the distrusted symlinked candidate is refused by the trust gate"
+    assert_not_contains "$err" "${nl}FORGED" "a newline in the candidate's spelling cannot start a forged stderr line"
     teardown
 }
 
