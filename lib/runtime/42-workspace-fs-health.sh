@@ -1152,6 +1152,26 @@ entry_git_dir_is_trusted() {
     fi
     if [ "$rev_rc" -ne 0 ]; then
         rev_err="${rev_err//[[:cntrl:]]/?}"
+        # [[:cntrl:]] does not cover the Unicode bidi controls (issue #1932),
+        # and a planted path holding U+202E RIGHT-TO-LEFT OVERRIDE would
+        # visually reorder the rest of the line in a terminal. They are spelled
+        # as their UTF-8 bytes, not $'\u…': that escape only encodes under a
+        # UTF-8 locale, while a byte pattern matches under C and UTF-8 alike.
+        # U+061C, U+200E-U+200F, U+202A-U+202E, U+2066-U+2069.
+        local rev_bidi
+        for rev_bidi in $'\xd8\x9c' \
+            $'\xe2\x80\x8e' $'\xe2\x80\x8f' \
+            $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae' \
+            $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' $'\xe2\x81\xa9'; do
+            rev_err="${rev_err//"$rev_bidi"/?}"
+        done
+        # Capped AFTER neutralizing, so a cut can never split a control
+        # character before it was replaced: the pointer is attacker-writable,
+        # and a planted path must not flood the log line. The cap counts
+        # characters under a UTF-8 locale and bytes under C; either bounds it.
+        if [ "${#rev_err}" -gt 300 ]; then
+            rev_err="${rev_err:0:300}…"
+        fi
         # %q, like the symlink refusal in discover_repos: the name is chosen by
         # whoever can write under the workspace, so it must not forge log lines.
         command printf '%s %q: git cannot open its git dir — not repairing (git: %s)\n' \
