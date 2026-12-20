@@ -707,6 +707,29 @@ test_cache_refusal_diagnostic() {
         "$(_run "$LAUNCHER_SRC" KAGI_API_KEY=from-env -- KAGI_API_KEY -- bash -c "$_PRINT" _ KAGI_API_KEY)" \
         "with-op-secrets: no cache read needed, no report"
 
+    # op_secrets_cache_check: 0 on a trusted cache, 1 silently on a missing one.
+    command chmod 600 "$CACHE_FILE"
+    assert_equals "[rc=0]" "$(_lib 'op_secrets_cache_check "$CACHE"' | command tr -d '\n')" \
+        "check: trusted cache returns 0, silently"
+    assert_equals "[rc=1]" "$(_lib "op_secrets_cache_check '$missing'" | command tr -d '\n')" \
+        "check: missing cache returns 1, silently"
+
+    # A stat that cannot report the mode: refused, and the reason says so.
+    local real_stat stub="$TEST_TEMP_DIR/stub-nomode"
+    real_stat=$(command -v stat)
+    command mkdir -p "$stub"
+    {
+        printf '#!/bin/bash\n'
+        printf 'case " $* " in *" %%a "*) exit 1 ;; esac\n'
+        printf 'exec "%s" "$@"\n' "$real_stat"
+    } >"$stub/stat"
+    command chmod +x "$stub/stat"
+    out=$(command env -i BASH_ENV= PATH="$stub:/usr/bin:/bin" CACHE="$CACHE_FILE" \
+        bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$CACHE"; printf "\n[rc=%s]" "$?"' _ "$LIB_SRC" 2>&1)
+    assert_contains "$out" "refusing $CACHE_FILE: could not be stat-ed" "get: stat failure named"
+    assert_equals "[rc=1]" "$(printf '%s' "$out" | command tail -n1)" "get: stat failure fails closed"
+    command chmod 644 "$CACHE_FILE"
+
     # Mutants: a silenced reporter, and a reporter without the once-guard.
     local m="$TEST_TEMP_DIR/lib-silent-refusal.sh" mo="$TEST_TEMP_DIR/lib-refusal-every-time.sh" err
     err=$(_mutant "$m" '/^    _OP_SECRETS_CACHE_WARNED=1$/a\    return 0' "$LIB_SRC") || {
