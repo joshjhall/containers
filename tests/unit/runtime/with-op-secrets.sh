@@ -79,7 +79,6 @@ _MUT_SYMLINK='/\[ ! -L "\$_c" \] || return 1/d'
 _MUT_OWNER='/\[ -O "\$_f" \] || return 1/d'
 _MUT_MODE='/\[ "\$_mode" = "600" \] || return 1/d'
 _MUT_SAMEFILE='/\[ "\$_id" = .* || return 1/d'
-_MUT_REGULAR='/\[ -f "\$_[cf]" \] || return 1/d'
 
 test_name_resolves_from_cache() {
     assert_equals "KAGI_API_KEY=kagi-from-cache|" \
@@ -371,9 +370,9 @@ test_cache_fd_non_regular_rejected() {
         "Mutant (no post-open -f) is caught: FIFO on fd 9 accepted"
 }
 
-# An unreadable cache (e.g. another user's 0600 file) is refused SILENTLY
-# before the open. Without the -r pre-check the 9< redirection fails and bash
-# prints "Permission denied" at every shell start.
+# An unreadable cache (e.g. another user's 0600 file) is refused SILENTLY.
+# The 9< open fails, and without the silenced redirection bash would print
+# "Permission denied" at every shell start.
 test_cache_unreadable_silent() {
     if [ "$(id -u)" = 0 ]; then
         skip_test "running as root: every file passes -r"
@@ -385,8 +384,8 @@ test_cache_unreadable_silent() {
     assert_equals "<unset>[rc=0]" \
         "$(_lib 'op_secrets_cache_load "$CACHE"; printf "%s" "${GIT_USER_NAME-<unset>}"' | command tr -d '\n')" \
         "load: unreadable cache exports nothing, no stderr"
-    local m="$TEST_TEMP_DIR/lib-no-readable.sh" err
-    err=$(_mutant "$m" '/\[ -r "\$_c" \] || return 1/d' "$LIB_SRC") || {
+    local m="$TEST_TEMP_DIR/lib-unsilenced-open.sh" err
+    err=$(_mutant "$m" 's| 2>/dev/null 9<"\$_cache"| 9<"$_cache"|' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
@@ -394,16 +393,21 @@ test_cache_unreadable_silent() {
     out=$(LIB_SRC="$m" _lib 'op_secrets_cache_load "$CACHE"')
     command chmod 600 "$CACHE_FILE"
     assert_contains "$out" "Permission denied" \
-        "Mutant (no -r pre-check) is caught: the failed open is printed"
+        "Mutant (open not silenced) is caught: the failed open is printed"
 }
 
 # A lost open race (the cache unlinked after the pre-open checks) must not
 # trip a caller's set -e: load never fails (#1943). The pre-open check is
 # overridden to unlink the cache, so the 9< open itself fails.
 test_cache_load_lost_race_set_e() {
-    local probe='set -e; _op_secrets_cache_openable() { command rm -f "$1"; }; op_secrets_cache_load "$CACHE"; printf survived'
-    assert_contains "$(_lib "$probe" | command tr -d '\n')" "survived[rc=0]" \
-        "load: a failed open under set -e returns 0"
+    local race='_op_secrets_cache_openable() { command rm -f "$1"; }'
+    local probe="set -e; $race; op_secrets_cache_load \"\$CACHE\"; printf survived"
+    assert_equals "survived[rc=0]" "$(_lib "$probe" | command tr -d '\n')" \
+        "load: a failed open under set -e returns 0, silently"
+    printf 'export KAGI_API_KEY=x\n' >"$CACHE_FILE"
+    command chmod 600 "$CACHE_FILE"
+    assert_equals "[rc=1]" "$(_lib "$race; op_secrets_cache_get KAGI_API_KEY \"\$CACHE\"" | command tr -d '\n')" \
+        "get: a failed open returns 1, silently"
     local m="$TEST_TEMP_DIR/lib-no-set-e-guard.sh" err
     err=$(_mutant "$m" 's/9<"\$_cache" || :$/9<"$_cache"/' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
@@ -531,32 +535,21 @@ test_cache_non_regular_rejected() {
             bash -c '. "$1"; op_secrets_cache_load "$2"; printf "%s\n[rc=%s]" "${GIT_USER_NAME-<unset>}" "$?"' \
             _ "$LIB_SRC" "$fifo" 2>&1 | command tr -d '\n')" \
         "load: FIFO cache exports nothing without blocking"
-    # Mutant (both -f layers removed): feed the FIFO from a bounded writer that
-    # holds its end open briefly, since sourcing /dev/fd/9 re-opens the FIFO and
-    # a reader open blocks until a writer is present.
-    local m="$TEST_TEMP_DIR/lib-no-regular.sh" err
-    err=$(_mutant "$m" "$_MUT_REGULAR" "$LIB_SRC") || {
+    # Mutant (pre-open -f removed): with no writer, the 9< open of the FIFO
+    # blocks, so the bounded probe is killed (rc 124) where the real lib
+    # returned at once. Deterministic: no writer timing to race. The post-open
+    # -f has its own mutant in test_cache_fd_non_regular_rejected.
+    local m="$TEST_TEMP_DIR/lib-no-preopen-regular.sh" err
+    err=$(_mutant "$m" '/\[ -f "\$_c" \] || return 1/d' "$LIB_SRC") || {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    command timeout 10 bash -c 'exec 3>"$1"; printf "export KAGI_API_KEY=from-fifo\n" >&3; sleep 1' _ "$fifo" &
-    local writer=$!
-    assert_equals "from-fifo[rc=0]" \
-        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
-            bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$2"; printf "\n[rc=%s]" "$?"' \
-            _ "$m" "$fifo" 2>&1 | command tr -d '\n')" \
-        "Mutant (no -f guard) is caught: FIFO sourced"
-    wait "$writer" 2>/dev/null || true
-    # Same mutant through load, whose sourcing happens inside a process
-    # substitution (a different blocking site, also timeout-bounded).
-    command timeout 10 bash -c 'exec 3>"$1"; printf "export GIT_USER_NAME=from-fifo\n" >&3; sleep 1' _ "$fifo" &
-    writer=$!
-    assert_equals "from-fifo[rc=0]" \
-        "$(command timeout 10 env -i BASH_ENV= PATH="/usr/bin:/bin" \
-            bash -c '. "$1"; op_secrets_cache_load "$2"; printf "%s\n[rc=%s]" "${GIT_USER_NAME-<unset>}" "$?"' \
-            _ "$m" "$fifo" 2>&1 | command tr -d '\n')" \
-        "Mutant (no -f guard) is caught: load sources the FIFO"
-    wait "$writer" 2>/dev/null || true
+    command timeout 3 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+        bash -c '. "$1"; op_secrets_cache_get KAGI_API_KEY "$2"' _ "$m" "$fifo" >/dev/null 2>&1
+    assert_equals "124" "$?" "Mutant (no pre-open -f) is caught: get blocks on the FIFO open"
+    command timeout 3 env -i BASH_ENV= PATH="/usr/bin:/bin" \
+        bash -c '. "$1"; op_secrets_cache_load "$2"' _ "$m" "$fifo" >/dev/null 2>&1
+    assert_equals "124" "$?" "Mutant (no pre-open -f) is caught: load blocks on the FIFO open"
 }
 
 run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"

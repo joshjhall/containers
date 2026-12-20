@@ -34,11 +34,11 @@
 
 _OP_SECRETS_CACHE_DEFAULT="/dev/shm/op-secrets-cache"
 
-# Pre-open path checks (#1904). Opening a FIFO would block shell startup,
-# opening a symlink follows it to wherever it points, and a failed open (an
-# unreadable cache, e.g. another user's 0600 file) would print a redirection
-# error at every shell start. One check per line keeps each independently
-# mutation-testable.
+# Pre-open path checks (#1904). Opening a FIFO would block shell startup, and
+# opening a symlink follows it to wherever it points. One check per line keeps
+# each independently mutation-testable. An unreadable cache (e.g. another
+# user's 0600 file) gets past these and fails the open itself, which the
+# callers silence.
 #
 # Residual risk (#1943): a same-user swap of the path to a FIFO between these
 # checks and the open can still block the open (a hang, never a bypass: the
@@ -48,7 +48,6 @@ _op_secrets_cache_openable() {
     local _c="$1"
     [ -f "$_c" ] || return 1
     [ ! -L "$_c" ] || return 1
-    [ -r "$_c" ] || return 1
 }
 
 # Post-open checks on the file the caller opened on fd 9 (#1943). Sourcing
@@ -78,7 +77,11 @@ op_secrets_cache_get() {
         '' | *[!A-Za-z0-9_]* | [0-9]*) return 2 ;;
     esac
     _op_secrets_cache_openable "$_cache" || return 1
-    _op_secrets_cache_get_open "$_name" "$_cache" 9<"$_cache"
+    # An unreadable cache, or a lost race (cache unlinked after the pre-open
+    # checks), fails the 9< open. 2>/dev/null precedes 9< so that error stays
+    # silent at shell start; fd 8 carries the caller's stderr back in for the
+    # function body.
+    { _op_secrets_cache_get_open "$_name" "$_cache" 2>&8 8>&-; } 8>&2 2>/dev/null 9<"$_cache"
 }
 
 # op_secrets_cache_get with the cache already open on fd 9.
@@ -97,9 +100,9 @@ _op_secrets_cache_get_open() {
 op_secrets_cache_load() {
     local _cache="${1:-$_OP_SECRETS_CACHE_DEFAULT}"
     _op_secrets_cache_openable "$_cache" || return 0
-    # || : keeps a lost race (cache unlinked before the open) from tripping a
-    # caller's set -e; load never fails.
-    _op_secrets_cache_load_open "$_cache" 9<"$_cache" || :
+    # As in get, a failed open is silent; || : keeps it from tripping a
+    # caller's set -e, since load never fails.
+    { _op_secrets_cache_load_open "$_cache" 2>&8 8>&-; } 8>&2 2>/dev/null 9<"$_cache" || :
     return 0
 }
 
