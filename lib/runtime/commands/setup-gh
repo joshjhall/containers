@@ -149,9 +149,10 @@ BASHRC
 
 # The current block's header, as ONE predicate shared by the append check
 # below and the leftover warning, so they can never disagree (#1928):
-# optional leading whitespace, then "(v3" not followed by another digit.
+# optional leading whitespace, then "(v3" (spaced or not) not followed by
+# another digit.
 _HEADER_STEM='# setup-gh: GITHUB_TOKEN'
-_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]+\\(v3([^0-9]|\$)"
+_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]*\\(v3([^0-9]|\$)"
 
 _persist_token() {
     local rc="${HOME}/.bashrc"
@@ -179,8 +180,9 @@ _warn_leftover_snippets() {
     _warn_leftover_headers "$1" "$_HEADER_STEM" GITHUB_TOKEN
 }
 
-# Warn once per line of $1 that is a $2 header (word-bounded, any leading
-# whitespace) but not the current v3 one. The quoted line is operator text:
+# Warn once per line of $1 that is a $2 header (any leading whitespace; the
+# stem ends at a non-identifier char, so `GITHUB_TOKENS` is not one, while
+# `GITHUB_TOKEN(v2` and `GITHUB_TOKEN:` are) but not the current v3 one. The quoted line is operator text:
 # control characters are stripped, it is trimmed, and capped at 120 chars.
 _warn_leftover_headers() {
     local rc="$1" stem="$2" var="$3" line
@@ -190,7 +192,7 @@ _warn_leftover_headers() {
         line="${line%"${line##*[![:space:]]}"}"
         [ "${#line}" -gt 120 ] && line="${line:0:117}..."
         _warn "${rc} still has an older token block ('${line}' — hand-edited, or the rc-snippet helper was unavailable) that can export ${var} into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
-    done < <(command grep -E "^[[:space:]]*${stem}([[:space:]]|\$)" "$rc" 2>/dev/null \
+    done < <(command grep -E "^[[:space:]]*${stem}([^A-Za-z0-9_]|\$)" "$rc" 2>/dev/null \
         | command grep -vE "$_V3_HEADER_RE")
 }
 

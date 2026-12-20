@@ -156,9 +156,10 @@ BASHRC
 
 # The current block's header, as ONE predicate shared by the append check
 # below and the leftover warning, so they can never disagree (#1928):
-# optional leading whitespace, then "(v3" not followed by another digit.
+# optional leading whitespace, then "(v3" (spaced or not) not followed by
+# another digit.
 _HEADER_STEM='# setup-glab: GITLAB_TOKEN'
-_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]+\\(v3([^0-9]|\$)"
+_V3_HEADER_RE="^[[:space:]]*${_HEADER_STEM}[[:space:]]*\\(v3([^0-9]|\$)"
 
 _persist_token() {
     local rc="${HOME}/.bashrc"
@@ -192,7 +193,7 @@ _warn_leftover_headers() {
         line="${line%"${line##*[![:space:]]}"}"
         [ "${#line}" -gt 120 ] && line="${line:0:117}..."
         _warn "${rc} still has an older token block ('${line}' — hand-edited, or the rc-snippet helper was unavailable) that can export ${var} into every shell, where editor env probes copy it onto host-visible argv — remove that block by hand"
-    done < <(command grep -E "^[[:space:]]*${stem}([[:space:]]|\$)" "$rc" 2>/dev/null \
+    done < <(command grep -E "^[[:space:]]*${stem}([^A-Za-z0-9_]|\$)" "$rc" 2>/dev/null \
         | command grep -vE "$_V3_HEADER_RE")
 }
 

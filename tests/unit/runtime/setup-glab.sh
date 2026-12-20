@@ -1182,4 +1182,25 @@ test_glab_header_cap_boundary() {
 run_test_with_setup test_glab_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
 run_test_with_setup test_glab_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
 
+# #1928: punctuation right after the stem still marks a header (the stem ends
+# at a non-identifier char), and a bare "(v3" header is the v3 block — not
+# warned about, and no duplicate v3 block appended.
+test_glab_punctuated_and_bare_v3_headers() {
+    command printf 'before\n# setup-glab: GITLAB_TOKEN(v2, edited)\n# setup-glab: GITLAB_TOKEN:\n' >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_glab_authed) || true
+    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN(v2, edited)' —" \
+        "A header with no space before its suffix is warned about"
+    assert_contains "$output" "older token block ('# setup-glab: GITLAB_TOKEN:' —" \
+        "A header with punctuation right after the stem is warned about"
+    command printf 'before\n# setup-glab: GITLAB_TOKEN (v3\n' >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "A header ending at (v3 is the current block, not a leftover"
+    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "No duplicate v3 block is appended beside a bare (v3 header"
+}
+
+run_test_with_setup test_glab_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
+
 generate_report
