@@ -1199,6 +1199,12 @@ test_glab_punctuated_and_bare_v3_headers() {
         "A header ending at (v3 is the current block, not a leftover"
     assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
         "No duplicate v3 block is appended beside a bare (v3 header"
+    command printf 'before\n# setup-glab: GITLAB_TOKEN(v3, unspaced)\n' >"$TEST_HOME/.bashrc"
+    output=$(_run_setup_glab_authed) || true
+    assert_not_contains "$output" "still has an older token block" \
+        "An unspaced (v3 header is the current block, not a leftover"
+    assert_equals "1" "$(command grep -c '# setup-glab: GITLAB_TOKEN' "$TEST_HOME/.bashrc")" \
+        "No duplicate v3 block is appended beside an unspaced (v3 header"
 }
 
 run_test_with_setup test_glab_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
