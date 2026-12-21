@@ -75,13 +75,18 @@ _cfg() {
 
 # Point _in_lib at a sed mutant of a mktemp copy of the lib and wipe the
 # previous run's calls/config. Returns 1 (after failing the test) when sed
-# errors or the expression changes nothing, so a stale or malformed mutation
-# can't pass vacuously.
+# errors, the expression changes nothing, or the mutant no longer parses, so a
+# stale or malformed mutation can't pass vacuously (a lib that fails to source
+# would satisfy every assert_not_equals below for the wrong reason).
 _use_mutant() {
     local m
     m=$(command mktemp "$TEST_TEMP_DIR/mutant.XXXXXX")
     if ! command sed -e "$1" "$MCP_LIB" >"$m" || command cmp -s "$MCP_LIB" "$m"; then
         assert_equals "" "mutation did not apply: $1" "mutation applies"
+        return 1
+    fi
+    if ! command bash -n "$m" 2>/dev/null; then
+        assert_equals "" "mutant does not parse: $1" "mutant is valid bash"
         return 1
     fi
     LIB_UNDER_TEST="$m"
@@ -168,7 +173,8 @@ test_list_npx_passthrough() {
     # shellcheck disable=SC2016
     _use_mutant 's/-- npx -y "\$mcp_name"/-- npx "$mcp_name"/' || return
     _in_lib -- 'configure_mcp_list "@acme/widget-server" T' >/dev/null
-    assert_not_equals "$want" "$(_adds)" "Mutant (no -y) is caught"
+    assert_equals "mcp add -s user -t stdio widget-server -- npx @acme/widget-server" "$(_adds)" \
+        "Mutant (no -y) is caught"
 }
 
 test_list_invalid_package_rejected() {
