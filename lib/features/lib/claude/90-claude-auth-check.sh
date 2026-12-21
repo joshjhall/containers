@@ -21,7 +21,7 @@ __claude_auth_prompt_check() {
     [ "$__CLAUDE_AUTH_CHECK_COUNTER" -ne 0 ] && return 0
 
     # Check for authentication (token or OAuth)
-    if [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; then
+    if [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}" ]; then
         echo ""
         echo "[claude] Token authentication detected! Running setup in background..."
         (claude-setup && touch "$marker_file") &>/dev/null &

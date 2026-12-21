@@ -587,7 +587,7 @@ within `BACKOFF` seconds after an `op` outage clears.
 
 | Variable                      | Default                         | Purpose                                        |
 | ----------------------------- | ------------------------------- | ---------------------------------------------- |
-| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh, wrapper, ACP)             |
+| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh and every reader)          |
 | `CLAUDE_AUTH_REFRESH_TIMEOUT` | `10`                            | Seconds to wait for `op read`                  |
 | `CLAUDE_AUTH_REFRESH_MIN_AGE` | `60`                            | Skip `op` within this long of a refresh (`0` = off) |
 | `CLAUDE_AUTH_REFRESH_BACKOFF` | `300`                           | Skip `op` this long after a failure (`0` = off) |

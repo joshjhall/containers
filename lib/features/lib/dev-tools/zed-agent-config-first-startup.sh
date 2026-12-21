@@ -25,7 +25,7 @@ set -euo pipefail
 
 WRAPPER="/usr/local/bin/claude-acp-launch"
 OP_CACHE="/dev/shm/op-secrets-cache"
-TOKEN_FILE="/dev/shm/anthropic-auth-token"
+TOKEN_FILE="${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
 AGENT_LABEL="Claude Code (container)"
 
 ZED_SETTINGS_DIR="${HOME}/.config/zed"
