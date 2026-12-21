@@ -969,6 +969,7 @@ test_feature_lib_mapping_emits_mirrored_suites() {
     out=$(map_to_test "lib/features/lib/claude/claude-plugin-lib.sh" | command sort)
     assert_equals "$TESTS_DIR/unit/features/claude-code-setup.sh
 $TESTS_DIR/unit/features/lib/claude/startup-scripts.sh
+$TESTS_DIR/unit/features/lib/claude/test_auth_token_file_readers.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_auth_refresh.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_mcp_lib.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_op_gate.sh
