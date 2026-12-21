@@ -39,6 +39,9 @@
 # is printed byte-for-byte either way, so its em dashes are unaffected.
 # The setting is function-local: the caller's locale comes back on return.
 #
+# Report lines that are not refusals use it too whenever they name such a path:
+# a repo root, a tracked symlink, or a symlink target (issue #1987).
+#
 # Args: printf format, then its arguments
 fs_health_refuse() {
     local LC_ALL=C
@@ -202,12 +205,17 @@ check_ignorecase() {
     fi
 
     local shown="${current:-unset}"
-    command echo "$LOG_PREFIX $root is on a case-insensitive mount" >&2
-    command echo "$LOG_PREFIX git core.ignorecase is '$shown' (incorrect for this mount)" >&2
+    # %q on the root here and below (issue #1987): in workspace scope it is a
+    # discovered entry, so whoever can write under the workspace chose its name.
+    fs_health_refuse '%s %q is on a case-insensitive mount\n' "$LOG_PREFIX" "$root"
+    # The value is %q too: it comes from the repo's own config, which sits on
+    # the same mount. Today git refuses a non-boolean core.ignorecase before
+    # the scan gets here, so this is defense in depth, not a reachable leak.
+    fs_health_refuse '%s git core.ignorecase is %q (incorrect for this mount)\n' "$LOG_PREFIX" "$shown"
 
     if [ "$FIX_ENABLED" != "true" ]; then
         command echo "$LOG_PREFIX SKIP_CASE_FIX=true — not changing it. To fix manually:" >&2
-        command echo "$LOG_PREFIX   git -C $root config core.ignorecase true" >&2
+        fs_health_refuse '%s   git -C %q config core.ignorecase true\n' "$LOG_PREFIX" "$root"
         return 0
     fi
 
@@ -270,7 +278,10 @@ symlink_stale_reason() {
     fi
 
     if [ "$size" = "0" ] && [ -n "$target" ]; then
-        command printf '%s\n' "st_size=0, target '$target'"
+        # %q under the C locale (issue #1987): the target is the symlink's
+        # content, which whoever wrote the link chose, and this reason string
+        # is printed verbatim by the caller.
+        LC_ALL=C command printf 'st_size=0, target %q\n' "$target"
         return 0
     fi
 
@@ -307,11 +318,15 @@ check_symlinks() {
 
         reason=$(symlink_stale_reason "$path" "$target") || continue
 
-        command echo "$LOG_PREFIX ${label_prefix}${rel}: stale symlink attributes ($reason)" >&2
+        # %q for every name below (issue #1987): the tracked path, its root,
+        # and the link target all came off the mount. `reason` is already
+        # escaped by symlink_stale_reason, so it goes through %s.
+        fs_health_refuse '%s %q: stale symlink attributes (%s)\n' \
+            "$LOG_PREFIX" "${label_prefix}${rel}" "$reason"
 
         if [ "$FIX_ENABLED" != "true" ]; then
             command echo "$LOG_PREFIX SKIP_CASE_FIX=true — not repairing. To fix manually:" >&2
-            command echo "$LOG_PREFIX   ln -sfn $target $path" >&2
+            fs_health_refuse '%s   ln -sfn %q %q\n' "$LOG_PREFIX" "$target" "$path"
             continue
         fi
 
@@ -319,9 +334,10 @@ check_symlinks() {
         # directory would create the new link *inside* that directory.
         # The target is unchanged, so content and git blob identity are intact.
         if /usr/bin/ln -sfn "$target" "$path" 2>/dev/null; then
-            command echo "$LOG_PREFIX refreshed ${label_prefix}${rel} -> $target" >&2
+            fs_health_refuse '%s refreshed %q -> %q\n' "$LOG_PREFIX" "${label_prefix}${rel}" "$target"
         else
-            command echo "$LOG_PREFIX Warning: could not refresh ${label_prefix}${rel} (read-only mount?)" >&2
+            fs_health_refuse '%s Warning: could not refresh %q (read-only mount?)\n' \
+                "$LOG_PREFIX" "${label_prefix}${rel}"
         fi
     done < <(fs_git "$root" "$git_dir" ls-files -s 2>/dev/null |
         /usr/bin/awk -F'\t' '$1 ~ /^120000 / { print $2 }')
@@ -362,7 +378,7 @@ check_symlinks() {
 #       $3 = pinned git dir (see fs_git).
 check_symlink_xattr() {
     local root="$1" label_prefix="$2" git_dir="$3"
-    local rel candidate rc=0
+    local rel candidate qroot rc=0
 
     # Probing ONE symlink is enough — the condition belongs to the mount, not to
     # any individual link, so probing every one would buy the same answer at a
@@ -407,7 +423,9 @@ except Exception:
     # the condition — reporting on 2 would cry wolf wherever python3 is absent.
     [ "$rc" = "1" ] || return 0
 
-    command echo "$LOG_PREFIX ${label_prefix}${rel}: symlink xattr returns ELOOP — docker builds from this root will fail (issue #977)" >&2
+    # %q on the tracked path and the root (issue #1987): both came off the mount.
+    fs_health_refuse '%s %q: symlink xattr returns ELOOP — docker builds from this root will fail (issue #977)\n' \
+        "$LOG_PREFIX" "${label_prefix}${rel}"
     command echo "$LOG_PREFIX   BuildKit aborts with: error from sender: failed to xattr ... too many levels of symbolic links" >&2
     command echo "$LOG_PREFIX   Fixed by the bindfs --xattr-none overlay, which applies on container RESTART." >&2
     # The null separator is emitted as `printf "%s%c", $2, 0` and NOT as the
@@ -418,9 +436,13 @@ except Exception:
     # with spaces. `%c` with a 0 argument emits a real NUL on both mawk and
     # gawk. Verified by test_xattr_report_workaround_survives_a_path_with_spaces,
     # which RUNS this emitted line rather than pattern-matching it.
+    # The remedy keeps echo with a pre-quoted root rather than going through
+    # fs_health_refuse: its awk program is full of printf directives (%s%c)
+    # that would collide with the format string.
+    qroot=$(LC_ALL=C command printf '%q' "$root")
     command echo "$LOG_PREFIX   Until then, build with the tracked symlinks temporarily removed:" >&2
-    command echo "$LOG_PREFIX     git -C $root ls-files -s | command awk -F'\\t' '\$1 ~ /^120000 / { printf \"%s%c\", \$2, 0 }' | xargs -0 rm -f" >&2
-    command echo "$LOG_PREFIX     <run the build>, then: git -C $root checkout -- ." >&2
+    command echo "$LOG_PREFIX     git -C $qroot ls-files -s | command awk -F'\\t' '\$1 ~ /^120000 / { printf \"%s%c\", \$2, 0 }' | xargs -0 rm -f" >&2
+    command echo "$LOG_PREFIX     <run the build>, then: git -C $qroot checkout -- ." >&2
 
     return 0
 }

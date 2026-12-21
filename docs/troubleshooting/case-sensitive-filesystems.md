@@ -96,7 +96,7 @@ workspace is healthy, so any output means it acted:
 
 ```text
 [fs-health] /workspace/myproject is on a case-insensitive mount
-[fs-health] git core.ignorecase is 'unset' (incorrect for this mount)
+[fs-health] git core.ignorecase is unset (incorrect for this mount)
 [fs-health] set core.ignorecase=true (opt out with SKIP_CASE_FIX=true)
 ```
 
