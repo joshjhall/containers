@@ -277,7 +277,7 @@ _ws_repo() {
 
 # A github.com repo plus a self-hosted GitLab repo nested at the scan's
 # -maxdepth 4 limit (ws/group/sub/proj/.git), so the `gitlab\.` alternative
-# and the depth bound are both exercised.
+# is exercised; test_autodetect_depth_bound pins the limit itself.
 _forge_repos() {
     _ws_repo app "git@github.com:acme/app.git"
     _ws_repo group/sub/proj "https://gitlab.example.org/group/sub/proj.git"
@@ -325,6 +325,39 @@ test_autodetect_gates_each_forge_on_its_own_token() {
     _use_mutant 's/if \[ -n "\${GITLAB_TOKEN:-}" \] || \[ -n "\${OP_GITLAB_TOKEN_REF:-}" \]; then/if true; then/' || return
     _autodetect GITHUB_TOKEN=gh-x >/dev/null
     assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "Mutant (gitlab token gate removed) is caught"
+}
+
+# Shells no longer export resolved tokens (#1870), so an OP_*_TOKEN_REF alone
+# must open each forge's gate.
+test_autodetect_op_refs_open_the_gate() {
+    _forge_repos
+    _autodetect OP_GITHUB_TOKEN_REF=op://v/gh/token OP_GITLAB_TOKEN_REF=op://v/gl/token >/dev/null
+    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "OP_*_TOKEN_REF alone adds both registry MCPs"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/ || \[ -n "\${OP_GITHUB_TOKEN_REF:-}" \]//' || return
+    _autodetect OP_GITHUB_TOKEN_REF=op://v/gh/token OP_GITLAB_TOKEN_REF=op://v/gl/token >/dev/null
+    assert_equals "$GL_ADD" "$(_adds)" "Mutant (OP_GITHUB_TOKEN_REF branch dropped) is caught"
+}
+
+# The scan reaches ws/a/b/c/.git (depth 4) but not ws/x/y/z/w/.git (depth 5).
+test_autodetect_depth_bound() {
+    _ws_repo a/b/c "git@github.com:acme/at-limit.git"
+    _ws_repo x/y/z/w "https://gitlab.com/acme/too-deep.git"
+    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
+    assert_equals "$GH_ADD" "$(_adds)" "Repo at depth 4 detected, repo at depth 5 ignored"
+
+    # An empty add list is also what a run that died early leaves, so pin
+    # that the mutant ran to completion.
+    local out
+    _use_mutant 's/find \/workspace -maxdepth 4 /find \/workspace -maxdepth 3 /' || return
+    out=$(_in_lib WS="$TEST_TEMP_DIR/ws" GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y -- "$AUTODETECT; echo rc=\$?")
+    assert_contains "$out" "rc=0" "Mutant (depth narrowed to 3) ran to completion"
+    assert_equals "" "$(_adds)" "Mutant (depth narrowed to 3) is caught"
+
+    _use_mutant 's/find \/workspace -maxdepth 4 /find \/workspace -maxdepth 5 /' || return
+    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
+    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "Mutant (depth widened to 5) is caught"
 }
 
 test_autodetect_ignores_non_forge_remote() {
@@ -872,6 +905,8 @@ run_test test_autodetect_missing_registry "Forge auto-detect skips when the regi
 run_test test_autodetect_adds_both_forges_with_tokens "Forge auto-detect: github + gitlab remotes with tokens"
 run_test test_autodetect_no_tokens_adds_nothing "Forge auto-detect: no token, no add"
 run_test test_autodetect_gates_each_forge_on_its_own_token "Forge auto-detect: each forge gated on its own token"
+run_test test_autodetect_op_refs_open_the_gate "Forge auto-detect: OP_*_TOKEN_REF alone opens the gate"
+run_test test_autodetect_depth_bound "Forge auto-detect: scan stops at depth 4"
 run_test test_autodetect_ignores_non_forge_remote "Forge auto-detect: non-forge remote ignored"
 
 run_test test_list_registry_short_name "configure_mcp_list: registry short name"
