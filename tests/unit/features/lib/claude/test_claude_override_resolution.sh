@@ -13,6 +13,7 @@
 # A value mixing `none` with entries is refused and resolution continues at the
 # NEXT tier — not straight to the built-ins (#1331). So runtime `none,foo` over
 # a build-time `none` yields the empty list: the build-time opt-out still holds.
+# The exception is CLAUDE_DISABLED_PLUGINS, which keeps its other entries.
 #
 # The functions under test are EXTRACTED FROM PRODUCTION and eval'd, never
 # mirrored by hand: a mirror keeps passing after the real resolver changes
@@ -333,6 +334,37 @@ test_file_path_falls_through_on_empty() {
     assert_equals "default" "$(command cat "$_RESOLVED_FROM_FILE")" "resolved from defaults"
 }
 
+# The deny-list is the exception to refusing a mixed value: dropping it would let
+# every plugin it names run (#2008). Sourced whole, so the kill-switch is tested
+# through _plugin_is_denied as the install loops call it.
+# Usage: _denied VAR=value... → prints denied/allowed for workflow, dev-core, x
+_denied() {
+    command env -i BASH_ENV= PATH="$PATH" "$@" bash -c '. "$1" || exit 1
+        for p in workflow dev-core x; do
+            _plugin_is_denied "$p" && printf "denied " || printf "allowed "
+        done
+        command rm -f "$_RESOLVED_FROM_FILE"' _ "$PLUGIN_LIB" 2>"$_STDERR_FILE"
+}
+
+test_deny_list_ignores_stray_none() {
+    local val out
+    for val in 'workflow,none' 'workflow, "none"' 'none,workflow' "'workflow','none'" \
+        '"workflow,none"' $'workflow\nnone'; do
+        out=$(_denied CLAUDE_DISABLED_PLUGINS="$val")
+        assert_equals "denied allowed allowed " "$out" "[$val] still denies workflow, and only it"
+        assert_contains "$(command cat "$_STDERR_FILE")" "'none' ignored, the others stay disabled" \
+            "[$val] warns about the stray none"
+    done
+    out=$(_denied CLAUDE_DISABLED_PLUGINS='workflow,none,dev-core')
+    assert_equals "denied denied allowed " "$out" "every named plugin is denied"
+    out=$(_denied CLAUDE_DISABLED_PLUGINS_DEFAULT='workflow,none')
+    assert_equals "denied allowed allowed " "$out" "the build-time default behaves the same"
+    out=$(_denied CLAUDE_DISABLED_PLUGINS='"none"' CLAUDE_DISABLED_PLUGINS_DEFAULT='workflow')
+    assert_equals "allowed allowed allowed " "$out" "none on its own still denies nothing"
+    assert_equals "" "$(command cat "$_STDERR_FILE")" "and does not warn"
+}
+
+run_test test_deny_list_ignores_stray_none "deny-list: a stray none does not drop the other entries (#2008)"
 run_test test_mixed_warning_hides_header_value "mixed: the warning does not print header values (#2008)"
 run_test test_mixed_warning_shows_plain_names "mixed: the warning shows a plain list as written"
 run_test test_multiline_header_list_warns_once "multi-line header list: only the split warns"

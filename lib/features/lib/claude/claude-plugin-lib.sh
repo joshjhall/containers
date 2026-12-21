@@ -73,7 +73,8 @@ unset _claude_trim_lib
 # Classify one override tier's value (#1316). Prints exactly one word:
 #   unset — empty or whitespace-only: fall through to the next tier
 #   none  — the explicit opt-out: resolve to an empty list
-#   mixed — `none` alongside other entries: refuse, fall through (never partial)
+#   mixed — `none` alongside other entries: refuse, fall through (never partial),
+#           except for the deny-list, which keeps its other entries
 #   list  — an ordinary list: use it verbatim
 # Parsed with _split_list, so an entry here is exactly an entry the install loops
 # see: a quoted `none` is the opt-out (#2023) and a `none` on its own line of a
@@ -113,6 +114,9 @@ _classify_override_value() {
 # no defaults; it means the same at build time and runtime (#1316). An empty
 # value is treated as unset at every tier — build time cannot tell "not passed"
 # from "passed empty", so runtime must not give "" a different meaning.
+# A tier mixing `none` with entries is refused, except in CLAUDE_DISABLED_PLUGINS:
+# refusing a deny-list would let every plugin in it run, so there the `none` is
+# ignored and the list is used (#2008).
 # Warnings go to stderr: callers capture stdout with $().
 # Usage: _resolve_override_list "CLAUDE_PLUGINS" "default1,default2"
 # Output: the resolved list string (empty for `none`)
@@ -126,7 +130,7 @@ _resolve_override_list() {
     local default_val="${!default_var:-}"
     [ "$default_val" = "__UNSET__" ] && default_val=""
 
-    local tier_var tier_val kind
+    local tier_var tier_val kind shown
     for tier_var in "$var_name" "$default_var"; do
         if [ "$tier_var" = "$var_name" ]; then
             tier_val="$runtime_val"
@@ -146,10 +150,17 @@ _resolve_override_list() {
             mixed)
                 # Show a plain list of names only: an MCP value with a URL or a
                 # header (`=`, `|`, `:`, ...) can hold a token
-                case "$tier_val" in
-                    *[!a-zA-Z0-9_./@\'\",[:space:]-]*) tier_val="(hidden)" ;;
+                shown="$tier_val"
+                case "$shown" in
+                    *[!a-zA-Z0-9_./@\'\",[:space:]-]*) shown="(hidden)" ;;
                 esac
-                echo "  ⚠ ${tier_var}=${tier_val} mixes 'none' with other entries — ignored" >&2
+                if [ "$var_name" = "CLAUDE_DISABLED_PLUGINS" ]; then
+                    echo "  ⚠ ${tier_var}=${shown} mixes 'none' with other entries — 'none' ignored, the others stay disabled" >&2
+                    # The `none` left in it is inert: no plugin has that name
+                    echo "$tier_val"
+                    return 0
+                fi
+                echo "  ⚠ ${tier_var}=${shown} mixes 'none' with other entries — ignored" >&2
                 ;;
             unset)
                 # Only a set-but-empty RUNTIME value warns: it is the spelling
