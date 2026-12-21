@@ -404,6 +404,11 @@ test_refresh_invalid_tunables_use_defaults() {
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=-5
     assert_equals "0" "$(_op_calls)" "negative MIN_AGE falls back to the 60s default"
     assert_equals "0" "$REFRESH_RC" "invalid tunables still exit 0"
+    # Same fallback for BACKOFF: a young stamp still holds under the 300s default.
+    command touch -d '-120 seconds' "$TEST_TEMP_DIR/token"
+    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_BACKOFF=abc
+    assert_equals "0" "$(_op_calls)" "non-numeric BACKOFF falls back to the 300s default"
 }
 
 test_refresh_success_clears_stamp() {
