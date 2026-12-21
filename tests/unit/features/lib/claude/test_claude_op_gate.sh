@@ -248,6 +248,31 @@ test_claude_setup_executed_passes_guard() {
     done
 }
 
+# #1894: the MCP and build-bound-skills code moved into sourced libs loaded by
+# the same fail-loud loop as CLAUDE_PLUGIN_LIB. With every earlier lib real,
+# a missing later lib must exit 1 naming THAT lib and its override variable —
+# never source a partial set and run on with undefined functions.
+test_claude_setup_missing_split_lib_fails_loud() {
+    local lib_dir="$PROJECT_ROOT/lib/features/lib/claude"
+    local var out rc
+    for var in CLAUDE_MCP_LIB CLAUDE_SKILLS_LIB; do
+        rc=0
+        out=$(command env -i BASH_ENV= HOME="$TEST_TEMP_DIR/home" \
+            PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+            OP_USABLE_LIB="$TEST_TEMP_DIR/absent-op-usable.sh" \
+            CLAUDE_PLUGIN_LIB="$lib_dir/claude-plugin-lib.sh" \
+            CLAUDE_MCP_LIB="$lib_dir/claude-mcp-lib.sh" \
+            CLAUDE_SKILLS_LIB="$lib_dir/claude-skills-lib.sh" \
+            "$var=$TEST_TEMP_DIR/no-$var.sh" \
+            "$CLAUDE_SETUP_BIN" 2>&1) || rc=$?
+        assert_equals "1" "$rc" "$var missing: claude-setup exits 1"
+        assert_contains "$out" "required library not found: $TEST_TEMP_DIR/no-$var.sh" \
+            "$var missing: error names the missing path"
+        assert_contains "$out" "or set $var." \
+            "$var missing: error names the override variable"
+    done
+}
+
 # Ordering tripwire for the #1722 hoist: the source guard, then the setup lock,
 # then the first is_claude_authenticated CALL (its first token-file write). A
 # behavioural check would have to execute claude-setup with a token set, which
@@ -394,6 +419,7 @@ run_test test_claude_setup_skips_without_auth "#1722: claude-setup skips cleanly
 run_test test_claude_setup_token_path_unchanged "#1722: claude-setup token path unchanged (no whoami)"
 run_test test_claude_setup_helper_absent_token_only "#1722: claude-setup falls back to token-only gate without op-usable.sh"
 run_test test_claude_setup_executed_passes_guard "#1722: executed claude-setup (direct + symlink) passes the source guard"
+run_test test_claude_setup_missing_split_lib_fails_loud "#1894: a missing MCP/skills lib fails loud naming its override var"
 run_test test_claude_setup_lock_precedes_first_auth_call "#1722: claude-setup takes its lock before the first auth call"
 run_test test_claude_setup_no_legacy_token_gate "#1711: claude-setup no longer requires OP_SERVICE_ACCOUNT_TOKEN"
 run_test test_watcher_base_url_ref "#1736: auth-watcher resolves OP_ANTHROPIC_BASE_URL_REF without clobbering or failing"
