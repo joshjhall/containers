@@ -326,6 +326,7 @@ configure_mcp_list() {
     fi
 
     local required_env_vars=""
+    local entry_no=0
     # A newline separates entries too, as in _split_list (#2008)
     IFS=',' read -ra MCP_ITEMS <<<"$(_lines_to_commas "$mcp_list")"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
@@ -333,6 +334,7 @@ configure_mcp_list() {
         # values after `|` must keep their inner quotes/backslashes (#1996)
         mcp_entry=$(_trim "$(_unquote "$(_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
+        entry_no=$((entry_no + 1))
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
         # Format: name=url or name=url|Header1:Value1|Header2:Value2
@@ -340,7 +342,7 @@ configure_mcp_list() {
             local http_name="${mcp_entry%%=*}"
             # Validate server name: must be non-empty, alphanumeric with hyphens/underscores
             if [[ ! "$http_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-                echo "  ⚠ Skipping HTTP MCP with invalid name: '$(_loggable_name "$http_name")'"
+                echo "  ⚠ Skipping HTTP MCP entry $entry_no with invalid name: '$(_loggable_name "$mcp_entry")'"
                 continue
             fi
             local http_rest="${mcp_entry#*=}"
@@ -405,9 +407,10 @@ configure_mcp_list() {
             # Unknown name: passthrough as npx -y <package>
             # Validate npm package name to prevent command injection
             if [[ ! "$mcp_name" =~ ^[@a-zA-Z0-9][-a-zA-Z0-9_./@]*$ ]]; then
-                # A stray header fragment lands here and may be part of a token,
-                # so never print the entry itself (#2008)
-                echo "  ⚠ Skipping MCP with invalid package name: '$(_loggable_name "$mcp_name")'"
+                # A stray header fragment lands here and may be part of a token.
+                # What fails this check does not have the shape of a name, so it
+                # prints as (hidden); the entry number locates it (#2008)
+                echo "  ⚠ Skipping MCP entry $entry_no with invalid package name: '$(_loggable_name "$mcp_name")'"
                 continue
             fi
             local short_name

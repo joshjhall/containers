@@ -96,21 +96,20 @@ _split_list() {
     done
 }
 
-# Name of an MCP list entry that is safe to log. A header value split at a comma
-# or newline arrives as an entry of its own and may be part of a token, so only
-# text that looks like a name (quotes included, to show a quoting mistake) is
-# printed: cut at the first `|`, `:` or whitespace, hidden if anything else is
-# left in it, such as the `=` or `+` of base64.
+# Name of an MCP list entry for a log line, or `(hidden)`. A header value split
+# at a comma or newline arrives as an entry of its own and may be part of a
+# token, so nothing is cut out of an entry to print: all of it (for name=url,
+# all of it before the =url) must have the shape of a name.
+# A fragment that has that shape cannot be told from a name here (#2025).
 # Usage: echo "unknown MCP '$(_loggable_name "$entry")'"
 _loggable_name() {
     local name="$1"
-    # name=url: the name is what precedes the `=`
     case "$name" in
-        *=http://* | *=https://*) name="${name%%=*}" ;;
+        *=http://* | *=https://*) name="${name%%=http*}" ;;
     esac
-    name="${name%%[|:[:space:]]*}"
-    case "$name" in
-        *[!a-zA-Z0-9_./@\'\"-]*) command printf '(hidden)' ;;
-        *) command printf '%s' "$name" ;;
-    esac
+    if [[ "$name" =~ ^[@a-zA-Z0-9][-a-zA-Z0-9_./@]*$ ]]; then
+        command printf '%s' "$name"
+    else
+        command printf '(hidden)'
+    fi
 }

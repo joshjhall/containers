@@ -566,7 +566,7 @@ test_list_trims_entry_whitespace() {
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
         'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
-    assert_contains "$out" "Skipping HTTP MCP with invalid name: ''" "Mutant ran and rejected the untrimmed name"
+    assert_contains "$out" "Skipping HTTP MCP entry 1 with invalid name: '(hidden)'" "Mutant ran and rejected the untrimmed name"
 }
 
 # One pair of quotes wrapping a whole entry is dropped (env files passed through
@@ -582,14 +582,18 @@ test_list_unquotes_wrapped_entry() {
     # (Lone quote first: the value must not read as one wrapped list, #2010.)
     out=$(_in_lib MCPS="', 'codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mismatched pair and lone quote are not unquoted"
-    assert_contains "$out" "invalid package name: ''codegraph\"'" "Mismatched pair reaches the name check intact"
-    assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
+    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Lone quote is rejected by the name check"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mismatched pair is rejected by the name check"
+    # The log hides both, so pin that they are kept as typed at the source.
+    # shellcheck disable=SC2016
+    out=$(_in_lib A="'" B="'codegraph\"" -- 'echo "[$(_unquote "$A")][$(_unquote "$B")]"')
+    assert_equals "[']['codegraph\"]" "$out" "Lone quote and mismatched pair are kept as typed"
 
     # shellcheck disable=SC2016
     _use_mutant 's/"\$(_unquote "\$(_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
     out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
-    assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and rejected the quoted name"
 
     # A pattern that strips on the opening quote alone unquotes a mismatched pair.
     _use_mutant "s/\\\\') s=/) s=/" trim || return
@@ -634,19 +638,19 @@ test_list_unquotes_whole_list() {
     : >"$TEST_TEMP_DIR/claude.calls"
     out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
-    assert_contains "$out" "invalid package name: ''codegraph'" "Lone leading quote reaches the name check intact"
+    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Lone leading quote is rejected by the name check"
 
     # Mismatched outer quotes are not a wrapping pair: the value is split as typed.
     : >"$TEST_TEMP_DIR/claude.calls"
     out=$(_in_lib MCPS="\"codegraph,codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mismatched outer quotes are not stripped"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mismatched outer quotes reach the name check intact"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Both halves of a mismatched outer pair are rejected"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
     _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (whole-list quotes kept): no entry resolves"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and rejected the half-quoted entry"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and rejected the half-quoted entries"
     out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
     assert_contains "$out" "Configuring T..." "Mutant (quotes kept): empty wrapped list is no longer a no-op"
 
@@ -656,14 +660,14 @@ test_list_unquotes_whole_list() {
     _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' trim || return
     out=$(_in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no inner-quote guard): per-entry quoting breaks"
-    assert_contains "$out" "invalid package name: 'codegraph''" "Mutant ran and stripped the per-entry pair"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and stripped the per-entry pair"
 
     # A guard that refuses on ANY inner quote breaks the other-kind case.
     # shellcheck disable=SC2016
     _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' trim || return
     out=$(_in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (guard matches either quote kind) is caught"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and left the outer pair"
+    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Mutant ran and left the outer pair"
 }
 
 # A JSON array quoted as a whole (`'[...]'`) starts with a quote, not `[`, so
@@ -1076,15 +1080,25 @@ test_configure_list_multiline_headers() {
 
 # A stray header fragment must not put its value in the setup log (#2008).
 test_configure_list_stray_header_redacted() {
-    local out bad='X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test,Token s3cret=https://y.test,s3cret==,ab+s3cret,s3cret+ab=https://y.test'
-    out=$(_in_lib MCPS="$bad" -- 'configure_mcp_list "$MCPS" T')
-    assert_contains "$out" "invalid package name: 'X-Key'" "a stray header is reported by its name"
-    assert_contains "$out" "invalid package name: 'Bearer'" "a stray value is cut at the space"
-    assert_contains "$out" "invalid name: 'X-Url'" "so is a stray header holding a URL"
-    assert_contains "$out" "invalid name: 'Token'" "and a stray value holding one"
-    assert_contains "$out" "invalid package name: '(hidden)'" "a bare base64 fragment is hidden whole"
-    assert_contains "$out" "invalid name: '(hidden)'" "also when it holds a URL"
-    assert_not_contains "$out" "s3cret" "no value is ever printed"
+    local out frag n=0 rejected
+    # One fragment at a time: each must be rejected, by number, and unprinted.
+    for frag in 'X-Key: s3cret' '|X-Key:s3cret' 'Bearer s3cret' 's3cret tail' 's3cret|X-Other: v' \
+        's3cret:tail' 's3cret==' 'ab+s3cret' 's3cret"' '-s3cret' '_s3cret' '.s3cret' \
+        'X-Url: s3cret=https://y.test' 'Token s3cret=https://y.test' 's3cret+ab=https://y.test' \
+        's3cret|X-Url: v=https://y.test' '-s3cret=https://y.test'; do
+        n=$((n + 1))
+        # shellcheck disable=SC2016
+        out=$(_in_lib MCPS="codegraph,$frag" -- 'configure_mcp_list "$MCPS" T')
+        rejected=$(command printf '%s\n' "$out" | command grep -c "entry 2 with invalid .*name: '(hidden)'" || true)
+        assert_equals "1" "$rejected" "[$frag] is rejected by its position"
+        assert_not_contains "$out" "s3cret" "[$frag] is never printed"
+    done
+    assert_equals "17" "$n" "every fragment ran"
+
+    # A rejected entry that does read as a name is still named.
+    # shellcheck disable=SC2016
+    out=$(_in_lib MCPS='my.server=https://y.test' -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "entry 1 with invalid name: 'my.server'" "a name-shaped server name is shown"
 }
 
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
