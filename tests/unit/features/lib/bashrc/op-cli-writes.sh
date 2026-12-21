@@ -440,10 +440,12 @@ STUB
 # disowned `( ... ) &` job. Source $1 in a non-interactive bash, record the
 # job's PID and the parent's INT/TERM traps, then wait for the job — it is not
 # the test's child, so poll /proc until it is gone or a zombie (5s cap).
-# Print "traps=<none|set> " + _writes_verdict.
+# Print "done=<yes|timeout|nopid> mvhit=<yes|no> traps=<none|set> " +
+# _writes_verdict, so an all-zero verdict from a job that never ran or never
+# reached the stubbed mv cannot pass for a clean one.
 _run_bg_writes() {
-    local pid state traps=set
-    command rm -f "$TEST_TEMP_DIR/bg.pid" "$TEST_TEMP_DIR/traps"
+    local pid state traps=set done=nopid mvhit=no
+    command rm -f "$TEST_TEMP_DIR/bg.pid" "$TEST_TEMP_DIR/traps" "$TEST_TEMP_DIR/mv-hit"
     command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
         PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
         OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
@@ -455,15 +457,27 @@ _run_bg_writes() {
         _ "$1" "$TEST_TEMP_DIR" </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
     pid=$(command cat "$TEST_TEMP_DIR/bg.pid" 2>/dev/null || true)
     if [ -n "$pid" ]; then
+        done=timeout
         for _ in $(command seq 50); do
-            state=$(command awk '{print $3}' "/proc/$pid/stat" 2>/dev/null) || break
-            [ -z "$state" ] || [ "$state" = Z ] && break
+            state=$(command awk '{print $3}' "/proc/$pid/stat" 2>/dev/null) || state=""
+            if [ -z "$state" ] || [ "$state" = Z ]; then
+                done=yes
+                break
+            fi
             command sleep 0.1
         done
     fi
     command rm -f "$TEST_TEMP_DIR/bin/mv"
+    [ -e "$TEST_TEMP_DIR/mv-hit" ] && mvhit=yes
     [ -f "$TEST_TEMP_DIR/traps" ] && [ ! -s "$TEST_TEMP_DIR/traps" ] && traps=none
-    printf 'traps=%s %s' "$traps" "$(_writes_verdict)"
+    printf 'done=%s mvhit=%s traps=%s %s' "$done" "$mvhit" "$traps" "$(_writes_verdict)"
+}
+
+# The mv stub: mark that the signal path ran, then TERM the background job
+# (its parent) and itself mid-write.
+_stub_bg_mv() {
+    _stub_cmd mv 'gcp-creds.json' \
+        ": >\"$TEST_TEMP_DIR/mv-hit\"; kill -TERM \$PPID; kill -TERM \$\$; exit 1"
 }
 
 # A TERM mid-write in the background job: no SIGINT case, since bash starts
@@ -475,8 +489,8 @@ test_bg_term_mid_write_leaves_no_temp() {
         return
     }
     _reset_writes
-    _stub_cmd mv 'gcp-creds.json' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
-    assert_equals "traps=none fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+    _stub_bg_mv
+    assert_equals "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
         "$(_run_bg_writes "$BASHRC")" "Background SIGTERM mid-write: temp removed, probe shell untrapped"
 
     # Mutation: the background job no longer installs the in-flight trap.
@@ -486,9 +500,20 @@ test_bg_term_mid_write_leaves_no_temp() {
         return
     }
     _reset_writes
-    _stub_cmd mv 'gcp-creds.json' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
-    assert_equals "traps=none fileref=absent exported=no cache=absent leftovers=1 fetchdirs=1" \
+    _stub_bg_mv
+    assert_equals "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=1 fetchdirs=1" \
         "$(_run_bg_writes "$m")" "Mutant (no trap in the background job) is caught: temp stranded"
+
+    # Mutation: the trap is installed in the probe shell itself, before the
+    # background job is forked — the traps= capture must see it.
+    err=$(_mutant "$m" '/^if \[\[ \$- != \*i\* \]\]; then$/a\    _op_trap_inflight') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_writes
+    _stub_bg_mv
+    assert_equals "done=yes mvhit=yes traps=set fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "$(_run_bg_writes "$m")" "Mutant (trap leaks into the probe shell) is caught: traps=set"
 }
 
 # #1957: TERM to the resolution subshell while git-identity resolution is
