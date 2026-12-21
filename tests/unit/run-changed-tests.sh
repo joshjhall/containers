@@ -373,6 +373,22 @@ test_runtime_lib_fragment_maps_to_script_suites() {
         "an unrelated runtime lib must not pick up the fs-health suites"
 }
 
+# The op_secrets_cache_* hardening tests were split into a suite named after
+# the library (#1953), so an edit to the lib runs them at push time via the
+# basename arm. Pin it: renaming the suite would silently map the lib to
+# nothing again.
+test_op_secrets_cache_lib_maps_to_its_suite() {
+    local out
+    if ! _load_map_to_test; then
+        fail_test "could not extract map_to_test from $RUNNER"
+        return 0
+    fi
+
+    out=$(map_to_test "lib/runtime/lib/op-secrets-cache.sh")
+    assert_equals "$TESTS_DIR/unit/runtime/op-secrets-cache.sh" "$out" \
+        "op-secrets-cache.sh must map to exactly its library suite (#1953)"
+}
+
 # The bin arm fans out to <stem>-*.sh siblings for the same reason the runtime
 # arm does: check-versions.sh was split (#1024), and a changed
 # bin/check-versions.sh must still run the moved checker-mock suite at push time.
@@ -870,6 +886,7 @@ run_test test_runtime_mapping_no_duplicate_paths "runtime mapping emits no dupli
 run_test test_commands_mapping_emits_siblings "commands mapping emits split sibling suites (#1733)"
 run_test test_commands_mapping_without_siblings_succeeds "commands mapping returns 0 when no sibling exists (#1733)"
 run_test test_runtime_lib_fragment_maps_to_script_suites "fs-health fragment maps to the script's suites (#1090)"
+run_test test_op_secrets_cache_lib_maps_to_its_suite "op-secrets-cache lib maps to its split suite (#1953)"
 run_test test_bin_mapping_emits_all_siblings "bin mapping emits every sibling suite (#1024)"
 run_test test_collection_keeps_each_sibling_suite "runner collection keeps each sibling suite as its own path (#1024)"
 run_test test_collection_stops_at_all "runner collection ends with ALL for a foundational file"
