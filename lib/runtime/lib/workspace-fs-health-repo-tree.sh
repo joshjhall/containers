@@ -19,10 +19,31 @@
 #   fs_health_resolve, fs_health_seen, fs_health_mark_scanned
 #                                 (discovery fragment; called at run time, not load time)
 #
+# Defines fs_health_refuse (below), which the sibling fragments also call.
+#
 # Runs inside the caller's process, so the caller's git-environment unset
 # (#886/#894) covers every git call here too.
 #
 # shellcheck disable=SC2154  # globals are owned by the sourcing script
+
+# ============================================================================
+# Refusal output (issue #1959)
+# ============================================================================
+#
+# Print one report line to stderr with printf under the C locale. Every refusal
+# names paths that came off the shared mount, which means whoever can write under
+# the workspace chose them, and %q is what stops them forging log lines. Under a
+# UTF-8 locale, though, bash's %q leaves non-ASCII characters raw. That includes
+# U+202E RIGHT-TO-LEFT OVERRIDE, which visually reorders the line in a terminal.
+# Under LC_ALL=C, %q escapes every non-ASCII byte as $'\NNN'. The format string
+# is printed byte-for-byte either way, so its em dashes are unaffected.
+# The setting is function-local: the caller's locale comes back on return.
+#
+# Args: printf format, then its arguments
+fs_health_refuse() {
+    local LC_ALL=C
+    command printf "$@" >&2
+}
 
 # ============================================================================
 # Pinned git access (issue #922)
@@ -194,7 +215,7 @@ check_ignorecase() {
     # (issue #922). Refused loudly: a git dir that moved under a running scan
     # is exactly what an operator should hear about.
     if ! fs_health_pin_still_holds "$git_dir"; then
-        command printf '%s Warning: git dir %q changed during the scan — not writing core.ignorecase\n' "$LOG_PREFIX" "$git_dir" >&2
+        fs_health_refuse '%s Warning: git dir %q changed during the scan — not writing core.ignorecase\n' "$LOG_PREFIX" "$git_dir"
         return 0
     fi
 
@@ -466,8 +487,10 @@ check_stale_index_lock() {
     # %q everywhere the path is printed: the pasteable commands survive spaces
     # and quotes, and control characters in a crafted submodule path reach the
     # terminal escaped rather than raw.
-    quoted=$(command printf '%q' "$lock")
-    qroot=$(command printf '%q' "$root")
+    # LC_ALL=C for the same reason as fs_health_refuse: under a UTF-8 locale
+    # %q would leave bidi controls in the path raw (issue #1959).
+    quoted=$(LC_ALL=C command printf '%q' "$lock")
+    qroot=$(LC_ALL=C command printf '%q' "$root")
 
     command echo "$LOG_PREFIX stale git index lock (${age}s old): $quoted (issue #1086)" >&2
     command echo "$LOG_PREFIX   Git writes will fail with \"Unable to create '$quoted': File exists\"." >&2
@@ -553,8 +576,8 @@ repair_repo_tree() {
             # these refusals fire exactly when that mount is hostile — a crafted
             # name must not reach the operator's terminal raw (cf.
             # check_stale_index_lock).
-            command printf '%s %q: submodule path resolves to %q, not inside the repo that owns it — not repairing\n' \
-                "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_resolved" >&2
+            fs_health_refuse '%s %q: submodule path resolves to %q, not inside the repo that owns it — not repairing\n' \
+                "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_resolved"
             continue
         fi
 
@@ -584,8 +607,8 @@ repair_repo_tree() {
             "${git_dir}/modules/"*) ;;
             "${common_dir:-/nonexistent}/modules/"*) ;;
             *)
-                command printf '%s %q: submodule git dir %q is outside the repo that owns it — not repairing\n' \
-                    "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_git_dir" >&2
+                fs_health_refuse '%s %q: submodule git dir %q is outside the repo that owns it — not repairing\n' \
+                    "$LOG_PREFIX" "${label_prefix}${rel}" "$sub_git_dir"
                 continue
                 ;;
         esac

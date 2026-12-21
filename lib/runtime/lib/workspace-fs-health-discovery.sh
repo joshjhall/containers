@@ -288,7 +288,7 @@ entry_git_dir_is_trusted() {
     # and keeps #922's order: a swap landing after git ran resolves somewhere
     # other than <entry>/.git and is refused below exactly as before.
     if ! git_dir=$(fs_health_physical_git_dir "$git_dir"); then
-        command printf '%s %q: git dir cannot be entered — not repairing\n' "$LOG_PREFIX" "$entry" >&2
+        fs_health_refuse '%s %q: git dir cannot be entered — not repairing\n' "$LOG_PREFIX" "$entry"
         return 1
     fi
 
@@ -315,8 +315,8 @@ entry_git_dir_is_trusted() {
         # Every name here is %q-escaped: the entry, and the paths read out of
         # its pointer files, are chosen by whoever can write under the
         # workspace, and printed raw a newline in one would forge a log line.
-        command printf '%s %q: git dir %q is registered to %q, not to this entry — not repairing\n' \
-            "$LOG_PREFIX" "$entry" "$git_dir" "$back_resolved" >&2
+        fs_health_refuse '%s %q: git dir %q is registered to %q, not to this entry — not repairing\n' \
+            "$LOG_PREFIX" "$entry" "$git_dir" "$back_resolved"
         return 1
     fi
 
@@ -358,8 +358,8 @@ entry_git_dir_is_trusted() {
         return 1
     fi
 
-    command printf "%s %q: git dir %q is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health %q' if this is intentional)\n" \
-        "$LOG_PREFIX" "$entry" "$git_dir" "$entry" >&2
+    fs_health_refuse "%s %q: git dir %q is neither this entry's own .git nor a worktree registered to it — not repairing (scan it directly with 'workspace-fs-health %q' if this is intentional)\n" \
+        "$LOG_PREFIX" "$entry" "$git_dir" "$entry"
     return 1
 }
 
@@ -430,7 +430,7 @@ discover_repos() {
         # different diagnostics: a symlink is a shape this scan does not follow,
         # not a repo whose pointer is suspect.
         if [ -L "$entry" ]; then
-            command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
+            fs_health_refuse '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry"
             continue
         fi
 
@@ -448,7 +448,7 @@ discover_repos() {
         name="${entry##*/}"
         entry_resolved=$(cd -- "$entry" 2>/dev/null && pwd -P) || continue
         if [ "$entry_resolved" != "${ws_resolved}/${name}" ]; then
-            command printf '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry" >&2
+            fs_health_refuse '%s %q is a symlink — not following it\n' "$LOG_PREFIX" "$entry"
             continue
         fi
 

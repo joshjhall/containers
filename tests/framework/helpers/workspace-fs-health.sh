@@ -19,6 +19,7 @@
 #   tests/unit/runtime/workspace-fs-health-pinning.sh    (git-dir pinning races, #922)
 #   tests/unit/runtime/workspace-fs-health-worktree-pointers.sh (child pointers, #922/#1921)
 #   tests/unit/runtime/workspace-fs-health-project-root.sh (PROJECT_ROOT validation, #922)
+#   tests/unit/runtime/workspace-fs-health-bidi-names.sh (C-locale %q in refusals, #1959)
 #
 # Source it AFTER framework.sh + init_test_framework — setup() reads
 # TEST_SCRATCH_BASE, which init_test_framework establishes, and calls the
@@ -504,6 +505,36 @@ assert_swap_fired_on() {
         "The swap must have fired on a pinned call (fs_git), not: $argv"
     assert_equals "$expected" "${argv#* --work-tree=. }" \
         "The swap must have fired on the pinned '$expected' call, not: $argv"
+}
+
+# Install a git stub whose `rev-parse --absolute-git-dir` names a git dir that
+# does not exist; every other call is the real git. Proves the #1919
+# normalization fails CLOSED rather than pinning git's raw answer. Shared by the
+# pinning and bidi-name suites (moved here in #1959).
+unenterable_git_dir_stub() {
+    local stub="$TEST_TEMP_DIR/unenterable-git" real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<UNENTERABLE_STUB_EOF
+#!/bin/bash
+for _arg in "\$@"; do
+    [ "\$_arg" = "--absolute-git-dir" ] && { printf '%s\n' "$TEST_TEMP_DIR/no-such-dir/.git"; exit 0; }
+done
+exec "$real_git" "\$@"
+UNENTERABLE_STUB_EOF
+    command chmod +x "$stub"
+    export FS_HEALTH_GIT="$stub"
+}
+
+# Fail unless LC_ALL=C.UTF-8 really gives bash character semantics. On an image
+# without that locale bash falls back to C with only a warning, and the
+# "C.UTF-8" iteration of a locale loop would silently re-run the C case, and a
+# C.UTF-8-only test would pass without testing anything. Shared by the
+# refusal-report and bidi-name suites (moved here in #1959).
+assert_utf8_locale_applies() {
+    local utf8_len
+    utf8_len=$(LC_ALL=C.UTF-8 bash -c 'x=$'"'"'\xc2\x9b'"'"'; command printf %s "${#x}"' 2>/dev/null)
+    assert_equals "1" "$utf8_len" \
+        "LC_ALL=C.UTF-8 must give character semantics, or the UTF-8 iteration tests nothing"
 }
 
 # Run one test between a fresh setup and its teardown.

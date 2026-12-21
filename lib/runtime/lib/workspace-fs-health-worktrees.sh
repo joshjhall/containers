@@ -169,8 +169,8 @@ repair_linked_worktrees() {
             "${common_dir}/worktrees/"*) ;;
             *)
                 # %q: paths off the shared mount, printed on the hostile path.
-                command printf '%s %q: worktree git dir %q is not registered under %q — not repairing\n' \
-                    "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "$common_dir" >&2
+                fs_health_refuse '%s %q: worktree git dir %q is not registered under %q — not repairing\n' \
+                    "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "$common_dir"
                 continue
                 ;;
         esac
@@ -182,8 +182,8 @@ repair_linked_worktrees() {
         # entry_git_dir_is_trusted makes at depth 1.
         wt_back=$(fs_health_worktree_back_pointer_of "$wt_git_dir") || wt_back=""
         if [ "$wt_back" != "$wt" ]; then
-            command printf '%s %q: worktree git dir %q is registered to %q, not to this worktree — not repairing\n' \
-                "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "${wt_back:-<no back-pointer>}" >&2
+            fs_health_refuse '%s %q: worktree git dir %q is registered to %q, not to this worktree — not repairing\n' \
+                "$LOG_PREFIX" "${label%/}" "$wt_git_dir" "${wt_back:-<no back-pointer>}"
             continue
         fi
 
