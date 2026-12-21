@@ -163,11 +163,37 @@ test_zed_default_and_mutant() {
         "Mutant (override ignored) is caught"
 }
 
+# An override set to the empty string must fall back to the default path (`:-`,
+# not `-`). The default is sed-moved to a scratch token on a copy, so the live
+# /dev/shm file is never read; the `-` mutant then reads "" and finds nothing.
+# shellcheck disable=SC2016  # the literal expansion is the pattern
+DEFAULT_TO_SCRATCH='s|ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token|ANTHROPIC_AUTH_TOKEN_FILE:-__SCRATCH_TOKEN__|'
+
+test_empty_override_falls_back_to_default() {
+    local expr="${DEFAULT_TO_SCRATCH/__SCRATCH_TOKEN__/$TEST_TEMP_DIR/token}" m
+    AUTH_CHECK=$(_mutant "$expr" "$AUTH_CHECK_SRC") || return
+    assert_contains "$(_auth_check "")" "$DETECTED" "auth-check: empty override falls back to the default path"
+    m=$(_mutant "$expr" "$ZED_SRC") || return
+    ZED_SCRIPT=$(_zed_copy "$m")
+    _zed "" >/dev/null
+    assert_equals "$TEST_TEMP_DIR/bin/claude-acp-launch" "$(_zed_agent)" "zed: empty override falls back to the default path"
+
+    # Mutant: `-` for `:-`, so an empty override no longer falls back.
+    AUTH_CHECK=$(_mutant "$expr" "$AUTH_CHECK_SRC") || return
+    AUTH_CHECK=$(_mutant 's|ANTHROPIC_AUTH_TOKEN_FILE:-|ANTHROPIC_AUTH_TOKEN_FILE-|' "$AUTH_CHECK") || return
+    assert_not_contains "$(_auth_check "")" "Running setup" "auth-check: mutant (- for :-) is caught"
+    m=$(_mutant 's|ANTHROPIC_AUTH_TOKEN_FILE:-|ANTHROPIC_AUTH_TOKEN_FILE-|' "$m") || return
+    ZED_SCRIPT=$(_zed_copy "$m")
+    _zed "" >/dev/null
+    assert_equals "" "$(_zed_agent)" "zed: mutant (- for :-) is caught"
+}
+
 run_test test_auth_check_override_detects "90-claude-auth-check: override file triggers token setup"
 run_test test_auth_check_override_missing_or_empty "90-claude-auth-check: missing/empty override file is no token"
 run_test test_auth_check_default_and_mutant "90-claude-auth-check: default path unchanged, mutants caught"
 run_test test_zed_override_writes_agent "zed-agent-config: override file counts as credentials"
 run_test test_zed_override_missing_or_empty "zed-agent-config: missing/empty override file is no credentials"
 run_test test_zed_default_and_mutant "zed-agent-config: default path unchanged, mutant caught"
+run_test test_empty_override_falls_back_to_default "both readers: empty override falls back to the default path"
 
 generate_report
