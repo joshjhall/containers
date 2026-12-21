@@ -361,6 +361,23 @@ test_list_http_headers_keep_quotes() {
     assert_equals "say hi" "$(_cfg -r '.mcpServers.api.headers["X-Q"]')" "Mutant (xargs entry trim) is caught"
 }
 
+# Spaces and tabs around comma-separated entries are trimmed before the
+# name/URL split, so neither leaks into the server name.
+test_list_trims_entry_whitespace() {
+    local want="mcp add -s user -t http a https://a.example/;mcp add -s user -t http b https://b.example/"
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
+        'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$want" "$(_adds)" "Entries trimmed of surrounding spaces and tabs"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/mcp_entry=\$(_mcp_trim "\$mcp_entry")/:/' || return
+    local out
+    out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
+        'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
+    assert_contains "$out" "Skipping HTTP MCP with invalid name: '  a'" "Mutant ran and rejected the untrimmed name"
+}
+
 # Only https:// anywhere, or http:// to a loopback/docker-host name.
 test_list_http_remote_plain_http_rejected() {
     local out
@@ -570,6 +587,7 @@ run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP en
 run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
 run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
+run_test test_list_trims_entry_whitespace "configure_mcp_list: entries trimmed of surrounding whitespace"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
 run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"
 run_test test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
