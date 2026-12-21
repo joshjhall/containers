@@ -266,6 +266,24 @@ test_list_http_remote_plain_http_rejected() {
     assert_contains "$(_adds)" "evil" "Mutant (any http:// host) is caught"
 }
 
+# The (:|/) after the host is the boundary: without it a remote name that merely
+# STARTS with a loopback name (localhost.evil.example) would get plaintext
+# traffic, possibly carrying the auto-auth Bearer reference (#2000).
+LOOKALIKE_MCPS='la=http://localhost.evil.example/mcp,lb=http://127.0.0.1.attacker.net/'
+# Drops the anchor on both guard lines (list and JSON-object paths).
+ANCHOR_MUTANT='s/internal)(:|\/) \]\]/internal) ]]/'
+
+test_list_http_loopback_lookalike_rejected() {
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$LOOKALIKE_MCPS" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "" "$(_adds)" "Loopback-lookalike http:// hosts: no mcp add"
+
+    _use_mutant "$ANCHOR_MUTANT" || return
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$LOOKALIKE_MCPS" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    local want="mcp add -s user -t http la http://localhost.evil.example/mcp/"
+    want+=";mcp add -s user -t http lb http://127.0.0.1.attacker.net/"
+    assert_equals "$want" "$(_adds)" "Mutant (no host-boundary anchor) is caught"
+}
+
 # JSON array (the _FILE config form): objects route through
 # configure_mcp_from_json_object, strings recurse into the CSV path.
 test_list_json_objects() {
@@ -298,6 +316,26 @@ test_json_object_rejects_remote_http() {
     _in_lib CLAUDE_MCP_AUTO_AUTH=false -- \
         'configure_mcp_from_json_object "{\"name\":\"e\",\"type\":\"http\",\"url\":\"http://evil.example/\"}"' >/dev/null
     assert_not_equals "" "$(_adds)" "Mutant (any http:// host) is caught"
+}
+
+# JSON-object twin of test_list_http_loopback_lookalike_rejected.
+_json_lookalikes() {
+    local u
+    for u in http://localhost.evil.example/mcp http://127.0.0.1.attacker.net/; do
+        _in_lib CLAUDE_MCP_AUTO_AUTH=false U="$u" -- \
+            'configure_mcp_from_json_object "{\"name\":\"l\",\"type\":\"http\",\"url\":\"$U\"}"' >/dev/null || true
+    done
+}
+
+test_json_object_rejects_loopback_lookalike() {
+    _json_lookalikes
+    assert_equals "" "$(_adds)" "JSON object with loopback-lookalike http:// is not added"
+
+    _use_mutant "$ANCHOR_MUTANT" || return
+    _json_lookalikes
+    local want="mcp add -s user -t http l http://localhost.evil.example/mcp/"
+    want+=";mcp add -s user -t http l http://127.0.0.1.attacker.net/"
+    assert_equals "$want" "$(_adds)" "Mutant (no host-boundary anchor) is caught"
 }
 
 # CLAUDE_MCP_AUTO_AUTH=false must keep the Anthropic token off a third-party
@@ -438,8 +476,10 @@ run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP en
 run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
+run_test test_list_http_loopback_lookalike_rejected "configure_mcp_list: loopback-lookalike http:// rejected"
 run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"
 run_test test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
+run_test test_json_object_rejects_loopback_lookalike "configure_mcp_from_json_object: loopback-lookalike http:// rejected"
 run_test test_list_http_auto_auth_opt_out "configure_mcp_list: CLAUDE_MCP_AUTO_AUTH=false suppresses auto-auth"
 run_test test_json_object_auto_auth "configure_mcp_from_json_object: auto-auth on HTTP objects"
 run_test test_json_object_auto_auth_suppressed "configure_mcp_from_json_object: explicit auth and opt-out suppress auto-auth"
