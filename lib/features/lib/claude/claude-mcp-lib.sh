@@ -159,6 +159,13 @@ inject_mcp_headers() {
 
         [ -z "$header_key" ] && continue
 
+        # Values are sent literally (#2007), so `Authorization: "Bearer x"`
+        # puts the quotes on the wire. Warn but keep the value as given; it is
+        # not echoed because it may be a secret.
+        if [ "$(_mcp_unquote "$header_value")" != "$header_value" ]; then
+            echo "    ⚠ Header $header_key for $server_name is wrapped in quotes; they are sent literally"
+        fi
+
         local tmp_file
         tmp_file=$(mktemp)
         if jq --arg name "$server_name" --arg key "$header_key" --arg val "$header_value" \
