@@ -889,6 +889,21 @@ test_auto_auth_token_file_override() {
         'configure_mcp_list "$ENTRY" T' >/dev/null
     assert_equals "$ref" "$(_cfg '.mcpServers.api.headers.Authorization')" "Override file opens the gate"
 
+    # Both configure_mcp_from_json_object call sites honour it too. With the
+    # no-token cases above, a call site reverted to the hard-coded path fails
+    # here on a host without /dev/shm/anthropic-auth-token and there on one with it.
+    local bare='{"name":"j","type":"http","url":"https://j.example/mcp"}'
+    local hdrs='{"name":"j","type":"http","url":"https://j.example/mcp","headers":{"X-Team":"core"}}'
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" OBJ="$bare" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object without headers: override opens the gate"
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" OBJ="$hdrs" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "JSON object headers still injected"
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object with headers: override opens the gate"
+
     # The helper keeps the production default when the override is unset.
     # shellcheck disable=SC2016
     assert_contains "$(_in_lib -- 'declare -f _mcp_auth_token_available')" \
