@@ -194,6 +194,41 @@ test_refresh_keeps_token_in_unwritable_dir() {
         "no temp file left behind"
 }
 
+# A tools dir with exactly what the script needs MINUS `timeout`, so the
+# unbounded `op read` fallback branch is the one that runs.
+_tools_without_timeout() {
+    local tools="$TEST_TEMP_DIR/tools-no-timeout" t
+    mkdir -p "$tools"
+    for t in bash cat dirname mktemp chmod mv rm; do
+        ln -s "$(command -v "$t")" "$tools/$t"
+    done
+    printf '%s' "$tools"
+}
+
+test_refresh_without_timeout_binary() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "no-timeout-key-2011" 0
+    local tools
+    tools=$(_tools_without_timeout)
+    TOOLS_PATH="$tools" _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 without a timeout binary"
+    assert_equals "no-timeout-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "fallback op read (no timeout) still refreshes the token"
+    assert_equals "read $TOKEN_REF" "$(command cat "$TEST_TEMP_DIR/op.calls")" \
+        "op called directly, not through timeout"
+}
+
+test_refresh_without_timeout_keeps_token_on_failure() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "partial" 1
+    local tools
+    tools=$(_tools_without_timeout)
+    TOOLS_PATH="$tools" _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the fallback op read fails"
+    assert_equals "old-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "failed fallback op read keeps the existing token"
+}
+
 test_refresh_silent_under_xtrace() {
     _stub_op "traced-key-2011" 0
     local out
@@ -511,6 +546,8 @@ run_test test_refresh_noop_without_ref "refresh is a silent no-op without OP_ANT
 run_test test_refresh_noop_without_op "refresh is a no-op without op"
 run_test test_refresh_times_out_hung_op "refresh bounds a hung op read with the timeout"
 run_test test_refresh_keeps_token_in_unwritable_dir "refresh keeps the token when its dir is unwritable"
+run_test test_refresh_without_timeout_binary "refresh works via the no-timeout fallback"
+run_test test_refresh_without_timeout_keeps_token_on_failure "no-timeout fallback keeps the token on op failure"
 run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
 run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
