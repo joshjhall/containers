@@ -95,6 +95,24 @@ _mcp_unquote() {
     command printf '%s' "$s"
 }
 
+# Strip one pair of quotes wrapping a whole list value, then trim. An env file
+# usually quotes the full value (`CLAUDE_MCPS="github,codegraph"`), and
+# `docker run --env-file` keeps those quotes, so they must go before the comma
+# split or each half keeps a lone quote (#2010). When the same quote char also
+# appears inside, the value is per-entry quoting (`'a','b'`), not one wrapped
+# list, so it is left for the per-entry _mcp_unquote. A value with no wrapping
+# pair is returned untouched.
+_mcp_unquote_list() {
+    local s inner
+    s=$(_mcp_trim "$1")
+    inner=$(_mcp_unquote "$s")
+    if [ "$inner" != "$s" ] && [[ "$inner" != *"${s:0:1}"* ]]; then
+        _mcp_trim "$inner"
+    else
+        command printf '%s' "$1"
+    fi
+}
+
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -275,7 +293,8 @@ configure_mcp_from_json_object() {
 # MCP Helper: Configure a comma-separated list of MCPs (registry + passthrough)
 # ============================================================================
 configure_mcp_list() {
-    local mcp_list="$1"
+    local mcp_list
+    mcp_list=$(_mcp_unquote_list "$1")
     local label="$2"
 
     [ -z "$mcp_list" ] && return 0

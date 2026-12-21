@@ -403,7 +403,8 @@ test_list_unquotes_wrapped_entry() {
     # as typed, so the package-name check rejects them.
     local out
     : >"$TEST_TEMP_DIR/claude.calls"
-    out=$(_in_lib MCPS="'codegraph\", '" -- 'configure_mcp_list "$MCPS" T')
+    # (Lone quote first: the value must not read as one wrapped list, #2010.)
+    out=$(_in_lib MCPS="', 'codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mismatched pair and lone quote are not unquoted"
     assert_contains "$out" "invalid package name: ''codegraph\"'" "Mismatched pair reaches the name check intact"
     assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
@@ -418,6 +419,92 @@ test_list_unquotes_wrapped_entry() {
     _use_mutant "s/\\\\') s=/) s=/" || return
     _in_lib MCPS="'codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD" "$(_adds)" "Mutant (pair not required to match) is caught"
+}
+
+# Quotes wrapping the WHOLE list (`CLAUDE_MCPS="a,b"` in an env file) are
+# dropped before the comma split, or each half keeps a lone quote (#2010).
+# Per-entry quoting (`'a','b'`) repeats the quote inside, so it is not treated
+# as one wrapped list and still resolves through the per-entry unquote.
+test_list_unquotes_whole_list() {
+    _in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Double-quoted whole list resolves both entries"
+
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="  'codegraph , codegraph'  " -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Padded single-quoted whole list resolves both entries"
+
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Per-entry quoting with matching ends still resolves"
+
+    # Outer quotes of the other kind wrap per-entry quoting: both layers go.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="\"'codegraph','codegraph'\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Double quotes around per-entry single quotes resolve"
+
+    # An inner quote of the other kind does not block the outer strip.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Outer pair stripped despite an inner quote of the other kind"
+
+    # An empty wrapped value is an empty list: no output, nothing added.
+    local out
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$out" "Empty wrapped list is a silent no-op"
+    assert_equals "" "$(_adds)" "Empty wrapped list adds nothing"
+
+    # A lone leading quote has no pair to strip and reaches the name check.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
+    assert_contains "$out" "invalid package name: ''codegraph'" "Lone leading quote reaches the name check intact"
+
+    # Mismatched outer quotes are not a wrapping pair: the value is split as typed.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="\"codegraph,codegraph'" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mismatched outer quotes are not stripped"
+    assert_contains "$out" "invalid package name: '\"codegraph'" "Mismatched outer quotes reach the name check intact"
+
+    # shellcheck disable=SC2016  # sed expression, not a shell expansion
+    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    out=$(_in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (whole-list quotes kept): no entry resolves"
+    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and rejected the half-quoted entry"
+    out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "Configuring T..." "Mutant (quotes kept): empty wrapped list is no longer a no-op"
+
+    # Without the inner-quote guard, `'a','b'` loses its outer pair and both
+    # halves are left with a lone quote.
+    # shellcheck disable=SC2016
+    _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' || return
+    out=$(_in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (no inner-quote guard): per-entry quoting breaks"
+    assert_contains "$out" "invalid package name: 'codegraph''" "Mutant ran and stripped the per-entry pair"
+
+    # A guard that refuses on ANY inner quote breaks the other-kind case.
+    # shellcheck disable=SC2016
+    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' || return
+    out=$(_in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (guard matches either quote kind) is caught"
+    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and left the outer pair"
+}
+
+# A JSON array quoted as a whole (`'[...]'`) starts with a quote, not `[`, so
+# it is only detected as JSON once the wrapping quotes are gone (#2010).
+test_list_single_quoted_json_array() {
+    local json="'"'[{"name":"s","command":"uvx","args":["pkg","--flag"]},"@acme/widget-server"]'"'"
+    local want="mcp add -s user -t stdio s -- uvx pkg --flag"
+    want+=";mcp add -s user -t stdio widget-server -- npx -y @acme/widget-server"
+    _in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$want" "$(_adds)" "Single-quoted JSON array is detected and parsed"
+
+    local out
+    # shellcheck disable=SC2016
+    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
+    assert_contains "$out" "invalid package name: ''[{\"name\":\"s\"'" "Mutant ran and comma-split the JSON as CSV"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
@@ -703,6 +790,8 @@ run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP 
 run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
 run_test test_list_trims_entry_whitespace "configure_mcp_list: entries trimmed of surrounding whitespace"
 run_test test_list_unquotes_wrapped_entry "configure_mcp_list: one pair of wrapping quotes is dropped"
+run_test test_list_unquotes_whole_list "configure_mcp_list: quotes wrapping the whole list are dropped"
+run_test test_list_single_quoted_json_array "configure_mcp_list: single-quoted JSON array is parsed"
 run_test test_list_http_url_trimmed_before_pipe "configure_mcp_list: URL trimmed before a spaced pipe"
 run_test test_list_http_spaced_explicit_auth_skips_auto_auth "configure_mcp_list: spaced explicit authorization skips auto-auth"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
