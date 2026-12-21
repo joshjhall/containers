@@ -163,6 +163,9 @@ _resolve_override_list() {
 }
 
 # Check if a name is in a comma-separated list (exact match).
+# Parsed with _split_list like every install loop: this is the deny-list's
+# matcher, and a quoted CLAUDE_DISABLED_PLUGINS (docker run --env-file keeps
+# quotes) must still match, or the kill-switch silently fails open (#2008).
 # Usage: _is_in_list "name" "a,b,name,c" → returns 0
 _is_in_list() {
     local needle="$1"
@@ -171,10 +174,10 @@ _is_in_list() {
     [ -z "$haystack" ] && return 1
     [ -z "$needle" ] && return 1
 
-    local IFS=','
+    local -a items
     local item
-    for item in $haystack; do
-        item=$(_trim "$item")
+    mapfile -t items < <(_split_list "$haystack")
+    for item in "${items[@]}"; do
         [ "$item" = "$needle" ] && return 0
     done
     return 1

@@ -131,11 +131,12 @@ _load_production_function() {
 # The real implementations (#787). Most now live in the shared library; only
 # install_plugin is still defined in claude-setup itself.
 _load_production_function "_plugin_status_in_list" "$CLAUDE_PLUGIN_LIB"
-# _trim (claude-trim-lib.sh since #2008) before _is_in_list, which calls it
-# (#943). These are loaded one at a time by name, so a helper a loaded function
-# depends on must be loaded too — otherwise it fails at call time with "command
-# not found" rather than at load.
-_load_production_function "_trim" "$CLAUDE_TRIM_LIB"
+# _is_in_list calls _split_list, which lives in claude-trim-lib.sh (#2008);
+# source that lib whole. The functions below are loaded one at a time by name,
+# so a helper a loaded function depends on must be loaded too — otherwise it
+# fails at call time with "command not found" rather than at load.
+# shellcheck source=/dev/null
+source "$CLAUDE_TRIM_LIB"
 _load_production_function "_is_in_list" "$CLAUDE_PLUGIN_LIB"
 # The _FILE tests below call the resolver; load the real one, not a mirror.
 _load_production_function "_classify_override_value" "$CLAUDE_PLUGIN_LIB"

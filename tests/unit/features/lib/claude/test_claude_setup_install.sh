@@ -619,7 +619,7 @@ test_single_trim_implementation() {
     local lib_dir="$PROJECT_ROOT/lib/features/lib/claude"
     local hits
     # Code only: a `#` before the pipe means it is prose about the old idiom.
-    hits=$(command grep -nE '^[^#]*\|[[:space:]]*xargs' "$lib_dir"/* \
+    hits=$(command grep -nE '^[^#]*\|[[:space:]]*(command[[:space:]]+|[^[:space:]]*/)?xargs' "$lib_dir"/* \
         "$PROJECT_ROOT/lib/features/claude-code-setup.sh" || true)
     assert_equals "" "$hits" "no claude script trims through xargs"
     local defs

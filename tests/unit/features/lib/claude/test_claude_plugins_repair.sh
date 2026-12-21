@@ -470,7 +470,58 @@ test_padded_plugin_list_installs_correctly() {
     # reach `claude plugin install` verbatim and fail against the marketplace.
     assert_not_contains "$calls" "plugin install  " \
         "no install is issued with a leading-space plugin name"
+    # repair verifies each plugin after installing it; a name mangled only in
+    # the verify loop shows up here and nowhere above.
+    assert_equals "0" "$rc" "the verify loop finds every padded entry"
     teardown
+}
+
+# Run the repair script with a given allow-list and deny-list.
+_run_with_lists() {
+    env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
+        ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
+        CLAUDE_SETUP_RETRY_DELAY=0 \
+        CLAUDE_LIBRARIAN_PLUGINS="$2" CLAUDE_DISABLED_PLUGINS="$3" \
+        bash "$REPAIR" "$1" 2>&1
+}
+
+# `docker run --env-file` keeps quotes literally (#2008): install, verify and
+# check must all resolve the same clean names.
+test_quoted_plugin_list_resolves() {
+    local list out rc
+    for list in "'dev-core' , \"review-audit\"" '"dev-core, review-audit"'; do
+        setup
+        rc=0
+        out=$(_run_with_lists check "$list" "") || rc=$?
+        assert_equals "0" "$rc" "check passes for $list"
+        assert_contains "$out" "dev-core" "check looked at the first entry"
+        assert_contains "$out" "review-audit" "check looked at the second entry"
+
+        _set_all_status "absent"
+        rc=0
+        out=$(_run_with_lists repair "$list" "") || rc=$?
+        assert_equals "0" "$rc" "repair installs and verifies $list"
+        assert_file_contains "$MOCK_STATE/calls" "plugin install dev-core@librarian" "first entry installed"
+        assert_file_contains "$MOCK_STATE/calls" "plugin install review-audit@librarian" "second entry installed"
+        teardown
+    done
+}
+
+# The kill-switch must not fail open on a quoted value (#2008).
+test_quoted_deny_list_still_denies() {
+    local deny
+    for deny in "'workflow'" '"workflow,review-audit"' "\"review-audit\", 'workflow'"; do
+        setup
+        _set_all_status "absent"
+        _run_with_lists repair "dev-core,review-audit,workflow" "$deny" >/dev/null || true
+        assert_file_contains "$MOCK_STATE/calls" "plugin install dev-core@librarian" \
+            "the run reached the install loop for deny list $deny"
+        assert_file_not_contains "$MOCK_STATE/calls" "plugin install workflow@librarian" \
+            "workflow stays denied by $deny"
+        teardown
+    done
 }
 
 test_repair_honors_disabled_plugins_kill_switch() {
@@ -1111,6 +1162,8 @@ run_test test_repair_reenables_disabled_plugins "repair: re-enables rather than 
 run_test test_repair_is_idempotent "repair: idempotent (second run installs nothing)"
 run_test test_repair_honors_librarian_plugins_override "repair: honors CLAUDE_LIBRARIAN_PLUGINS"
 run_test test_padded_plugin_list_installs_correctly "repair: a space/tab-padded plugin list installs cleanly (#943)"
+run_test test_quoted_plugin_list_resolves "check/repair: a quoted plugin list resolves (#2008)"
+run_test test_quoted_deny_list_still_denies "repair: a quoted CLAUDE_DISABLED_PLUGINS still denies (#2008)"
 run_test test_repair_honors_disabled_plugins_kill_switch "repair: honors CLAUDE_DISABLED_PLUGINS (#789)"
 run_test test_failed_marketplace_registration_warns "repair: a failed marketplace registration warns loudly"
 run_test test_repair_fails_when_hooks_not_discovered "verify: Hooks (0) fails despite a clean install"
