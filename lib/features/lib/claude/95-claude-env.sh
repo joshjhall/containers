@@ -31,7 +31,12 @@ claude() {
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)
     set +x
-    if command -v claude-auth-refresh >/dev/null 2>&1; then
+    # A lone --version/--help never talks to the API: skip the op round-trip.
+    local _skip_refresh=0
+    if [ "$#" -eq 1 ]; then
+        case "$1" in --version | -v | --help | -h) _skip_refresh=1 ;; esac
+    fi
+    if [ "$_skip_refresh" = 0 ] && command -v claude-auth-refresh >/dev/null 2>&1; then
         command claude-auth-refresh || true
     fi
     local _token
