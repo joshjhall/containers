@@ -402,6 +402,13 @@ test_trust_gate_closes_its_scratch_descriptor_per_entry() {
     # the descriptors — sees the count climb. A stub records the count it
     # inherits on every trust-gate rev-parse; across several repos it must not
     # grow. Every repo here is healthy, so each call takes the same path.
+    #
+    # The stub counts with an in-process glob, not `ls /proc/$$/fd | wc -l`. A
+    # pipeline makes the stub's bash hold the pipe's ends while ls reads its fd
+    # table, and how many it still holds then depends on scheduling. Under load
+    # that varied the count by one or two with no leak at all (#1986). The
+    # glob's own directory descriptor is open on every call, so it adds the same
+    # constant each time.
     local ws="$TEST_TEMP_DIR/ws-fd-leak"
     local stub="$TEST_TEMP_DIR/fdcount-git-stub"
     local counts="$TEST_TEMP_DIR/fdcount-log"
@@ -410,7 +417,8 @@ test_trust_gate_closes_its_scratch_descriptor_per_entry() {
     command cat >"$stub" <<FDCOUNT_STUB_EOF
 #!/bin/bash
 if [ "\$3" = "rev-parse" ] && [ "\$4" = "--absolute-git-dir" ]; then
-    command ls /proc/\$\$/fd | command wc -l >>"$counts"
+    fds=(/proc/\$\$/fd/*)
+    printf '%s\n' "\${#fds[@]}" >>"$counts"
 fi
 exec "$real_git" "\$@"
 FDCOUNT_STUB_EOF
