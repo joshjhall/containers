@@ -10,13 +10,14 @@
 # the two repairs (core.ignorecase, stale symlink attributes), the two
 # diagnostics (#977 symlink xattr ELOOP, #1086 stale index.lock), and the
 # repair_repo_tree walk that runs them. Which roots get walked — workspace
-# discovery, linked worktrees, dedup — stays in the main script.
+# discovery and dedup (workspace-fs-health-discovery.sh), linked worktrees
+# (workspace-fs-health-worktrees.sh) — lives in the sibling fragments.
 #
 # Reads these from the caller, all defined before the source line:
 #   LOG_PREFIX, FIX_ENABLED, FS_CASE_STATE, FS_HEALTH_MAX_DEPTH
 #   FS_HEALTH_GIT, FS_HEALTH_STAT, FS_HEALTH_XATTR_PROBE   (injection seams)
 #   fs_health_resolve, fs_health_seen, fs_health_mark_scanned
-#                                              (called at run time, not load time)
+#                                 (discovery fragment; called at run time, not load time)
 #
 # Runs inside the caller's process, so the caller's git-environment unset
 # (#886/#894) covers every git call here too.
