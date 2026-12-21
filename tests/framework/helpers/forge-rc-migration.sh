@@ -550,14 +550,20 @@ test_two_leftover_headers_both_warned() {
         "Two leftover headers produce exactly two warnings"
 }
 
-# #1928: the loose match must not fire on the v3 block, even edited.
+# #1928: the loose match must not fire on the v3 block, even edited. A real
+# leftover header rides along so the run provably reaches the scan: exactly
+# one warning, for that header, means the v3 line was seen and skipped.
 test_edited_v3_header_not_warned() {
-    command printf 'before\n  %s (v3, edited)\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
+    command printf 'before\n  %s (v3, edited)\n%s # old\n' "$FRC_HDR" "$FRC_HDR" >"$TEST_HOME/.bashrc"
     local output
     output=$(_run_setup_authed) || true
-    assert_not_contains "$output" "still has an older token block" \
-        "An indented, edited v3 header is not warned about"
-    assert_equals "1" "$(command grep -c "$FRC_HDR" "$TEST_HOME/.bashrc")" \
+    assert_contains "$output" "older token block ('$FRC_HDR # old' —" \
+        "Precondition: the scan ran and warned about the real leftover header"
+    assert_equals "1" "$(command grep -c "still has an older token block" <<<"$output")" \
+        "Only the leftover header is warned about, not the edited v3 header"
+    assert_not_contains "$output" "older token block ('$FRC_HDR (v3" \
+        "An indented, edited v3 header is not quoted in a warning"
+    assert_equals "1" "$(command grep -c "$FRC_HDR (v3" "$TEST_HOME/.bashrc")" \
         "No duplicate v3 block is appended beside an edited v3 header"
     command printf 'before\n' >"$TEST_HOME/.bashrc"
     _run_setup_authed >/dev/null || true
