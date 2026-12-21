@@ -4,9 +4,9 @@
 # Static analysis tests validate source patterns exist.
 # Functional tests run derive_mcp_name_from_package in subshells to verify
 # real name-derivation behavior with scoped/unscoped npm packages.
-# configure_mcp_list's passthrough/HTTP/registry paths and the auto-detect
-# opt-out are covered behaviourally in
-# tests/unit/features/lib/claude/test_claude_mcp_lib.sh (#1980).
+# configure_mcp_list's passthrough/HTTP/registry paths and forge auto-detection
+# (opt-out, remote detection and token gating) are covered behaviourally in
+# tests/unit/features/lib/claude/test_claude_mcp_lib.sh (#1980, #1997).
 
 set -euo pipefail
 
@@ -47,26 +47,6 @@ test_user_mcps_deprecated() {
     else
         pass_test "CLAUDE_USER_MCPS removed from claude-setup and claude-mcp-lib.sh"
     fi
-}
-
-# Test: Auto-detection uses git remote inspection
-test_auto_detect_uses_git_remotes() {
-    assert_file_exists "$CLAUDE_MCP_LIB"
-    assert_file_contains "$CLAUDE_MCP_LIB" "git.*remote" \
-        "claude-mcp-lib.sh inspects git remotes"
-    assert_file_contains "$CLAUDE_MCP_LIB" "github" \
-        "claude-mcp-lib.sh checks for github in remotes"
-    assert_file_contains "$CLAUDE_MCP_LIB" "gitlab" \
-        "claude-mcp-lib.sh checks for gitlab in remotes"
-}
-
-# Test: Auto-detection gates on token env vars
-test_auto_detect_gates_on_tokens() {
-    assert_file_exists "$CLAUDE_MCP_LIB"
-    assert_file_contains "$CLAUDE_MCP_LIB" "GITHUB_TOKEN" \
-        "Auto-detection checks GITHUB_TOKEN"
-    assert_file_contains "$CLAUDE_MCP_LIB" "GITLAB_TOKEN" \
-        "Auto-detection checks GITLAB_TOKEN"
 }
 
 # Test: Unknown MCPs at build time show passthrough message (not "skipping")
@@ -129,8 +109,6 @@ test_derive_name_deeply_scoped() {
 # Run all tests
 run_test test_mcp_servers_removed_from_dockerfile "INCLUDE_MCP_SERVERS removed from Dockerfile"
 run_test test_user_mcps_deprecated "CLAUDE_USER_MCPS deprecated from claude-setup"
-run_test test_auto_detect_uses_git_remotes "Auto-detection uses git remotes"
-run_test test_auto_detect_gates_on_tokens "Auto-detection gates on token env vars"
 run_test test_unknown_mcp_build_time_passthrough "Unknown MCPs show passthrough message at build time"
 run_test test_mcp_servers_removed_from_compose "INCLUDE_MCP_SERVERS removed from docker-compose.yml"
 run_test test_derive_name_scoped_package "derive_mcp_name: scoped package"
