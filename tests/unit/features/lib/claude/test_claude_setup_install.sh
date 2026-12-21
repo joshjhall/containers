@@ -535,19 +535,29 @@ test_real_install_quoted_names_xargs_mutant_fails() {
     assert_contains "$out" "unmatched single quote" "the abort is xargs rejecting the apostrophe"
 }
 
-# No `xargs` trim may come back into the skills lib, and no lib may grow its
+# No `xargs` trim may come back into any claude script, and no lib may grow its
 # own private trim again: the one _trim lives in claude-trim-lib.sh (#2008).
 test_single_trim_implementation() {
     local lib_dir="$PROJECT_ROOT/lib/features/lib/claude"
-    if command grep -nE '\|[[:space:]]*xargs' "$CLAUDE_SKILLS_LIB"; then
-        fail_test "claude-skills-lib.sh still pipes through xargs"
-    else
-        pass_test "claude-skills-lib.sh has no xargs trims"
-    fi
+    local hits
+    # Code only: a `#` before the pipe means it is prose about the old idiom.
+    hits=$(command grep -nE '^[^#]*\|[[:space:]]*xargs' "$lib_dir"/* \
+        "$PROJECT_ROOT/lib/features/claude-code-setup.sh" || true)
+    assert_equals "" "$hits" "no claude script trims through xargs"
     local defs
     defs=$(command grep -lE '^_[a-z_]*trim[[:space:]]*\(\)' "$lib_dir"/*.sh "$lib_dir"/claude-setup || true)
     assert_equals "$lib_dir/claude-trim-lib.sh" "$defs" \
         "only claude-trim-lib.sh defines a trim function"
+}
+
+# The libs fail loud without claude-trim-lib.sh beside them, so the image must
+# install it next to them; no unit test that sources the source tree would
+# notice a dropped install line (#2008).
+test_installer_ships_trim_lib() {
+    local setup="$PROJECT_ROOT/lib/features/claude-code-setup.sh" lines
+    lines=$(command grep -A1 -E '^install -m 644 .*/claude-trim-lib\.sh \\$' "$setup" || true)
+    assert_contains "$lines" "/usr/local/lib/claude/claude-trim-lib.sh" \
+        "claude-code-setup.sh installs claude-trim-lib.sh into /usr/local/lib/claude"
 }
 
 # ============================================================================
@@ -620,7 +630,8 @@ run_test test_buildbound_refresh_rewrites "build-bound: --refresh rewrites docke
 run_test test_real_install_buildbound_skills "build-bound: real install_buildbound_skills installs then keeps"
 run_test test_real_install_quoted_names_survive_trim "extras: quoted/backslashed names install verbatim (#2008)"
 run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs trim mutant fails the quoted-name run"
-run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in the skills lib"
+run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in any claude script"
+run_test test_installer_ships_trim_lib "trim: claude-code-setup.sh installs claude-trim-lib.sh"
 
 # Functional — hooks
 run_test test_hooks_install_executable "install: hooks install with executable bit restored"

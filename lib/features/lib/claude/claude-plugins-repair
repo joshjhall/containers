@@ -154,7 +154,7 @@ run_check() {
 
     IFS=',' read -ra plugin_list <<<"$plugins"
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(echo "$plugin" | xargs)
+        plugin=$(_trim "$plugin")
         [ -z "$plugin" ] && continue
         if _plugin_is_denied "$plugin"; then
             _log_denied_plugin "$plugin"

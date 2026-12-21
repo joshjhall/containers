@@ -381,10 +381,15 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
     if [ -n "$EXTRA_MCPS_TO_INSTALL" ]; then
         log_message "Installing extra MCP server packages..."
         source /tmp/build-scripts/features/lib/claude/mcp-registry.sh
+        # Parse the list exactly as claude-setup does at runtime (#2008): the
+        # shared _trim plus the MCP lib's quote stripping, never `xargs`, which
+        # interprets quotes/backslashes and aborts on an apostrophe. The MCP lib
+        # defines functions only and sources claude-trim-lib.sh beside it.
+        source /tmp/build-scripts/features/lib/claude/claude-mcp-lib.sh
 
-        IFS=',' read -ra EXTRA_MCP_LIST <<<"$EXTRA_MCPS_TO_INSTALL"
+        IFS=',' read -ra EXTRA_MCP_LIST <<<"$(_mcp_unquote_list "$EXTRA_MCPS_TO_INSTALL")"
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
-            mcp_name=$(echo "$mcp_name" | xargs) # Trim whitespace
+            mcp_name=$(_trim "$(_mcp_unquote "$(_trim "$mcp_name")")")
             [ -z "$mcp_name" ] && continue
 
             if ! mcp_registry_is_registered "$mcp_name"; then
