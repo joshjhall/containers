@@ -241,7 +241,9 @@ repair_linked_worktrees() {
             # relative path, as "${label_prefix}${rel}"), so it is trimmed here
             # rather than interpolated raw: "${wt}/is outside" reads as a path
             # component named "is" and breaks a grep for the worktree path.
-            command echo "$LOG_PREFIX ${label%/} is outside the project root — repairing symlinks there (case verdict not applied)" >&2
+            # %q (issue #1987): the worktree path came off the shared mount.
+            fs_health_refuse '%s %q is outside the project root — repairing symlinks there (case verdict not applied)\n' \
+                "$LOG_PREFIX" "${label%/}"
 
             saved_state="$FS_CASE_STATE"
             FS_CASE_STATE=unknown

@@ -294,7 +294,9 @@ test_worktree_path_with_spaces_is_reached() {
     local output
     output=$(run_fs_health_stderr sensitive)
 
-    assert_contains "$output" ".worktrees/issue 882 with spaces/AGENTS.md" \
+    # The label is %q-escaped in the log (issue #1987), so each space prints as
+    # "\ ". The whole path still in one token is what proves the parse kept it.
+    assert_contains "$output" 'refreshed .worktrees/issue\ 882\ with\ spaces/AGENTS.md' \
         "A worktree path containing spaces must survive the porcelain parse"
     assert_equals "CLAUDE.md" "$(command readlink "$wt/AGENTS.md")" \
         "Its symlink target must be preserved"
