@@ -92,6 +92,15 @@ test_refresh_replaces_rotated_token() {
         "atomic-rename temp file cleaned up"
 }
 
+test_refresh_strips_trailing_newline() {
+    # Real `op read` ends its output with a newline; the stored token must not.
+    printf '#!/bin/bash\nprintf "nl-key-2011\\n"\n' >"$TEST_TEMP_DIR/bin/op"
+    chmod +x "$TEST_TEMP_DIR/bin/op"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "11" "$(command wc -c <"$TEST_TEMP_DIR/token" | command tr -d ' ')" \
+        "stored token is exactly the 11-byte value, without the trailing newline"
+}
+
 test_refresh_creates_missing_token_file() {
     _stub_op "first-key-2011" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
@@ -305,6 +314,26 @@ test_capture_writes_override_0600_and_unsets() {
         "ANTHROPIC_AUTH_TOKEN is unset afterwards and the shell's umask is unchanged"
 }
 
+test_capture_tightens_existing_loose_file() {
+    # umask only governs creation; an existing 0644 file is fixed by the chmod
+    # backstop alone (real chmod here, unlike the umask test above).
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    printf 'old' >"$TEST_TEMP_DIR/token"
+    command chmod 644 "$TEST_TEMP_DIR/token"
+    local capture_value="captured-key-2011"
+    env -u BASH_ENV -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN="$capture_value" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        /bin/bash -c '. "$1"' _ "$env_copy"
+    assert_equals "captured-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "capture overwrites an existing token file"
+    assert_equals "600" "$(command stat -c '%a' "$TEST_TEMP_DIR/token")" \
+        "chmod backstop tightens a pre-existing 0644 file to 600"
+}
+
 test_capture_skipped_without_token() {
     local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
     command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
@@ -368,6 +397,24 @@ test_acp_launch_file_beats_stale_env_with_ref() {
         "with a ref, the refreshed file wins over an inherited pre-rotation env token"
 }
 
+test_acp_launch_survives_failing_refresh() {
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    printf '#!/bin/bash\nexit 1\n' >"$TEST_TEMP_DIR/bin/claude-auth-refresh"
+    chmod +x "$TEST_TEMP_DIR/bin/claude-auth-refresh"
+    local got rc=0
+    got=$(_run_acp OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF") || rc=$?
+    assert_equals "0" "$rc" "claude-acp-launch (set -e) still execs when the refresh helper fails"
+    assert_equals "boot-key-2011" "$got" "the existing token is forwarded after a failed refresh"
+}
+
+test_acp_launch_without_refresh_helper() {
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    local got rc=0
+    got=$(_run_acp OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF") || rc=$?
+    assert_equals "0" "$rc" "claude-acp-launch execs when claude-auth-refresh is not installed"
+    assert_equals "boot-key-2011" "$got" "the existing token is forwarded without the helper"
+}
+
 test_acp_launch_env_wins_without_ref() {
     printf 'file-key-2011' >"$TEST_TEMP_DIR/token"
     local got
@@ -412,10 +459,12 @@ test_rule_template_content() {
     assert_file_contains "$RULE_TEMPLATE" "| dk leaked" "rule pipes the value on stdin"
     assert_file_contains "$RULE_TEMPLATE" "Never pass it as a command-line" "rule forbids argv"
     assert_file_contains "$RULE_TEMPLATE" "Never repeat the value" "rule forbids repeating the value"
-    local code
-    for code in "| 0 " "| 1 " "| 3 " "| 75 "; do
-        assert_file_contains "$RULE_TEMPLATE" "$code" "rule documents exit code ${code//|/}"
-    done
+    # Each exit code anchored to its own row AND its meaning, so a swapped
+    # mapping or a stray "| 1 " elsewhere cannot satisfy it.
+    assert_file_contains "$RULE_TEMPLATE" '^| 0  *| Matched; rotation requested' "exit 0 = rotation requested"
+    assert_file_contains "$RULE_TEMPLATE" '^| 1  *| Not a credential dk holds' "exit 1 = not held"
+    assert_file_contains "$RULE_TEMPLATE" "^| 3  *| Matched, but rotation can't be requested" "exit 3 = can't request"
+    assert_file_contains "$RULE_TEMPLATE" '^| 75  *| The profile is locked' "exit 75 = locked"
 }
 
 test_rule_installed_under_drumknott() {
@@ -454,6 +503,7 @@ test_rules_called_from_skills_install() {
 }
 
 run_test test_refresh_replaces_rotated_token "refresh replaces the boot-time token with the rotated value"
+run_test test_refresh_strips_trailing_newline "refresh strips the trailing newline from op output"
 run_test test_refresh_creates_missing_token_file "refresh creates the token file when absent"
 run_test test_refresh_keeps_token_when_op_fails "refresh keeps the existing token when op read fails"
 run_test test_refresh_keeps_token_when_op_empty "refresh keeps the existing token on empty op output"
@@ -465,11 +515,14 @@ run_test test_refresh_silent_under_xtrace "refresh never echoes the value under 
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
 run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
 run_test test_capture_writes_override_0600_and_unsets "boot capture honors the override, mode 600, unsets env, keeps umask"
+run_test test_capture_tightens_existing_loose_file "boot capture tightens an existing 0644 token file"
 run_test test_capture_skipped_without_token "boot capture writes nothing without a token"
 run_test test_wrapper_runs_when_refresh_fails "claude() runs when the refresh helper fails"
 run_test test_wrapper_honors_token_file_override "claude() honors ANTHROPIC_AUTH_TOKEN_FILE"
 run_test test_acp_launch_forwards_refreshed_token "claude-acp-launch forwards the refreshed token"
 run_test test_acp_launch_file_beats_stale_env_with_ref "claude-acp-launch prefers the refreshed file over a stale env token"
+run_test test_acp_launch_survives_failing_refresh "claude-acp-launch survives a failing refresh helper"
+run_test test_acp_launch_without_refresh_helper "claude-acp-launch works without the refresh helper"
 run_test test_acp_launch_env_wins_without_ref "claude-acp-launch keeps env-first without a ref"
 run_test test_setup_installs_refresh_helper "claude-code-setup.sh installs claude-auth-refresh"
 run_test test_rule_template_content "dk leaked rule template content"
