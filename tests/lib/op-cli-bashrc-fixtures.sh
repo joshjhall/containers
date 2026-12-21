@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared sandbox fixtures for the lib/features/lib/bashrc/op-cli.sh suites
-# (#1917): tests/unit/features/lib/bashrc/op-cli.sh (op gating) and
-# tests/unit/features/lib/bashrc/op-cli-writes.sh (secret writes).
+# (#1917): tests/unit/features/lib/bashrc/op-cli.sh (op gating),
+# op-cli-writes.sh (secret writes) and op-cli-signals.sh (signal/trap cleanup,
+# split #1983), all under tests/unit/features/lib/bashrc/.
 # Sourced only — it lives outside tests/unit/ so the unit runner does not
 # execute it as a suite. Callers source tests/framework.sh first (PROJECT_ROOT,
 # TEST_SCRATCH_BASE, run_test).
@@ -105,4 +106,67 @@ _mutant() {
         echo "mutation broke syntax: $script"
         return 1
     fi
+}
+
+# ----------------------------------------------------------------------------
+# Write-run harness shared by op-cli-writes.sh and op-cli-signals.sh (#1917,
+# split #1983). Callers also run _sandbox_bashrc first via _sandbox_and_stub.
+# ----------------------------------------------------------------------------
+
+# Stub $1 first on PATH: when any argument contains $2 run the snippet $3,
+# otherwise exec the real binary (mktemp -d and REF collection still work).
+_stub_cmd() {
+    local name="$1" pattern="$2" action="$3" real
+    real=$(PATH=/usr/bin:/bin command -v "$name")
+    {
+        printf '#!/bin/bash\n'
+        printf 'for a in "$@"; do case "$a" in *%s*) %s ;; esac; done\n' "$pattern" "$action"
+        printf 'exec %s "$@"\n' "$real"
+    } >"$TEST_TEMP_DIR/bin/$name"
+    command chmod +x "$TEST_TEMP_DIR/bin/$name"
+}
+
+# Source $1 in a clean interactive bash on the cache-miss path with one REF and
+# one FILE_REF; stderr → $TEST_TEMP_DIR/stderr. Stubs are removed afterwards.
+# Print "fileref=<type|absent> exported=<yes|no> cache=<mode|absent>
+# leftovers=<n> fetchdirs=<n>".
+_run_writes() {
+    command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
+        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
+        OP_SERVICE_ACCOUNT_TOKEN=sa-token \
+        OP_GITHUB_TOKEN_REF="op://Dev/GitHub/token" \
+        OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
+        bash --norc --noprofile -i -c '. "$1"' _ "$1" \
+        </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
+    command rm -f "$TEST_TEMP_DIR/bin/mktemp" "$TEST_TEMP_DIR/bin/cat" "$TEST_TEMP_DIR/bin/mv"
+    _writes_verdict
+}
+
+# The observable state after a run, shared by _run_writes and _run_bg_writes.
+_writes_verdict() {
+    local fileref=absent exported=no cache left fetch
+    [ -e "$TEST_TEMP_DIR/gcp-creds.json" ] &&
+        fileref=$(command stat -c '%F' "$TEST_TEMP_DIR/gcp-creds.json" | command tr ' ' '-')
+    command grep -q '^export GCP_CREDS=' "$CACHE_FILE" 2>/dev/null && exported=yes
+    cache=$(command stat -c '%a' "$CACHE_FILE" 2>/dev/null || echo absent)
+    left=$(command find "$TEST_TEMP_DIR" -maxdepth 1 \( -name 'op-secrets-cache.*' \
+        -o -name 'gcp-creds.json.*' \) | command wc -l | command tr -d ' ')
+    fetch=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-fetch.*' |
+        command wc -l | command tr -d ' ')
+    printf 'fileref=%s exported=%s cache=%s leftovers=%s fetchdirs=%s' \
+        "$fileref" "$exported" "$cache" "$left" "$fetch"
+}
+
+_reset_writes() {
+    _reset_run
+    command rm -rf "$TEST_TEMP_DIR/gcp-creds.json" "$TEST_TEMP_DIR"/gcp-creds.json.* \
+        "$CACHE_FILE".* "$TEST_TEMP_DIR"/op-fetch.* "$TEST_TEMP_DIR/victim" \
+        "$TEST_TEMP_DIR/stderr"
+}
+
+_sandbox_and_stub() {
+    _sandbox_bashrc >/dev/null || return 1
+    _stub_op 0
 }
