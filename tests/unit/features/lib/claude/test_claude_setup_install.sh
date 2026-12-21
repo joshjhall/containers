@@ -143,7 +143,7 @@ if [ -n "$EXTRA_SKILLS" ]; then
             echo "SKIP skill:$skill_name"
         elif [ -d "$skill_dir" ]; then
             mkdir -p "$target_dir"
-            cp -r "$skill_dir"/* "$target_dir/"
+            cp -R "$skill_dir"/* "$target_dir/"
             echo "INSTALLED skill:$skill_name"
         else
             echo "MISSING skill:$skill_name"
@@ -158,7 +158,7 @@ if [ -d "$TEMPLATES_DIR/skills/docker-development" ]; then
         echo "SKIP skill:docker-development"
     else
         mkdir -p "$target_dir"
-        cp -r "$TEMPLATES_DIR/skills/docker-development/"* "$target_dir/"
+        cp -R "$TEMPLATES_DIR/skills/docker-development/"* "$target_dir/"
         echo "INSTALLED skill:docker-development"
     fi
 fi
@@ -175,7 +175,7 @@ if [ -n "$EXTRA_AGENTS" ]; then
             echo "SKIP agent:$agent_name"
         elif [ -d "$agent_dir" ]; then
             mkdir -p "$target_dir"
-            cp -r "$agent_dir"/* "$target_dir/"
+            cp -R "$agent_dir"/* "$target_dir/"
             echo "INSTALLED agent:$agent_name"
         else
             echo "MISSING agent:$agent_name"
@@ -205,29 +205,29 @@ INSTALLER
 }
 
 # ============================================================================
-# Static Analysis: verify claude-setup uses cp -r
+# Static Analysis: verify claude-setup uses cp -R (POSIX recursive; shellcheck SC2336 flags -r)
 # ============================================================================
 
 test_cp_uses_recursive_flag() {
-    # Every cp that copies from a template dir variable into a target dir must use -r.
+    # Every cp that copies from a template dir variable into a target dir must use -R.
     # Match: cp "$skill_dir"/* or cp "$agent_dir"/* or cp "$TEMPLATES_DIR/skills/...
     local bare_cp_lines
-    bare_cp_lines=$(command grep -nE 'cp "\$(skill_dir|agent_dir|TEMPLATES_DIR)' "$CLAUDE_SETUP" "$CLAUDE_SKILLS_LIB" | command grep -v 'cp -r' || true)
+    bare_cp_lines=$(command grep -nE 'cp "\$(skill_dir|agent_dir|TEMPLATES_DIR)' "$CLAUDE_SETUP" "$CLAUDE_SKILLS_LIB" | command grep -v 'cp -R' || true)
 
     assert_empty "$bare_cp_lines" \
-        "All cp commands for template dirs should use -r flag"
+        "All cp commands for template dirs should use -R flag"
 }
 
 test_skill_cp_is_recursive() {
     # The CLAUDE_EXTRA_SKILLS additive loop copies a skill dir.
-    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -r "$skill_dir"' \
-        "Skill installation uses cp -r"
+    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -R "$skill_dir"' \
+        "Skill installation uses cp -R"
 }
 
 test_agent_cp_is_recursive() {
     # The CLAUDE_EXTRA_AGENTS additive loop copies an agent dir.
-    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -r "$agent_dir"' \
-        "Agent installation uses cp -r"
+    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -R "$agent_dir"' \
+        "Agent installation uses cp -R"
 }
 
 test_production_has_buildbound_gate() {
@@ -507,9 +507,9 @@ test_already_installed_hooks_skipped() {
 # ============================================================================
 
 # Static analysis
-run_test test_cp_uses_recursive_flag "claude-setup: all template cp commands use -r"
-run_test test_skill_cp_is_recursive "claude-setup: skill cp uses -r flag"
-run_test test_agent_cp_is_recursive "claude-setup: agent cp uses -r flag"
+run_test test_cp_uses_recursive_flag "claude-setup: all template cp commands use -R"
+run_test test_skill_cp_is_recursive "claude-setup: skill cp uses -R flag"
+run_test test_agent_cp_is_recursive "claude-setup: agent cp uses -R flag"
 run_test test_production_has_buildbound_gate "claude-setup: production uses _buildbound_needs_install gate"
 run_test test_no_stamp_machinery "claude-setup: #574 stamp machinery removed"
 run_test test_librarian_offline_install_present "claude-setup: librarian offline marketplace install present"
