@@ -411,16 +411,24 @@ test_refresh_no_backoff_without_token() {
 }
 
 test_refresh_no_skip_with_empty_token() {
-    # A zero-byte token is no fallback: neither the fresh-skip nor a young
-    # stamp may keep op from running.
+    # A zero-byte token is no fallback, so neither skip may keep op from
+    # running. Each skip is checked alone, with every other condition for it
+    # met, so only the non-empty-token guard can force the refresh.
+    # Fresh-skip: young marker, token not newer than it, but empty.
     _mark
     : >"$TEST_TEMP_DIR/token"
-    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    command touch -d '-10 seconds' "$TEST_TEMP_DIR/token" "$TEST_TEMP_DIR/token.refreshed"
     _stub_op "first-key-2014" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
-    assert_equals "1" "$(_op_calls)" "empty token file defeats both skips"
+    assert_equals "1" "$(_op_calls)" "empty token file defeats the fresh-skip"
     assert_equals "first-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
         "empty token file replaced"
+    # Back-off: young owned stamp, no marker, empty token.
+    command rm -f "$TEST_TEMP_DIR/token.refreshed"
+    : >"$TEST_TEMP_DIR/token"
+    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "2" "$(_op_calls)" "empty token file defeats the back-off"
 }
 
 test_refresh_future_stamp_is_stale() {
