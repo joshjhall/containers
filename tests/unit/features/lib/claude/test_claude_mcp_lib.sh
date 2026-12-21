@@ -306,6 +306,72 @@ test_json_object_rejects_remote_http() {
     assert_not_equals "" "$(_adds)" "Mutant (any http:// host) is caught"
 }
 
+# CLAUDE_MCP_AUTO_AUTH=false must keep the Anthropic token off a third-party
+# HTTP MCP even when a token is available.
+test_list_http_auto_auth_opt_out() {
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false -- \
+        'configure_mcp_list "api=https://h.example/mcp" T' >/dev/null
+    assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "HTTP entry still added"
+    assert_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Opt-out: no Authorization written"
+
+    # shellcheck disable=SC2016
+    _use_mutant '/has_explicit_auth" = "false" \] &&$/{n;s/\[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&/true \&\&/}' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false -- \
+        'configure_mcp_list "api=https://h.example/mcp" T' >/dev/null
+    assert_not_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Mutant (opt-out ignored) is caught"
+}
+
+# configure_mcp_from_json_object has its own auto-auth branches: one for an
+# object with no headers, one for an object whose headers lack Authorization.
+test_json_object_auto_auth() {
+    local bare='{"name":"j","type":"http","url":"https://j.example/mcp"}'
+    local hdrs='{"name":"j","type":"http","url":"https://j.example/mcp","headers":{"X-Team":"core"}}'
+    # shellcheck disable=SC2016  # literal reference is the expected value
+    local ref='Bearer ${ANTHROPIC_AUTH_TOKEN}'
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$bare" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "No headers: auto-auth reference injected"
+
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$hdrs" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Headers without Authorization: auto-auth injected"
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "Explicit header kept alongside"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/if \[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&$/if false \&\&/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$bare" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_not_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (no-headers branch) is caught"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/if \[ "\$has_auth" = "false" \] &&/if false \&\&/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$hdrs" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_not_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (headers branch) is caught"
+}
+
+# An explicit authorization key (any case) in the object suppresses auto-auth;
+# CLAUDE_MCP_AUTO_AUTH=false suppresses it on a header-less object.
+test_json_object_auto_auth_suppressed() {
+    local own='{"name":"j","type":"http","url":"https://j.example/mcp","headers":{"authorization":"Bearer mine"}}'
+    local bare='{"name":"j","type":"http","url":"https://j.example/mcp"}'
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$own" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "Bearer mine" "$(_cfg '.mcpServers.j.headers.authorization')" "Explicit header kept"
+    assert_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Explicit auth: no auto-auth header"
+
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false OBJ="$bare" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Opt-out: no auto-auth header"
+
+    _use_mutant 's/has_auth=true/has_auth=false/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$own" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_not_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (explicit auth ignored) is caught"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/if \[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&$/if true \&\&/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false OBJ="$bare" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_not_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (opt-out ignored) is caught"
+}
+
 test_install_default_reports_success() {
     local out want="mcp add -s user -t stdio filesystem -- npx -y @modelcontextprotocol/server-filesystem /workspace"
     out=$(_in_lib -- '_install_default_mcp filesystem; echo "rc=$?"')
@@ -380,6 +446,9 @@ run_test_with_setup test_list_http_invalid_name_rejected "configure_mcp_list: in
 run_test_with_setup test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
 run_test_with_setup test_list_json_objects "configure_mcp_list: JSON array objects and strings"
 run_test_with_setup test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
+run_test_with_setup test_list_http_auto_auth_opt_out "configure_mcp_list: CLAUDE_MCP_AUTO_AUTH=false suppresses auto-auth"
+run_test_with_setup test_json_object_auto_auth "configure_mcp_from_json_object: auto-auth on HTTP objects"
+run_test_with_setup test_json_object_auto_auth_suppressed "configure_mcp_from_json_object: explicit auth and opt-out suppress auto-auth"
 run_test_with_setup test_install_default_reports_success "_install_default_mcp: reports add success"
 run_test_with_setup test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test_with_setup test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
