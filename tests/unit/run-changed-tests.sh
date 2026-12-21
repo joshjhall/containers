@@ -28,6 +28,11 @@ test_suite "Pre-push network-test skip wiring (#615)"
 # shellcheck source=tests/lib/run-changed-tests-loaders.sh
 source "$PROJECT_ROOT/tests/lib/run-changed-tests-loaders.sh"
 
+# Byte-order collation for every `| command sort` pin below (#1992): the
+# expected literals are C order ("-" before "."), which a UTF-8 locale such as
+# en_US.UTF-8 reorders (keyring-swap.sh before keyring-swap-signals.sh).
+export LC_ALL=C
+
 FRAMEWORK="$PROJECT_ROOT/tests/framework.sh"
 CHECK_VERSIONS_TEST="$PROJECT_ROOT/tests/unit/bin/check-versions.sh"
 VERSION_RESOLUTION_TEST="$PROJECT_ROOT/tests/unit/base/version-resolution.sh"
