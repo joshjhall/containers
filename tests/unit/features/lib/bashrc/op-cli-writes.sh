@@ -439,7 +439,10 @@ STUB
 # #1957: the non-interactive (VS Code userEnvProbe) path resolves in a
 # disowned `( ... ) &` job. Source $1 in a non-interactive bash, record the
 # job's PID and the parent's INT/TERM traps, then wait for the job — it is not
-# the test's child, so poll /proc until it is gone or a zombie (5s cap).
+# the test's child, so poll /proc until it is gone or a zombie (5s cap). A
+# job still running at the cap is left alone (no blind kill of a PID that may
+# be recycled); the caller stops after a timeout so it cannot leak into the
+# next run's sandbox.
 # Print "done=<yes|timeout|nopid> mvhit=<yes|no> traps=<none|set> " +
 # _writes_verdict, so an all-zero verdict from a job that never ran or never
 # reached the stubbed mv cannot pass for a clean one.
@@ -466,8 +469,6 @@ _run_bg_writes() {
             fi
             command sleep 0.1
         done
-        # A stuck job must not write into the next run's sandbox.
-        [ "$done" = timeout ] && kill -KILL "$pid" 2>/dev/null
     fi
     command rm -f "$TEST_TEMP_DIR/bin/mv"
     [ -e "$TEST_TEMP_DIR/mv-hit" ] && mvhit=yes
@@ -482,6 +483,18 @@ _stub_bg_mv() {
         ": >\"$TEST_TEMP_DIR/mv-hit\"; kill -TERM \$PPID; kill -TERM \$\$; exit 1"
 }
 
+# Run sandbox copy $1 on the background path and assert verdict $2 ($3 =
+# message). Fails (so the caller stops) unless the job finished: a job left
+# running could otherwise write into the following run's sandbox.
+_assert_bg_case() {
+    local v
+    _reset_writes
+    _stub_bg_mv
+    v=$(_run_bg_writes "$1")
+    assert_equals "$2" "$v" "$3"
+    [[ "$v" == done=yes\ * ]]
+}
+
 # A TERM mid-write in the background job: no SIGINT case, since bash starts
 # async lists with SIGINT ignored when job control is off. The job's own trap
 # must remove the in-flight temp and op-fetch dir; the probe shell gets none.
@@ -490,10 +503,9 @@ test_bg_term_mid_write_leaves_no_temp() {
         assert_equals "" "sandbox failed" "sandbox"
         return
     }
-    _reset_writes
-    _stub_bg_mv
-    assert_equals "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
-        "$(_run_bg_writes "$BASHRC")" "Background SIGTERM mid-write: temp removed, probe shell untrapped"
+    _assert_bg_case "$BASHRC" \
+        "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "Background SIGTERM mid-write: temp removed, probe shell untrapped" || return 0
 
     # Mutation: the background job no longer installs the in-flight trap.
     local m="$TEST_TEMP_DIR/mutant.sh" err
@@ -501,10 +513,9 @@ test_bg_term_mid_write_leaves_no_temp() {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    _reset_writes
-    _stub_bg_mv
-    assert_equals "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=1 fetchdirs=1" \
-        "$(_run_bg_writes "$m")" "Mutant (no trap in the background job) is caught: temp stranded"
+    _assert_bg_case "$m" \
+        "done=yes mvhit=yes traps=none fileref=absent exported=no cache=absent leftovers=1 fetchdirs=1" \
+        "Mutant (no trap in the background job) is caught: temp stranded" || return 0
 
     # Mutation: the trap is installed in the probe shell itself, before the
     # background job is forked — the traps= capture must see it.
@@ -512,19 +523,19 @@ test_bg_term_mid_write_leaves_no_temp() {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    _reset_writes
-    _stub_bg_mv
-    assert_equals "done=yes mvhit=yes traps=set fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
-        "$(_run_bg_writes "$m")" "Mutant (trap leaks into the probe shell) is caught: traps=set"
+    _assert_bg_case "$m" \
+        "done=yes mvhit=yes traps=set fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "Mutant (trap leaks into the probe shell) is caught: traps=set" || return 0
 }
 
 # #1957: INT/TERM to the resolution subshell while git-identity resolution is
 # blocked on the `last name` read. The `full name` read (via _op_load_secrets)
 # returns nothing, so GIT_USER_NAME stays unset and the first/last fallback
 # runs; the `first name` read then signals its parent (bash execs op in the
-# job). Print "fast=<yes|no> gitdirs=<n>"; fast = done within 3s (op sleeps 8s).
+# job). Print "inflight=<yes|no> fast=<yes|no> gitdirs=<n>"; inflight = the
+# blocking `last name` read had started, fast = done within 3s (op sleeps 8s).
 _run_git_identity_term() {
-    local t0 t1 fast=no gitdirs
+    local t0 t1 fast=no gitdirs inflight=no
     _reset_run
     command rm -rf "$TEST_TEMP_DIR"/op-git.* "$TEST_TEMP_DIR/op.pid"
     t0=$(command date +%s%N)
@@ -540,12 +551,14 @@ _run_git_identity_term() {
     [ $(((t1 - t0) / 1000000)) -lt 3000 ] && fast=yes
     gitdirs=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-git.*' |
         command wc -l | command tr -d ' ')
-    printf 'fast=%s gitdirs=%s' "$fast" "$gitdirs"
+    [ -s "$TEST_TEMP_DIR/op.pid" ] && inflight=yes
+    printf 'inflight=%s fast=%s gitdirs=%s' "$inflight" "$fast" "$gitdirs"
 }
 
 # op stub for the git-identity case: `last name` blocks, `first name` waits
 # for it (capped at 1.5s, well inside the 3s window) and sends SIG$1 to the
-# resolution subshell.
+# resolution subshell — only once it is in flight, so a missed setup shows as
+# inflight=no rather than a clean pass.
 _stub_git_op() {
     command cat >"$TEST_TEMP_DIR/bin/op" <<STUB
 #!/bin/bash
@@ -557,7 +570,7 @@ case "\$2" in
     exec sleep 8 ;;
 */first\ name)
     for i in \$(seq 15); do [ -s "$TEST_TEMP_DIR/op.pid" ] && break; sleep 0.1; done
-    kill -$1 \$PPID
+    [ -s "$TEST_TEMP_DIR/op.pid" ] && kill -$1 \$PPID
     exit 1 ;;
 esac
 exit 1
@@ -573,7 +586,7 @@ test_git_identity_term_removes_op_git_dir() {
     local sig
     for sig in INT TERM; do
         _stub_git_op "$sig"
-        assert_equals "fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
+        assert_equals "inflight=yes fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
             "SIG$sig mid git-identity read: op-git dir removed promptly"
     done
 
@@ -583,9 +596,11 @@ test_git_identity_term_removes_op_git_dir() {
         assert_equals "" "$err" "mutation applies"
         return
     }
-    _stub_git_op TERM
-    assert_equals "fast=yes gitdirs=1" "$(_run_git_identity_term "$m")" \
-        "Mutant (op-git dir not cleaned) is caught: the dir is stranded"
+    for sig in INT TERM; do
+        _stub_git_op "$sig"
+        assert_equals "inflight=yes fast=yes gitdirs=1" "$(_run_git_identity_term "$m")" \
+            "Mutant (op-git dir not cleaned) is caught on SIG$sig: the dir is stranded"
+    done
 }
 
 run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
