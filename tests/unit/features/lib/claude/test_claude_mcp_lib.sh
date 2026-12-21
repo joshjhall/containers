@@ -442,6 +442,11 @@ test_list_unquotes_whole_list() {
     _in_lib MCPS="\"'codegraph','codegraph'\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Double quotes around per-entry single quotes resolve"
 
+    # An inner quote of the other kind does not block the outer strip.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Outer pair stripped despite an inner quote of the other kind"
+
     # An empty wrapped value is an empty list: no output, nothing added.
     local out
     : >"$TEST_TEMP_DIR/claude.calls"
@@ -454,6 +459,12 @@ test_list_unquotes_whole_list() {
     out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
     assert_contains "$out" "invalid package name: ''codegraph'" "Lone leading quote reaches the name check intact"
+
+    # Mismatched outer quotes are not a wrapping pair: the value is split as typed.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="\"codegraph,codegraph'" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mismatched outer quotes are not stripped"
+    assert_contains "$out" "invalid package name: '\"codegraph'" "Mismatched outer quotes reach the name check intact"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
     _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
@@ -470,6 +481,13 @@ test_list_unquotes_whole_list() {
     out=$(_in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no inner-quote guard): per-entry quoting breaks"
     assert_contains "$out" "invalid package name: 'codegraph''" "Mutant ran and stripped the per-entry pair"
+
+    # A guard that refuses on ANY inner quote breaks the other-kind case.
+    # shellcheck disable=SC2016
+    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' || return
+    out=$(_in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (guard matches either quote kind) is caught"
+    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and left the outer pair"
 }
 
 # A JSON array quoted as a whole (`'[...]'`) starts with a quote, not `[`, so
