@@ -302,7 +302,8 @@ configure_mcp_list() {
     local required_env_vars=""
     IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
-        mcp_entry=$(echo "$mcp_entry" | xargs) # Trim whitespace
+        # Trim only: header values after `|` must keep quotes/backslashes (#1996)
+        mcp_entry=$(_mcp_trim "$mcp_entry")
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers

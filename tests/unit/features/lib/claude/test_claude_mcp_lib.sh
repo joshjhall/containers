@@ -208,6 +208,20 @@ test_inject_headers_preserves_quotes_and_backslashes() {
     assert_equals "say hi" "$(_cfg -r '.mcpServers.srv.headers["X-Q"]')" "Mutant ran and mangled the quoted value"
 }
 
+# Empty segments from a trailing or doubled pipe are skipped silently (not
+# reported as "no colon"), and tabs trim like spaces.
+test_inject_headers_blank_segments_and_tabs() {
+    local out
+    out=$(_in_lib HDRS=$'X-A: b ||  | \tX-T:\tv\t | ' -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_equals '{"X-A":"b","X-T":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Blank segments skipped, tabs trimmed"
+    assert_equals "" "$out" "Blank segments produce no warning"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/^        \[ -z "\$header_pair" \] && continue$/        :/' || return
+    out=$(_in_lib HDRS=$'X-A: b ||  | \tX-T:\tv\t | ' -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_contains "$out" "(no colon)" "Mutant (blank-segment skip removed) is caught"
+}
+
 # Opt-out must return before scanning /workspace or adding any forge MCP.
 test_autodetect_opt_out() {
     local out
@@ -326,6 +340,25 @@ test_list_http_invalid_name_rejected() {
     _use_mutant 's/if \[\[ ! "\$http_name" =~ .*$/if false; then/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$bad" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_not_equals "" "$(_adds)" "Mutant (no name validation) is caught"
+}
+
+# The CSV path trims each entry before splitting out its headers, so that trim
+# must not interpret quotes either: xargs stripped them, ate backslashes, and
+# on an apostrophe failed outright and dropped the whole server (#1996).
+test_list_http_headers_keep_quotes() {
+    local entry='api=https://h.example/mcp|X-Q: say "hi"|X-B: a\b|X-S: it'"'"'s'
+    local want='{"X-Q":"say \"hi\"","X-B":"a\\b","X-S":"it'"'"'s"}'
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
+    assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "Entry with quoted header values added"
+    assert_equals "$want" "$(_cfg -c '.mcpServers.api.headers')" "Header values keep quotes and backslashes"
+
+    # The mutant entry has no apostrophe, so xargs succeeds and the add happens.
+    # shellcheck disable=SC2016
+    _use_mutant 's/mcp_entry=\$(_mcp_trim "\$mcp_entry")/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY='api=https://h.example/mcp|X-Q: say "hi"' -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
+    _assert_mutant_added api
+    assert_equals "say hi" "$(_cfg -r '.mcpServers.api.headers["X-Q"]')" "Mutant (xargs entry trim) is caught"
 }
 
 # Only https:// anywhere, or http:// to a loopback/docker-host name.
@@ -526,6 +559,7 @@ run_test test_inject_headers_skips_empty_key "Header injection skips an empty ke
 run_test test_inject_headers_keeps_empty_value "Header injection writes an empty value"
 run_test test_inject_headers_merges_into_existing "Header injection merges into existing config"
 run_test test_inject_headers_preserves_quotes_and_backslashes "Header injection preserves quotes and backslashes"
+run_test test_inject_headers_blank_segments_and_tabs "Header injection skips blank segments silently and trims tabs"
 run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
 run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
 
@@ -535,6 +569,7 @@ run_test test_list_invalid_package_rejected "configure_mcp_list: invalid package
 run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP entry, headers and auto-auth"
 run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
+run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
 run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"
 run_test test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
