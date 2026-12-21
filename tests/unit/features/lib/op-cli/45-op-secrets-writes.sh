@@ -19,12 +19,12 @@ source "$PROJECT_ROOT/tests/lib/op-secrets-45-fixtures.sh"
 # #1903: secret-bearing files are 0600 from creation
 # ============================================================================
 
-# Run $1 (a sandboxed copy of the script) under `umask 022` with a no-op
+# Run $2 (a sandboxed copy of the script) under `umask $1` with a no-op
 # `chmod` first on PATH: a file that is only narrowed to 0600 *after* creation
 # keeps its wide creation mode, so a post-hoc chmod cannot mask the race.
 # stderr lands in $TEST_STDERR and the exit status in $TEST_TEMP_DIR/rc.
-_run_umask022_no_chmod() {
-    local rc=0
+_run_umask_no_chmod() {
+    local rc=0 mask="$1" script="$2"
     printf '#!/bin/sh\nexit 0\n' >"$MOCK_BIN_DIR/chmod"
     command chmod +x "$MOCK_BIN_DIR/chmod"
     # The outer { } 2>/dev/null swallows bash's own "Terminated" job report
@@ -43,10 +43,12 @@ _run_umask022_no_chmod() {
         OP_USABLE_LIB="$PROJECT_ROOT/lib/runtime/lib/op-usable.sh" \
         CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/no-credential-env" \
         OP_USABLE_NEGATIVE_TTL=0 \
-        bash -c 'umask 022; exec bash "$1"' _ "$1" >/dev/null 2>"$TEST_STDERR"; } 2>/dev/null || rc=$?
+        bash -c 'umask "$1"; exec bash "$2"' _ "$mask" "$script" >/dev/null 2>"$TEST_STDERR"; } 2>/dev/null || rc=$?
     printf '%s' "$rc" >"$TEST_TEMP_DIR/rc"
     command rm -f "$MOCK_BIN_DIR/chmod"
 }
+
+_run_umask022_no_chmod() { _run_umask_no_chmod 022 "$1"; }
 
 # Print "cache=<mode> fileref=<mode> leftovers=<n>" for the last run.
 _mode_verdict() {
@@ -551,6 +553,55 @@ STUB
         "Mutant (foreground backoff sleep) is caught: cleanup waits out the backoff"
 }
 
+# ============================================================================
+# #1942: the real writer's cache passes the reader's trust guard
+# ============================================================================
+
+# Print "get=<value|REFUSED> load=<GIT_USER_NAME|unset> warn=<yes|no>" for the
+# real reader lib judging cache $1. env -i keeps BASH_ENV
+# and the caller's GIT_USER_NAME out, so load's export is the only source.
+_reader_verdict() {
+    local cache="$1" lib="$PROJECT_ROOT/lib/runtime/lib/op-secrets-cache.sh"
+    env -i PATH="/usr/bin:/bin" bash -c '
+        . "$1"
+        v=$(op_secrets_cache_get GITHUB_TOKEN "$2" 2>"$3") || v=REFUSED
+        op_secrets_cache_load "$2"
+        w=no
+        command grep -q "refusing" "$3" 2>/dev/null && w=yes
+        printf "get=%s load=%s warn=%s" "$v" "${GIT_USER_NAME:-unset}" "$w"
+    ' _ "$lib" "$cache" "$TEST_TEMP_DIR/reader-stderr"
+}
+
+test_writer_output_passes_reader_trust_guard() {
+    _prepare_mock_env
+    local cache="$TEST_TEMP_DIR/op-secrets-cache" mask
+    local ok="get=mock-value:op://test/github/token load=Devcontainer warn=no"
+    for mask in 077 022; do
+        command rm -f "$cache"
+        _run_umask_no_chmod "$mask" "$TEST_SCRIPT"
+        assert_equals "$ok" "$(_reader_verdict "$cache")" \
+            "umask $mask: real writer output is accepted by op_secrets_cache_get and _load"
+    done
+
+    # Mutation: the cache temp created with a predictable name by `>` (mode
+    # from umask) instead of mktemp's 0600. Under 077 it is still 0600 and
+    # accepted; under 022 it is 0644 and the reader must refuse it.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" \
+        -e 's|mktemp "${_cache_file}.XXXXXX" 2>/dev/null|printf %s "${_cache_file}.tmp.$$"|') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    command rm -f "$cache"
+    _run_umask_no_chmod 077 "$m"
+    assert_equals "$ok" "$(_reader_verdict "$cache")" \
+        "Mutant under umask 077 still writes 0600: accepted (022 is the discriminating run)"
+    command rm -f "$cache"
+    _run_umask_no_chmod 022 "$m"
+    assert_equals "get=REFUSED load=unset warn=yes" "$(_reader_verdict "$cache")" \
+        "Mutant (umask-mode cache temp) is caught: reader refuses the 0644 cache"
+}
+
 run_test test_secret_files_0600_from_creation "#1903: cache + FILE_REF files 0600 from creation under umask 022 (mutation-checked)"
 run_test test_file_ref_planted_symlink_not_followed "#1903: FILE_REF write never follows a planted symlink (mutation-checked)"
 run_test test_file_ref_planted_directory_refused "#1903: FILE_REF write refuses a planted directory (mutation-checked)"
@@ -563,5 +614,6 @@ run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write
 run_test test_group_term_cleans_fetch_job_temps "#1917: group TERM mid op read removes the fetch job's secret temps (mutation-checked)"
 run_test test_pid_term_interrupts_slow_op_read "#1917: TERM to the script PID interrupts a slow op read promptly (mutation-checked)"
 run_test test_pid_term_interrupts_backoff_sleep "#1917: TERM to the script PID interrupts the backoff sleep promptly (mutation-checked)"
+run_test test_writer_output_passes_reader_trust_guard "#1942: real writer output passes the reader trust guard under umask 077/022 (mutation-checked)"
 
 generate_report
