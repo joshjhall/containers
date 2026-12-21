@@ -372,6 +372,20 @@ test_newline_symlink_target_forges_no_line() {
     assert_no_forged_line "$output" "ln -sfn " "tgt\\nFORGED"
 }
 
+test_newline_xattr_root_forges_no_line() {
+    # The remedies print a pre-quoted root through echo, not fs_health_refuse,
+    # so they get their own newline check.
+    local PROJECT_ROOT="$TEST_TEMP_DIR/proj"$'\n'"FORGED"
+    make_committed_repo "$PROJECT_ROOT"
+    commit_symlink "$PROJECT_ROOT" "x.link" f.txt
+
+    local output
+    output=$(FS_HEALTH_XATTR_PROBE="$(xattr_probe_stub 1)" run_fs_health_stderr sensitive)
+
+    assert_no_forged_line "$output" "ls-files -s |" "proj\\nFORGED"
+    assert_no_forged_line "$output" "checkout -- ." "proj\\nFORGED"
+}
+
 # ============================================================================
 # The helper itself
 # ============================================================================
@@ -425,6 +439,7 @@ run_test test_xattr_report_escapes_bidi "The xattr report and its remedies escap
 run_test test_outside_worktree_announcement_escapes_bidi "The outside-worktree announcement escapes bidi"
 run_test test_newline_root_forges_no_line "A newline-named root forges no log line"
 run_test test_newline_symlink_target_forges_no_line "A newline in a symlink target forges no log line"
+run_test test_newline_xattr_root_forges_no_line "A newline-named root forges no xattr remedy line"
 run_test test_refuse_restores_the_callers_locale "fs_health_refuse restores the caller's locale"
 
 # Generate test report

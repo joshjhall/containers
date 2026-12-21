@@ -208,7 +208,10 @@ check_ignorecase() {
     # %q on the root here and below (issue #1987): in workspace scope it is a
     # discovered entry, so whoever can write under the workspace chose its name.
     fs_health_refuse '%s %q is on a case-insensitive mount\n' "$LOG_PREFIX" "$root"
-    command echo "$LOG_PREFIX git core.ignorecase is '$shown' (incorrect for this mount)" >&2
+    # The value is %q too: it comes from the repo's own config, which sits on
+    # the same mount. Today git refuses a non-boolean core.ignorecase before
+    # the scan gets here, so this is defense in depth, not a reachable leak.
+    fs_health_refuse '%s git core.ignorecase is %q (incorrect for this mount)\n' "$LOG_PREFIX" "$shown"
 
     if [ "$FIX_ENABLED" != "true" ]; then
         command echo "$LOG_PREFIX SKIP_CASE_FIX=true — not changing it. To fix manually:" >&2
