@@ -69,6 +69,17 @@ add_mcp_server() {
     fi
 }
 
+# Trim leading and trailing whitespace, parameter expansion only. Mirrors
+# _trim in claude-plugin-lib.sh (#943) — this lib is sourced on its own, so it
+# cannot borrow that one. Unlike `echo "$x" | xargs`, it does not interpret
+# quotes or backslashes, so a header value like `say "hi"` or `a\b` survives.
+_mcp_trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    command printf '%s' "$s"
+}
+
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -87,14 +98,22 @@ inject_mcp_headers() {
     # Parse pipe-delimited headers and inject via jq
     IFS='|' read -ra HEADER_PAIRS <<<"$headers_str"
     for header_pair in "${HEADER_PAIRS[@]}"; do
-        header_pair=$(echo "$header_pair" | xargs) # Trim whitespace
+        header_pair=$(_mcp_trim "$header_pair")
         [ -z "$header_pair" ] && continue
+
+        # Without a colon both expansions below return the whole segment, which
+        # would write a bogus `Seg: Seg` header. The segment is not echoed: a
+        # mistyped `Authorization Bearer <token>` would leak into the log.
+        if [[ "$header_pair" != *:* ]]; then
+            echo "    ⚠ Skipping malformed header for $server_name (no colon)"
+            continue
+        fi
 
         # Split on first colon only (value may contain colons)
         local header_key="${header_pair%%:*}"
         local header_value="${header_pair#*:}"
-        header_key=$(echo "$header_key" | xargs)
-        header_value=$(echo "$header_value" | xargs)
+        header_key=$(_mcp_trim "$header_key")
+        header_value=$(_mcp_trim "$header_value")
 
         [ -z "$header_key" ] && continue
 
