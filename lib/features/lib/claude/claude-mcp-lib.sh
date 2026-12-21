@@ -326,7 +326,9 @@ configure_mcp_list() {
     fi
 
     local required_env_vars=""
-    IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
+    # A newline separates entries too, as in _split_list (#2008): `read` stops at
+    # the first one, which would drop the later lines of a multi-line list.
+    IFS=',' read -ra MCP_ITEMS <<<"${mcp_list//$'\n'/,}"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
         # Trim and drop one pair of wrapping quotes, without xargs: header
         # values after `|` must keep their inner quotes/backslashes (#1996)

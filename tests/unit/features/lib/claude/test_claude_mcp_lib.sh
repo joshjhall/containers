@@ -1035,6 +1035,22 @@ test_install_default_codegraph_gated_on_binary() {
     assert_not_equals "" "$(_adds)" "Mutant (no binary gate) is caught"
 }
 
+# A list from a YAML block scalar spans lines; every entry must be configured,
+# as the build loop installs all of them (#2008). HTTP headers stay intact.
+test_configure_list_multiline() {
+    local list=$'codegraph,\n  web=https://x.test/mcp|X-Say:say "hi"\n'
+    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_contains "$(_adds)" "codegraph" "the first line's entry is added"
+    assert_contains "$(_adds)" "https://x.test/mcp" "the second line's entry is added"
+    assert_contains "$(_config)" 'say \"hi\"' "the header value keeps its inner quotes"
+
+    # shellcheck disable=SC2016  # sed expression, not a shell expansion
+    _use_mutant 's/<<<"\${mcp_list[^"]*"/<<<"$mcp_list"/' || return
+    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_contains "$(_adds)" "codegraph" "Mutant (plain read) still adds the first line"
+    assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
+}
+
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
 # libs that source it must fail loudly when it is missing — a silent miss would
 # leave _trim undefined and every entry would fail at call time instead — and
@@ -1110,6 +1126,7 @@ run_test test_install_default_reports_success "_install_default_mcp: reports add
 run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
+run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report
