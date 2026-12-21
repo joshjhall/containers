@@ -321,6 +321,21 @@ test_symlink_repair_escapes_bidi() {
     assert_refusal_escapes_bidi "$output" "ln -sfn "
 }
 
+test_refresh_failure_warning_escapes_bidi() {
+    # A read-only parent makes `ln -sfn` fail, which drives the
+    # "could not refresh" branch. Write access comes back before teardown.
+    assert_utf8_locale_applies
+    commit_symlink "$PROJECT_ROOT" "ro${RLO}.link" f.txt
+    stale_size_stub
+    command chmod a-w "$PROJECT_ROOT"
+
+    local output
+    output=$(LC_ALL=C.UTF-8 run_fs_health_stderr sensitive)
+    command chmod u+w "$PROJECT_ROOT"
+
+    assert_refusal_escapes_bidi "$output" "could not refresh"
+}
+
 test_xattr_report_escapes_bidi() {
     assert_utf8_locale_applies
     local PROJECT_ROOT="$TEST_TEMP_DIR/proj${RLO}xattr"
@@ -435,6 +450,7 @@ run_test test_git_dir_changed_warning_escapes_bidi "The changed-git-dir warning 
 run_test test_stale_index_lock_report_escapes_bidi "The stale index.lock report escapes bidi"
 run_test test_ignorecase_report_escapes_bidi_root "The ignorecase report escapes bidi in the root"
 run_test test_symlink_repair_escapes_bidi "The symlink repair report escapes bidi in the name and target"
+run_test test_refresh_failure_warning_escapes_bidi "The refresh-failure warning escapes bidi"
 run_test test_xattr_report_escapes_bidi "The xattr report and its remedies escape bidi"
 run_test test_outside_worktree_announcement_escapes_bidi "The outside-worktree announcement escapes bidi"
 run_test test_newline_root_forges_no_line "A newline-named root forges no log line"
