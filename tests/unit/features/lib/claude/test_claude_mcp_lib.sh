@@ -222,6 +222,18 @@ test_inject_headers_blank_segments_and_tabs() {
     assert_contains "$out" "(no colon)" "Mutant (blank-segment skip removed) is caught"
 }
 
+# Whitespace between a key and its colon is trimmed off the key: `X-K : v` must
+# not write the header name "X-K ", which is not a valid HTTP field name.
+test_inject_headers_trims_key_before_colon() {
+    _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
+    assert_equals '{"X-K":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Key trimmed before the colon"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/header_key=\$(_mcp_trim "\$header_key")/:/' || return
+    _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
+    assert_equals '{"X-K \t":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (no key trim) is caught"
+}
+
 # Opt-out must return before scanning /workspace or adding any forge MCP.
 test_autodetect_opt_out() {
     local out
@@ -581,6 +593,7 @@ run_test test_inject_headers_keeps_empty_value "Header injection writes an empty
 run_test test_inject_headers_merges_into_existing "Header injection merges into existing config"
 run_test test_inject_headers_preserves_quotes_and_backslashes "Header injection preserves quotes and backslashes"
 run_test test_inject_headers_blank_segments_and_tabs "Header injection skips blank segments silently and trims tabs"
+run_test test_inject_headers_trims_key_before_colon "Header injection trims whitespace before the colon"
 run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
 run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
 
