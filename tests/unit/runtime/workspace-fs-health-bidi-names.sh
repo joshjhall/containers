@@ -245,6 +245,28 @@ test_stale_index_lock_report_escapes_bidi() {
 }
 
 # ============================================================================
+# The helper itself
+# ============================================================================
+
+test_refuse_restores_the_callers_locale() {
+    # fs_health_refuse switches to the C locale only for its own printf. If it
+    # leaked, every refusal test above would still pass, but the rest of the
+    # scan would quietly run under C. Proven by character semantics, not just
+    # the variable: under C.UTF-8 the two-byte U+009B is ONE character.
+    assert_utf8_locale_applies
+    local fragment after
+    fragment="$(dirname "$FS_HEALTH_SCRIPT")/lib/workspace-fs-health-repo-tree.sh"
+    after=$(LC_ALL=C.UTF-8 bash -c '
+        source "$1"
+        fs_health_refuse "%q\n" "$2" 2>/dev/null
+        x=$'"'"'\xc2\x9b'"'"'
+        command printf "%s|%s" "$LC_ALL" "${#x}"
+    ' _ "$fragment" "$RLO")
+    assert_equals "C.UTF-8|1" "$after" \
+        "The caller's UTF-8 locale must be back in force after fs_health_refuse returns"
+}
+
+# ============================================================================
 # Run all tests
 # ============================================================================
 
@@ -258,6 +280,7 @@ run_test_with_setup test_submodule_path_refusal_escapes_bidi "The submodule path
 run_test_with_setup test_submodule_git_dir_refusal_escapes_bidi "The submodule git-dir refusal escapes bidi"
 run_test_with_setup test_git_dir_changed_warning_escapes_bidi "The changed-git-dir warning escapes bidi"
 run_test_with_setup test_stale_index_lock_report_escapes_bidi "The stale index.lock report escapes bidi"
+run_test_with_setup test_refuse_restores_the_callers_locale "fs_health_refuse restores the caller's locale"
 
 # Generate test report
 generate_report
