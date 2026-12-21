@@ -27,8 +27,18 @@ test_suite "run_test wrapper policy tests"
 WRAPPER_NAME="run_test_with""_setup"
 
 # _scan_wrapper_name DIR... — print every line naming the banned wrapper.
+# A missing directory or a grep error (exit >= 2) prints SCAN-ERROR instead of
+# nothing, so a broken scan can never read as a clean one.
 _scan_wrapper_name() {
-    command grep -rnF --include='*.sh' --include='*.md' "$WRAPPER_NAME" "$@" 2>/dev/null || true
+    local dir rc=0
+    for dir in "$@"; do
+        [ -d "$dir" ] || {
+            command printf 'SCAN-ERROR: missing dir %s\n' "$dir"
+            return 0
+        }
+    done
+    command grep -rnF --include='*.sh' --include='*.md' "$WRAPPER_NAME" "$@" || rc=$?
+    [ "$rc" -le 1 ] || command printf 'SCAN-ERROR: grep exit %s\n' "$rc"
 }
 
 # _scan_setup_then_run_test FILE... — print FILE:LINE for any `setup` line
@@ -79,6 +89,8 @@ EOF
     command rm -rf "$scratch"
 
     assert_equals "2" "${name_hits// /}" "Name scan flags the definition and the call"
+    assert_contains "$(_scan_wrapper_name "$scratch")" "SCAN-ERROR" \
+        "Name scan of a missing dir reports an error, never an empty (clean) result"
     assert_equals "$scratch/suite.sh:3" "$renamed_hits" \
         "Shape scan flags the setup→run_test pair at its run_test line"
 }
