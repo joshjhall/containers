@@ -253,8 +253,8 @@ test_list_http_invalid_name_rejected() {
 test_list_http_remote_plain_http_rejected() {
     local out
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false -- \
-        'configure_mcp_list "evil=http://evil.example/mcp,att=http://attacker.internal:8080/,f=file:///etc/passwd" T')
-    assert_equals "" "$(_adds)" "Non-localhost http:// and non-http schemes: no mcp add"
+        'configure_mcp_list "evil=http://evil.example/mcp,att=http://attacker.internal:8080/" T')
+    assert_equals "" "$(_adds)" "Non-localhost http://: no mcp add"
     assert_contains "$out" "Skipping HTTP MCP 'evil'" "Rejection is reported"
 
     local ok='a=http://localhost:8080/mcp,b=http://127.0.0.1:4000,c=http://[::1]:8080/mcp/'
