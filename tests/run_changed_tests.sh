@@ -294,6 +294,23 @@ map_to_test() {
             return
             ;;
 
+        # lib/runtime/lib/op-secrets-cache.sh → its own library suite PLUS the
+        # with-op-secrets launcher suites (#1981). The launcher suite loads the
+        # lib through OP_SECRETS_CACHE_LIB and mutation-checks its -O owner
+        # guard (test_foreign_cache_ignored), so the basename arm below — which
+        # finds only op-secrets-cache.sh — would skip that coverage at push
+        # time. Delegating to the commands arm picks up every with-op-secrets-*
+        # split sibling too. Must sit ABOVE the lib/runtime/*.sh arm.
+        lib/runtime/lib/op-secrets-cache.sh)
+            local lib_suite="${TESTS_DIR}/unit/runtime/op-secrets-cache.sh"
+            # if/fi, not `[ -f ] && echo`: see the commands arm's set -e note.
+            if [ -f "$lib_suite" ]; then
+                command echo "$lib_suite"
+            fi
+            map_to_test "lib/runtime/commands/with-op-secrets"
+            return 0
+            ;;
+
         # lib/runtime/foo.sh → tests/unit/runtime/foo*.sh (all sibling suites)
         #
         # Three things beyond a plain basename match, all load-bearing (#832):

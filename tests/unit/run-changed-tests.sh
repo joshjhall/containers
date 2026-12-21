@@ -378,19 +378,29 @@ test_runtime_lib_fragment_maps_to_script_suites() {
 }
 
 # The op_secrets_cache_* hardening tests were split into a suite named after
-# the library (#1953), so an edit to the lib runs them at push time via the
-# basename arm. Pin it: renaming the suite would silently map the lib to
-# nothing again.
-test_op_secrets_cache_lib_maps_to_its_suite() {
-    local out
+# the library (#1953), and the with-op-secrets launcher suite also exercises
+# the lib's -O owner guard through OP_SECRETS_CACHE_LIB (#1981). An edit to the
+# lib must run both at push time. The expected set is spelled out literally,
+# not derived from map_to_test, so a broken delegate cannot agree with itself.
+test_op_secrets_cache_lib_maps_to_lib_and_launcher_suites() {
+    local out expected
     if ! _load_map_to_test; then
         fail_test "could not extract map_to_test from $RUNNER"
         return 0
     fi
 
-    out=$(map_to_test "lib/runtime/lib/op-secrets-cache.sh")
-    assert_equals "$TESTS_DIR/unit/runtime/op-secrets-cache.sh" "$out" \
-        "op-secrets-cache.sh must map to exactly its library suite (#1953)"
+    out=$(map_to_test "lib/runtime/lib/op-secrets-cache.sh" | command sort)
+    assert_contains "$out" "$TESTS_DIR/unit/runtime/op-secrets-cache.sh" \
+        "op-secrets-cache.sh must map to its library suite (#1953)"
+    assert_contains "$out" "$TESTS_DIR/unit/runtime/with-op-secrets.sh" \
+        "op-secrets-cache.sh must map to the with-op-secrets launcher suite (#1981)"
+
+    expected=$(printf '%s\n' \
+        "$TESTS_DIR/unit/runtime/op-secrets-cache.sh" \
+        "$TESTS_DIR/unit/runtime/with-op-secrets-image-wiring.sh" \
+        "$TESTS_DIR/unit/runtime/with-op-secrets.sh" | command sort)
+    assert_equals "$expected" "$out" \
+        "op-secrets-cache.sh must map to exactly the library + launcher suites (#1981)"
 }
 
 # The bin arm fans out to <stem>-*.sh siblings for the same reason the runtime
@@ -892,7 +902,7 @@ run_test test_runtime_mapping_no_duplicate_paths "runtime mapping emits no dupli
 run_test test_commands_mapping_emits_siblings "commands mapping emits split sibling suites (#1733)"
 run_test test_commands_mapping_without_siblings_succeeds "commands mapping returns 0 when no sibling exists (#1733)"
 run_test test_runtime_lib_fragment_maps_to_script_suites "fs-health fragment maps to the script's suites (#1090)"
-run_test test_op_secrets_cache_lib_maps_to_its_suite "op-secrets-cache lib maps to its split suite (#1953)"
+run_test test_op_secrets_cache_lib_maps_to_lib_and_launcher_suites "op-secrets-cache lib maps to lib + launcher suites (#1953, #1981)"
 run_test test_bin_mapping_emits_all_siblings "bin mapping emits every sibling suite (#1024)"
 run_test test_collection_keeps_each_sibling_suite "runner collection keeps each sibling suite as its own path (#1024)"
 run_test test_collection_stops_at_all "runner collection ends with ALL for a foundational file"
