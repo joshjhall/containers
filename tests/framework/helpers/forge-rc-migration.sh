@@ -507,32 +507,74 @@ test_legacy_header_trailing_space_warned() {
 
 test_v2_header_appended_comment_warned() {
     _frc_write_v2_rc
-    command sed -i "s/^\\($FRC_HDR (v2.*\\)\$/  \\1 # keep\\x07/" "$TEST_HOME/.bashrc"
-    assert_equals "1" "$(command grep -c "^  $FRC_HDR (v2.* # keep" "$TEST_HOME/.bashrc")" \
-        "Precondition: the v2 header is indented with a comment appended"
+    # BEL and ESC inside the appended comment: neither is whitespace, so only
+    # the control-char strip (not the trim) can keep them out of the quote.
+    command sed -i "s/^\\($FRC_HDR (v2.*\\)\$/  \\1 # ke\\x1bep\\x07/" "$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c "^  $FRC_HDR (v2.* # ke"$'\e'"ep"$'\a'"\$" "$TEST_HOME/.bashrc")" \
+        "Precondition: the v2 header is indented, with a comment carrying real ESC and BEL bytes"
     local output
     output=$(_run_setup_authed) || true
     assert_not_contains "$output" "removed v2 (#1711) token snippet" \
         "A header-edited v2 block is not reported removed"
     assert_contains "$output" "still has an older token block ('$FRC_HDR (v2, #1711; FORGE_TOKEN_EXPORT=true|false|auto) # keep' —" \
         "An indented, commented v2 header is warned about, trimmed and control-char free"
-    assert_not_contains "$output" $'\a' "Control characters from the rc never reach the warning"
+    assert_not_contains "$output" $'\a' "A BEL from the rc never reaches the warning"
+    assert_not_contains "$output" $'\e' "An ESC from the rc never reaches the warning"
 }
 
-# #1928: the loose match must not fire on the v3 block (even edited) or on a
-# lookalike stem that is not word-bounded.
-test_v3_and_lookalike_not_warned() {
-    printf 'before\n%sS_NOTE\n  %s (v3, edited)\n' "$FRC_HDR" "$FRC_HDR" >"$TEST_HOME/.bashrc"
+# #1928: a CRLF-terminated rc (edited on Windows) — the trailing \r is a
+# control char and must not reach the quote.
+test_crlf_header_warned() {
+    command printf 'before\r\n%s (v2, edited)\r\nafter\r\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c "^$FRC_HDR (v2, edited)"$'\r'"\$" "$TEST_HOME/.bashrc")" \
+        "Precondition: the leftover header is CRLF-terminated"
+    local output
+    output=$(_run_setup_authed) || true
+    assert_contains "$output" "still has an older token block ('$FRC_HDR (v2, edited)' —" \
+        "A CRLF-terminated header is warned about, quoted without the \\r"
+    assert_not_contains "$output" $'\r' "A carriage return from the rc never reaches the warning"
+}
+
+# #1928: each leftover header gets its own warning.
+test_two_leftover_headers_both_warned() {
+    command printf 'before\n%s # old\nmiddle\n%s (v2, edited)\nafter\n' "$FRC_HDR" "$FRC_HDR" \
+        >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_authed) || true
+    assert_contains "$output" "older token block ('$FRC_HDR # old' —" \
+        "The edited pre-#1711 header is warned about"
+    assert_contains "$output" "older token block ('$FRC_HDR (v2, edited)' —" \
+        "The edited v2 header is warned about"
+    assert_equals "2" "$(command grep -c "still has an older token block" <<<"$output")" \
+        "Two leftover headers produce exactly two warnings"
+}
+
+# #1928: the loose match must not fire on the v3 block, even edited.
+test_edited_v3_header_not_warned() {
+    command printf 'before\n  %s (v3, edited)\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
     local output
     output=$(_run_setup_authed) || true
     assert_not_contains "$output" "still has an older token block" \
-        "An edited v3 header and a ${FRC_TOKEN_VAR}S lookalike are not warned about"
+        "An indented, edited v3 header is not warned about"
+    assert_equals "1" "$(command grep -c "$FRC_HDR" "$TEST_HOME/.bashrc")" \
+        "No duplicate v3 block is appended beside an edited v3 header"
     command printf 'before\n' >"$TEST_HOME/.bashrc"
     _run_setup_authed >/dev/null || true
     assert_file_contains "$TEST_HOME/.bashrc" "$FRC_HDR (v3" "Precondition: the v3 block was appended"
     output=$(_run_setup_authed) || true
     assert_not_contains "$output" "still has an older token block" \
         "A rerun over the current v3 block warns about nothing"
+}
+
+# #1928: a lookalike stem that is not word-bounded is not a header.
+test_lookalike_stem_not_warned() {
+    command printf 'before\n%sS_NOTE\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
+    local output
+    output=$(_run_setup_authed) || true
+    assert_file_contains "$TEST_HOME/.bashrc" "${FRC_HDR}S_NOTE" \
+        "Precondition: the lookalike line is still in the rc"
+    assert_not_contains "$output" "still has an older token block" \
+        "A ${FRC_TOKEN_VAR}S lookalike is not warned about"
 }
 
 # #1928: an over-long edited header is quoted capped at 120 chars, and a v3

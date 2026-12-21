@@ -179,12 +179,25 @@ test_persist_token_defined() {
         "_persist_token function should be defined"
 }
 
-# Test: _persist_token uses marker to avoid duplicates
+# Test: _persist_token treats an existing (even indented, edited) v3 marker
+# as present and appends no duplicate block — checked by behavior, not by
+# grepping the script's source (#1965).
 test_persist_token_marker() {
-    assert_file_contains "$SETUP_GLAB_SCRIPT" '# setup-glab: GITLAB_TOKEN' \
-        "_persist_token should use a marker comment"
-    assert_file_contains "$SETUP_GLAB_SCRIPT" 'grep -qE "$_V3_HEADER_RE"' \
-        "_persist_token should check for the v3 header via the shared predicate"
+    local func_script="$TEST_TEMP_DIR/func.sh"
+    command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GLAB_SCRIPT" >"$func_script"
+
+    (
+        set -euo pipefail
+        export HOME="$TEST_HOME"
+        command printf 'before\n  # setup-glab: GITLAB_TOKEN (v3, edited) # mine\n' >"$HOME/.bashrc"
+        _remove_legacy_snippet() { :; }
+        _warn_leftover_snippets() { :; }
+        source "$func_script"
+        _persist_token
+    )
+
+    assert_equals "1" "$(command grep -c "# setup-glab: GITLAB_TOKEN" "$TEST_HOME/.bashrc")" \
+        "An indented, edited v3 marker suppresses the append (no duplicate block)"
 }
 
 # Test: _persist_token writes to bashrc
@@ -756,7 +769,10 @@ run_test_with_setup test_legacy_snippet_opt_fallback "#1750: default lookup fall
 run_test_with_setup test_legacy_and_v2_snippets_both_migrated "#1893: pre-#1711 and v2 glab blocks both removed in one run"
 run_test_with_setup test_legacy_header_trailing_space_warned "#1928: trailing-whitespace pre-#1711 header is warned about"
 run_test_with_setup test_v2_header_appended_comment_warned "#1928: indented, commented v2 header is warned about"
-run_test_with_setup test_v3_and_lookalike_not_warned "#1928: v3 header and lookalike stem do not warn"
+run_test_with_setup test_crlf_header_warned "#1928: CRLF-terminated header is warned about without the CR"
+run_test_with_setup test_two_leftover_headers_both_warned "#1928: two leftover headers produce two warnings"
+run_test_with_setup test_edited_v3_header_not_warned "#1928: edited v3 header does not warn"
+run_test_with_setup test_lookalike_stem_not_warned "#1928: lookalike stem does not warn"
 run_test_with_setup test_long_and_v30_headers_warned "#1928: over-long header is capped; (v30) is not v3"
 run_test_with_setup test_header_cap_boundary "#1928: leftover-header quote cap boundary (120 whole, 121 truncated)"
 run_test_with_setup test_punctuated_and_bare_v3_headers "#1928: punctuated headers warn; bare (v3 is v3"
