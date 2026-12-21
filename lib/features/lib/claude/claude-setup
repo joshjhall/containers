@@ -574,9 +574,10 @@ elif is_claude_authenticated; then
     # tests/unit/features/claude-code-setup.sh.
     DEFAULT_PLUGINS="commit-commands,frontend-design,code-simplifier,context7,security-guidance,claude-md-management,pr-review-toolkit,code-review,claude-code-setup,feature-dev"
     # `|| true` guards the assignment under set -e: _resolve_override_list_or_file
-    # returns 1 for "using defaults" (not a failure). Unlike skills (which read
-    # SKILL_LIST_IS_OVERRIDE to gate conditional installs), plugins don't need the
-    # override flag, so it isn't captured.
+    # returns 1 for "using defaults" (not a failure). Unlike skills (whose
+    # install_buildbound_skills in claude-skills-lib.sh reads
+    # SKILL_LIST_IS_OVERRIDE to gate conditional installs), plugins don't need
+    # the override flag, so it isn't captured.
     PLUGIN_RESULT=$(_resolve_override_list_or_file "CLAUDE_PLUGINS" "$DEFAULT_PLUGINS") || true
     RESOLVED_FROM=$(command cat "$_RESOLVED_FROM_FILE")
     if [ "$RESOLVED_FROM" = "file" ]; then
