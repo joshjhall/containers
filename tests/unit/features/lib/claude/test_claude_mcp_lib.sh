@@ -237,6 +237,28 @@ test_inject_headers_trims_key_before_colon() {
     assert_equals '{"X-K \t":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (no key trim) is caught"
 }
 
+# A value wrapped in one matching pair of quotes is still written literally
+# (#2007), but warns, naming the key and server and never the value, which may
+# be a secret (#2009). Inner, lone or mismatched quotes do not warn.
+test_inject_headers_warns_on_quote_wrapped_value() {
+    local hdrs='Authorization: "Bearer s3cr3t" | X-S: '"'"'tok3n'"'"' | X-Q: say "hi" | X-L: "x | X-M: "y'"'"
+    local want='{"Authorization":"\"Bearer s3cr3t\"","X-S":"'"'"'tok3n'"'"'","X-Q":"say \"hi\"","X-L":"\"x","X-M":"\"y'"'"'"}'
+    local out
+    out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Quote-wrapped values still written literally"
+    assert_equals "    ⚠ Header Authorization for srv is wrapped in quotes; they are sent literally
+    ⚠ Header X-S for srv is wrapped in quotes; they are sent literally" "$out" \
+        "Exactly the two wrapped values warn, by key and server"
+    assert_not_contains "$out" "s3cr3t" "Warning does not echo a double-quoted value"
+    assert_not_contains "$out" "tok3n" "Warning does not echo a single-quoted value"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/if \[ "\$(_mcp_unquote "\$header_value")" != "\$header_value" \]; then/if false; then/' || return
+    out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant ran and wrote the headers"
+    assert_equals "" "$out" "Mutant (warning removed) is caught"
+}
+
 # Opt-out must return before scanning /workspace or adding any forge MCP.
 test_autodetect_opt_out() {
     local out
@@ -995,6 +1017,7 @@ run_test test_inject_headers_merges_into_existing "Header injection merges into 
 run_test test_inject_headers_preserves_quotes_and_backslashes "Header injection preserves quotes and backslashes"
 run_test test_inject_headers_blank_segments_and_tabs "Header injection skips blank segments silently and trims tabs"
 run_test test_inject_headers_trims_key_before_colon "Header injection trims whitespace before the colon"
+run_test test_inject_headers_warns_on_quote_wrapped_value "Header injection warns on quote-wrapped values without echoing them"
 run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
 run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
 run_test test_autodetect_adds_both_forges_with_tokens "Forge auto-detect: github + gitlab remotes with tokens"

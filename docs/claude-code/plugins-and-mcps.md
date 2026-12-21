@@ -387,6 +387,12 @@ volume.
 | `name=url`               | `my-api=http://localhost:8080/mcp`                 | Added as HTTP MCP server             |
 | `name=url\|Header:Value` | `api=http://host/mcp\|Authorization:Bearer ${TOK}` | HTTP MCP with custom headers         |
 
+Header values are taken literally: everything after the first colon, trimmed
+of surrounding whitespace, is sent as-is. Do not quote them. A value written
+as `Authorization: "Bearer x"` sends `"Bearer x"`, quotes included, and the
+server will most likely reject it. A value wrapped in one matching pair of
+quotes logs a warning that names the header and server but not the value.
+
 ### GitHub/GitLab Auto-detection
 
 At first startup, git remotes under `/workspace/` are inspected. If
