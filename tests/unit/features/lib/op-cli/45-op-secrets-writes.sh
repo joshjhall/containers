@@ -553,6 +553,59 @@ STUB
         "Mutant (foreground backoff sleep) is caught: cleanup waits out the backoff"
 }
 
+# #1957: with no stderr tmpfile, _op_read_with_backoff takes its single-attempt
+# branch — also a backgrounded `op read` + `wait`, so a TERM to the script PID
+# must still exit promptly. mktemp fails both the op-stderr path and the
+# no-argument fallback; other mktemp calls (fetch dir, cache tmp) still work.
+# The foreground mutant changes the timing only if that branch really ran.
+# stderrtmps=0 holds by construction here, so refused=yes (the stub marks
+# that it refused the op-stderr template) is what proves the setup applied.
+_run_single_attempt_term() {
+    local v refused=no
+    command rm -f "$TEST_TEMP_DIR/mktemp-refused"
+    v=$(_run_pid_term "$1")
+    [ -e "$TEST_TEMP_DIR/mktemp-refused" ] && refused=yes
+    printf 'refused=%s %s' "$refused" "$v"
+}
+
+test_pid_term_interrupts_single_attempt_read() {
+    _prepare_mock_env
+    command cat >"$MOCK_BIN_DIR/op" <<STUB
+#!/bin/bash
+if [ "\$1" = read ]; then
+    printf 'partial-secret'
+    echo \$\$ >"$TEST_TEMP_DIR/op.pid"
+    exec sleep 8
+fi
+exit 1
+STUB
+    command chmod +x "$MOCK_BIN_DIR/op"
+    command cat >"$MOCK_BIN_DIR/mktemp" <<STUB
+#!/bin/bash
+[ "\$#" -eq 0 ] && exit 1
+for a in "\$@"; do case "\$a" in *op-stderr*) : >"$TEST_TEMP_DIR/mktemp-refused"; exit 1 ;; esac; done
+exec /usr/bin/mktemp "\$@"
+STUB
+    command chmod +x "$MOCK_BIN_DIR/mktemp"
+    _reset_group_term
+    assert_equals "refused=yes fast=yes rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_single_attempt_term "$TEST_SCRIPT")" \
+        "TERM to the script PID mid single-attempt op read: prompt exit, temps removed"
+
+    # Mutation: the single-attempt `op read` back in the foreground.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant_45 "$m" -e 's|^        op read "$ref" 2>/dev/null &$|        op read "$ref" 2>/dev/null|') || {
+        command rm -f "$MOCK_BIN_DIR/mktemp"
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_group_term
+    assert_equals "refused=yes fast=no rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_single_attempt_term "$m")" \
+        "Mutant (foreground single-attempt op read) is caught: cleanup blocks until op finishes"
+    command rm -f "$MOCK_BIN_DIR/mktemp"
+}
+
 # ============================================================================
 # #1942: the real writer's cache passes the reader's trust guard
 # ============================================================================
@@ -614,6 +667,7 @@ run_test test_signal_mid_cache_write_leaves_no_temp "#1917: TERM mid cache write
 run_test test_group_term_cleans_fetch_job_temps "#1917: group TERM mid op read removes the fetch job's secret temps (mutation-checked)"
 run_test test_pid_term_interrupts_slow_op_read "#1917: TERM to the script PID interrupts a slow op read promptly (mutation-checked)"
 run_test test_pid_term_interrupts_backoff_sleep "#1917: TERM to the script PID interrupts the backoff sleep promptly (mutation-checked)"
+run_test test_pid_term_interrupts_single_attempt_read "#1957: TERM to the script PID interrupts the single-attempt op read promptly (mutation-checked)"
 run_test test_writer_output_passes_reader_trust_guard "#1942: real writer output passes the reader trust guard under umask 077/022 (mutation-checked)"
 
 generate_report

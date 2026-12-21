@@ -38,6 +38,7 @@ _sandbox_bashrc() {
         -e "s|/opt/container-runtime/lib/op-secrets-cache.sh|$OP_SECRETS_LIB_SRC|g" \
         -e "s|/dev/shm/\${_file_name}|$TEST_TEMP_DIR/\${_file_name}|g" \
         -e "s|/dev/shm/op-fetch\.|$TEST_TEMP_DIR/op-fetch.|g" \
+        -e "s|/dev/shm/op-git\.|$TEST_TEMP_DIR/op-git.|g" \
         "$BASHRC_SRC" >"$BASHRC"
     if ! command grep -qF "_OP_SECRETS_CACHE=\"$CACHE_FILE\"" "$BASHRC"; then
         echo "sandbox: cache-path rewrite matched nothing"
@@ -58,6 +59,10 @@ _sandbox_bashrc() {
     fi
     if ! command grep -qF "$TEST_TEMP_DIR/op-fetch." "$BASHRC"; then
         echo "sandbox: op-fetch dir rewrite did not apply"
+        return 1
+    fi
+    if ! command grep -qF "$TEST_TEMP_DIR/op-git." "$BASHRC"; then
+        echo "sandbox: op-git dir rewrite did not apply"
         return 1
     fi
     if command grep -qF "/dev/shm/op-secrets-cache" "$BASHRC"; then
