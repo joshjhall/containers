@@ -82,13 +82,16 @@ if ! command -v op >/dev/null 2>&1; then
     exit 0
 fi
 
-if _recent "$TOKEN_FILE" "$MIN_AGE"; then
+# Both skips need a non-empty token to fall back on: with none, every start
+# would otherwise run keyless for the whole window. The stamp only counts when
+# it is a regular file we own, so another user cannot plant a fresh one in a
+# shared /dev/shm to pin a stale key.
+if [ -s "$TOKEN_FILE" ] && _recent "$TOKEN_FILE" "$MIN_AGE"; then
     _note "token refreshed under ${MIN_AGE}s ago; skipping"
     exit 0
 fi
-# Back off only when there is a token to fall back on: with none, every start
-# would otherwise run keyless for the whole window.
-if [ -s "$TOKEN_FILE" ] && _recent "$STAMP_FILE" "$BACKOFF"; then
+if [ -s "$TOKEN_FILE" ] && [ -f "$STAMP_FILE" ] && [ ! -L "$STAMP_FILE" ] &&
+    [ -O "$STAMP_FILE" ] && _recent "$STAMP_FILE" "$BACKOFF"; then
     _note "backing off after a recent failed refresh; keeping existing token"
     exit 0
 fi

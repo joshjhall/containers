@@ -362,6 +362,40 @@ test_refresh_no_backoff_without_token() {
         "token created despite a young stamp"
 }
 
+test_refresh_no_skip_with_empty_token() {
+    # A zero-byte token is no fallback: neither the fresh-skip nor a young
+    # stamp may keep op from running.
+    : >"$TEST_TEMP_DIR/token"
+    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    _stub_op "first-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "empty token file defeats both skips"
+    assert_equals "first-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "empty token file replaced"
+}
+
+test_refresh_future_stamp_is_stale() {
+    printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
+    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    command touch -d '+1 hour' "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "new-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "a future-dated stamp does not hold the back-off"
+}
+
+test_refresh_ignores_symlinked_stamp() {
+    # A fresh symlink at the stamp path (e.g. planted by another user) must not
+    # suppress the refresh, even when its target is a young regular file.
+    printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
+    printf 'x' >"$TEST_TEMP_DIR/decoy"
+    ln -s "$TEST_TEMP_DIR/decoy" "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "new-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "a symlinked stamp is ignored"
+    assert_equals "new-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "refresh proceeds past a symlinked stamp"
+}
+
 test_refresh_invalid_tunables_use_defaults() {
     printf 'fresh-key-2014' >"$TEST_TEMP_DIR/token"
     _stub_op "new-key-2014" 0
@@ -737,6 +771,9 @@ run_test test_refresh_backs_off_after_failure "refresh backs off after a failed 
 run_test test_refresh_backoff_tunable "CLAUDE_AUTH_REFRESH_BACKOFF tunes and disables the back-off"
 run_test test_refresh_stamp_replaces_planted_symlink "back-off stamp replaces a planted symlink instead of following it"
 run_test test_refresh_no_backoff_without_token "back-off is ignored when there is no token file"
+run_test test_refresh_no_skip_with_empty_token "an empty token file defeats the fresh-skip and back-off"
+run_test test_refresh_future_stamp_is_stale "a future-dated stamp does not hold the back-off"
+run_test test_refresh_ignores_symlinked_stamp "a symlinked stamp is ignored"
 run_test test_refresh_invalid_tunables_use_defaults "invalid MIN_AGE falls back to the default"
 run_test test_refresh_success_clears_stamp "successful refresh clears the back-off stamp"
 run_test test_wrapper_skips_refresh_for_version_and_help "claude() skips the refresh for a lone --version/--help"
