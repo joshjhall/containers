@@ -563,11 +563,35 @@ With a ref set, `claude-acp-launch` prefers the refreshed file over an
 `ANTHROPIC_AUTH_TOKEN` the editor may have inherited, because that copy may predate
 the rotation. Without a ref, an explicit env token still wins.
 
-| Variable                      | Default                         | Purpose                               |
-| ----------------------------- | ------------------------------- | ------------------------------------- |
-| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh, wrapper, ACP)    |
-| `CLAUDE_AUTH_REFRESH_TIMEOUT` | `10`                            | Seconds to wait for `op read`         |
-| `CLAUDE_AUTH_REFRESH_VERBOSE` | unset                           | `1` prints a one-line status (stderr) |
+The refresh is throttled, so a slow or locked `op` does not stall every start:
+
+- **Fresh-skip.** A successful refresh writes a value-free, mode 0600 marker
+  (`<token file>.refreshed`). While that marker is younger than
+  `CLAUDE_AUTH_REFRESH_MIN_AGE` seconds, `op` is not called — unless the token
+  file was rewritten after it (for example by a shell capturing an inherited,
+  possibly stale `ANTHROPIC_AUTH_TOKEN`), in which case the refresh runs.
+- **Failure back-off.** A failed or empty `op read` writes a value-free, mode
+  0600 stamp next to the token file (`<token file>.backoff`). While that stamp
+  is younger than `CLAUDE_AUTH_REFRESH_BACKOFF` seconds, the refresh is skipped
+  and the existing token is used. A successful refresh deletes the stamp.
+- Both skips need a non-empty token file to fall back on; without one, `op`
+  always runs. A marker or stamp that is a symlink or owned by another user is
+  ignored.
+- A timestamp in the future (clock skew) counts as stale, so neither skip can
+  get stuck on. Set either variable to `0` to disable that check.
+- The `claude()` wrapper skips the refresh entirely for a lone `--version`,
+  `-v`, `--help`, or `-h`.
+
+A rotated key therefore reaches new processes within `MIN_AGE` seconds, or
+within `BACKOFF` seconds after an `op` outage clears.
+
+| Variable                      | Default                         | Purpose                                        |
+| ----------------------------- | ------------------------------- | ---------------------------------------------- |
+| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh, wrapper, ACP)             |
+| `CLAUDE_AUTH_REFRESH_TIMEOUT` | `10`                            | Seconds to wait for `op read`                  |
+| `CLAUDE_AUTH_REFRESH_MIN_AGE` | `60`                            | Skip `op` within this long of a refresh (`0` = off) |
+| `CLAUDE_AUTH_REFRESH_BACKOFF` | `300`                           | Skip `op` this long after a failure (`0` = off) |
+| `CLAUDE_AUTH_REFRESH_VERBOSE` | unset                           | `1` prints a one-line status (stderr)          |
 
 ### Leaked credentials (`dk leaked` rule)
 

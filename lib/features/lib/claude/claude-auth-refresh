@@ -19,21 +19,76 @@
 #   - On any failure (op locked, timeout, empty result) the existing token file
 #     is kept, so an op outage degrades to the boot-time key rather than to no
 #     key. Always exits 0: a refresh failure must never stop Claude starting.
+#   - Throttled (#2014) so a slow or locked op does not stall every start:
+#     a successful refresh writes a value-free 0600 marker ("$TOKEN_FILE.refreshed")
+#     and further starts within CLAUDE_AUTH_REFRESH_MIN_AGE seconds reuse the token,
+#     unless something rewrote the token file since (e.g. the shell-start capture
+#     of an inherited, possibly stale ANTHROPIC_AUTH_TOKEN). A failed/empty op
+#     read writes a value-free 0600 stamp ("$TOKEN_FILE.backoff") that suppresses
+#     further attempts for CLAUDE_AUTH_REFRESH_BACKOFF seconds; a successful
+#     refresh removes it. A timestamp in the future (clock skew) counts as
+#     stale, so neither skip can stick.
 #
 # Environment:
 #   ANTHROPIC_AUTH_TOKEN_FILE    token file (default /dev/shm/anthropic-auth-token)
 #   CLAUDE_AUTH_REFRESH_TIMEOUT  seconds to wait for `op read` (default 10)
+#   CLAUDE_AUTH_REFRESH_MIN_AGE  skip if the last refresh is younger (default 60; 0 = off)
+#   CLAUDE_AUTH_REFRESH_BACKOFF  skip this long after a failed read (default 300; 0 = off)
 #   CLAUDE_AUTH_REFRESH_VERBOSE  1 = print a one-line status to stderr
 
 set -uo pipefail
 
 TOKEN_FILE="${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
 TIMEOUT_SECS="${CLAUDE_AUTH_REFRESH_TIMEOUT:-10}"
+STAMP_FILE="$TOKEN_FILE.backoff"
+MARK_FILE="$TOKEN_FILE.refreshed"
 
 _note() {
     [ "${CLAUDE_AUTH_REFRESH_VERBOSE:-0}" = "1" ] || return 0
     printf 'claude-auth-refresh: %s\n' "$1" >&2
 }
+
+# _num VALUE DEFAULT — VALUE if it is a non-negative integer, else DEFAULT.
+_num() {
+    case "$1" in
+        '' | *[!0-9]*) printf '%s' "$2" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# _recent FILE WINDOW — true when FILE exists and its mtime is within the last
+# WINDOW seconds. A missing file, a failed stat, WINDOW 0, or an mtime in the
+# future all read as "not recent".
+_recent() {
+    local file="$1" window="$2" mtime now age
+    [ "$window" -gt 0 ] || return 1
+    [ -e "$file" ] || return 1
+    mtime=$(command stat -c %Y "$file" 2>/dev/null) || return 1
+    now=$(command date +%s 2>/dev/null) || return 1
+    case "$mtime$now" in '' | *[!0-9]*) return 1 ;; esac
+    age=$((now - mtime))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$window" ]
+}
+
+# _owned_recent FILE WINDOW — _recent, but only for a regular file we own that
+# is not a symlink, so another user cannot plant one in a shared /dev/shm.
+_owned_recent() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && _recent "$1" "$2"
+}
+
+# _stamp FILE — write a value-free 0600 marker via mktemp + rename, so a
+# symlink planted at the predictable path is replaced, never followed. Best
+# effort: an unwritable dir just means no throttling.
+_stamp() {
+    local tmp
+    tmp=$(umask 077 && command mktemp "$(command dirname "$1")/.anthropic-auth-stamp.XXXXXX" 2>/dev/null) || return 0
+    { printf 'stamp\n' >"$tmp" && command chmod 600 "$tmp" &&
+        command mv -f "$tmp" "$1"; } 2>/dev/null || command rm -f "$tmp" 2>/dev/null
+    return 0
+}
+
+MIN_AGE=$(_num "${CLAUDE_AUTH_REFRESH_MIN_AGE:-}" 60)
+BACKOFF=$(_num "${CLAUDE_AUTH_REFRESH_BACKOFF:-}" 300)
 
 # Never trace: a `bash -x` caller would otherwise echo the resolved value.
 set +x
@@ -48,6 +103,21 @@ if ! command -v op >/dev/null 2>&1; then
     exit 0
 fi
 
+# Both skips need a non-empty token to fall back on: with none, every start
+# would otherwise run keyless for the whole window. The fresh-skip keys off the
+# refresh marker, not the token's own mtime: other writers (the shell-start
+# capture, claude-setup) may rewrite the token with an older key, and a token
+# newer than the marker means exactly that.
+if [ -s "$TOKEN_FILE" ] && [ ! "$TOKEN_FILE" -nt "$MARK_FILE" ] &&
+    _owned_recent "$MARK_FILE" "$MIN_AGE"; then
+    _note "token refreshed under ${MIN_AGE}s ago; skipping"
+    exit 0
+fi
+if [ -s "$TOKEN_FILE" ] && _owned_recent "$STAMP_FILE" "$BACKOFF"; then
+    _note "backing off after a recent failed refresh; keeping existing token"
+    exit 0
+fi
+
 if command -v timeout >/dev/null 2>&1; then
     value=$(command timeout "$TIMEOUT_SECS" op read "$ref" 2>/dev/null) || value=""
 else
@@ -55,6 +125,7 @@ else
 fi
 
 if [ -z "$value" ]; then
+    _stamp "$STAMP_FILE"
     _note "op read failed or returned nothing; keeping existing token"
     exit 0
 fi
@@ -72,5 +143,7 @@ if ! { umask 077 && printf '%s' "$value" >"$tmp"; } ||
     exit 0
 fi
 unset value
+command rm -f "$STAMP_FILE" 2>/dev/null || true
+_stamp "$MARK_FILE"
 _note "token refreshed"
 exit 0
