@@ -341,8 +341,6 @@ test_golang_no_large_heredocs() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_go_dev_tools "Go development tools"
 run_test test_gopls_config "Gopls configuration"

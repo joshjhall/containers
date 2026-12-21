@@ -32,8 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # Provides fallback log_error since logging.sh won't be at /tmp/build-scripts/
 _run_validation_subshell() {

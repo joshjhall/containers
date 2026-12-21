@@ -242,8 +242,6 @@ EOF
     assert_equals "$line_count_before" "$line_count_after" "Sourcing not duplicated"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_bashrc_d_directory_created "bashrc.d directory is created"
 run_test test_bashrc_sourcing_added "Sourcing added to bash.bashrc"

@@ -444,8 +444,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_api_level_validation "API level validation works"
 run_test test_ndk_version_validation "NDK version validation works"

@@ -33,8 +33,6 @@ teardown() {
     unset CURRENT_JSON_LOG_FILE JSON_LOG_DIR CURRENT_FEATURE 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell with JSON logging disabled (for json_escape tests)
 _run_json_subshell() {
     bash -c "

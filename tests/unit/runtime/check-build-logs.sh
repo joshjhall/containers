@@ -298,8 +298,6 @@ test_build_failure_banner_absent() {
     assert_not_contains "$output" "=== Build Failure ===" "No banner without build-failure.log"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_log_directory_structure "Log directory structure is correct"
 run_test test_build_log_creation "Build logs are created properly"

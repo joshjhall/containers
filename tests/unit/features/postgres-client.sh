@@ -304,8 +304,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_psql_binaries "PostgreSQL client binaries"
 run_test test_psql_config "psql configuration"

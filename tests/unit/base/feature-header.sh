@@ -190,8 +190,6 @@ test_path_configuration() {
     assert_equals "/var/log/container-build" "$BUILD_LOG_DIR" "BUILD_LOG_DIR has correct default"
 }
 
-# Run tests
-
 # Test: map_arch returns amd64 value when dpkg reports amd64
 test_map_arch_amd64() {
     # Mock dpkg to return amd64

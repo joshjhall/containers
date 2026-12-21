@@ -34,8 +34,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: common mock preamble for subshell tests
 # Provides all the mock functions that install_github_release depends on.
 # Caller appends the actual test commands.

@@ -320,8 +320,6 @@ test_install_feature_test_script_rejects_bad_input() {
         "A script missing its placeholder is not left installed"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_include_guard_prevents_reexecution "Include guard prevents re-execution"
 run_test test_create_symlink_valid_target "create_symlink with valid target creates link"

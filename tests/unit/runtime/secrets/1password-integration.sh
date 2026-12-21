@@ -35,8 +35,6 @@ teardown() {
         TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run commands in a subshell with source file loaded
 # All log output is suppressed (sent to /dev/null), only the final echo result is captured
 _run_op_subshell() {

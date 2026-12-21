@@ -89,8 +89,20 @@ EOF
     command rm -rf "$scratch"
 
     assert_equals "2" "${name_hits// /}" "Name scan flags the definition and the call"
-    assert_contains "$(_scan_wrapper_name "$scratch")" "SCAN-ERROR" \
+    assert_contains "$(_scan_wrapper_name "$scratch.does-not-exist")" \
+        "SCAN-ERROR: missing dir" \
         "Name scan of a missing dir reports an error, never an empty (clean) result"
+
+    # A grep that errors (exit 2) on an existing dir must also surface, not
+    # read as clean: shadow grep on PATH (`command grep` resolves through it).
+    local stub_dir grep_err
+    stub_dir=$(mktemp -d "$TEST_SCRATCH_BASE/policy-grep-stub.XXXXXX")
+    command printf '#!/bin/sh\nexit 2\n' >"$stub_dir/grep"
+    command chmod +x "$stub_dir/grep"
+    grep_err=$(PATH="$stub_dir:$PATH" _scan_wrapper_name "$stub_dir")
+    command rm -rf "$stub_dir"
+    assert_equals "SCAN-ERROR: grep exit 2" "$grep_err" \
+        "Name scan reports a grep error (exit 2), never an empty (clean) result"
     assert_equals "$scratch/suite.sh:3" "$renamed_hits" \
         "Shape scan flags the setup→run_test pair at its run_test line"
 }

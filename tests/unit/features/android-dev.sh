@@ -497,8 +497,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_android_sdk_prerequisite "Android SDK prerequisite check works"
 run_test test_emulator_installation "Emulator installation is correct"

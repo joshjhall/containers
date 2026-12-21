@@ -291,8 +291,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_global_npm_packages "Global npm packages"
 run_test test_typescript_config "TypeScript configuration"

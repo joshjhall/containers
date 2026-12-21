@@ -372,8 +372,6 @@ test_sources_download_verify() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_kubectl_installation "kubectl installation"
 run_test test_helm_installation "Helm installation"

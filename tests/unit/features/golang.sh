@@ -524,8 +524,6 @@ test_no_upstream_version_resolution() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_cache_dirs_created "GOPATH workspace dirs are created under /cache/go"
 run_test test_bashrc_env_matches_script "Shipped bashrc exports golang.sh's cache layout"

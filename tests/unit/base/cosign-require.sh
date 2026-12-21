@@ -43,8 +43,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # run_require_cosign - Source the helper in a clean subshell and call it
 #
 # Stubs only the logging functions the helper genuinely uses, so a future

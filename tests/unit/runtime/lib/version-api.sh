@@ -33,8 +33,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell that sources version-api.sh and executes commands
 # version-api.sh is self-contained (no source dependencies), so we can source it directly
 _run_vapi_subshell() {

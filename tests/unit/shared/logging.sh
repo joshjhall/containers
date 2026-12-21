@@ -206,8 +206,6 @@ test_functions_exported() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_log_level_constants "Log level constants are defined"
 run_test test_get_log_level_num_default "Default log level is INFO"

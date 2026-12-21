@@ -372,8 +372,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_java_version_validation "Java version validation works"
 run_test test_jdk_installation_structure "JDK installation structure is correct"

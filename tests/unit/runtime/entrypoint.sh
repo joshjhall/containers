@@ -558,8 +558,6 @@ test_exit_handler_error_handling() {
     fi
 }
 
-# Run tests
-
 # Test: Docker socket fix section exists
 test_docker_socket_fix_section() {
     local script="$PROJECT_ROOT/lib/runtime/lib/fix-docker-socket.sh"

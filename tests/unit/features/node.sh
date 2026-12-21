@@ -670,8 +670,6 @@ test_node_helper_functions() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_node_version_selection "Node version selection and override"
 run_test test_node_major_version_extraction "Node major version extraction from various formats"

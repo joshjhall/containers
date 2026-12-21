@@ -456,8 +456,6 @@ STUB
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_rust_dev_tools "Rust dev tools installation"
 run_test test_rust_analyzer "Rust analyzer"

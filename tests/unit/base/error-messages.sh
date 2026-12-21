@@ -32,8 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell that sources the file with a mock log_error
 # The mock log_error echoes to stdout so we can capture output
 _run_error_subshell() {

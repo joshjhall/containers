@@ -227,8 +227,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_sqlite3_installation "SQLite3 installation"
 run_test test_sqlite_config "SQLite configuration"

@@ -355,8 +355,6 @@ test_kotlin_permissions() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_kotlin_version_validation "Kotlin version validation works"
 run_test test_kotlin_installation_structure "Kotlin installation structure is correct"

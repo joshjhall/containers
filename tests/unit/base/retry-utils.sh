@@ -44,8 +44,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Test: Script exists
 test_script_exists() {
     assert_file_exists "$PROJECT_ROOT/lib/base/retry-utils.sh"

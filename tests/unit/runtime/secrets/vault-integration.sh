@@ -35,8 +35,6 @@ teardown() {
         VAULT_SECRET_PREFIX TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run subshell with source and suppress all log output
 _run_vault_subshell() {
     bash -c "

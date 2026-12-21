@@ -334,8 +334,6 @@ MOCK
     assert_file_exists "$output_file" "Output file should exist after successful download"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_script_exists "Download-verify script exists and is sourceable"
 run_test test_sha256_validation "SHA256 checksum validation works correctly"

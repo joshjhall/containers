@@ -268,8 +268,6 @@ test_uses_add_apt_repository_key() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_gcloud_installation "gcloud CLI installation"
 run_test test_gcloud_components "gcloud components"

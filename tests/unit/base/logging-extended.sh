@@ -293,8 +293,6 @@ test_log_command_counts_accumulate() {
     assert_equals "1" "$WARNING_COUNT" "second command's warning is counted once"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_log_debug_visible_at_debug_level "log_debug output appears at DEBUG level"
 run_test test_log_debug_hidden_at_info_level "log_debug output hidden at INFO level"

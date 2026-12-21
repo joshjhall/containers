@@ -183,8 +183,6 @@ teardown() {
     : # No teardown needed
 }
 
-# Run tests
-
 # Run all tests
 run_test test_script_exists "Script exists and is executable"
 run_test test_help_output "Help output is correct"

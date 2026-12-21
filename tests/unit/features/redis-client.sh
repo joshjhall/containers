@@ -249,8 +249,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_redis_cli_installation "Redis CLI installation"
 run_test test_redis_tools "Redis tools installation"

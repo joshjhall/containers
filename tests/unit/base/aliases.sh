@@ -215,8 +215,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_aliases_written_to_bashrc "Aliases are written to bashrc"
 run_test test_navigation_aliases "Navigation aliases are included"

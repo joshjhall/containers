@@ -356,8 +356,6 @@ test_cron_arg_order_check_catches_late_include_bindfs() {
     assert_not_contains "$errors" "INCLUDE_RUST_DEV" "Unmoved INCLUDE_RUST_DEV is not reported"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_cron_startup_script "Cron startup script creation"
 run_test test_cron_env_file "Cron environment file"

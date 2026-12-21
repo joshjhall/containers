@@ -35,8 +35,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # All log output is suppressed (sent to /dev/null)
 _run_checksum_subshell() {

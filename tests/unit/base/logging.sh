@@ -322,8 +322,6 @@ test_check_build_logs_function() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_log_feature_start "log_feature_start creates log files"
 run_test test_feature_name_sanitization "Feature names are sanitized for filenames"

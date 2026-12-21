@@ -41,8 +41,6 @@ teardown() {
     unset PATCHED_SCRIPT 2>/dev/null || true
 }
 
-# Run tests
-
 # ---------------------------------------------------------------------------
 # Test: source script exists and is executable
 # ---------------------------------------------------------------------------

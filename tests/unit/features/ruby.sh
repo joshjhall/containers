@@ -327,8 +327,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_ruby_version_validation "Ruby version validation works"
 run_test test_ruby_direct_installation "Ruby direct installation structure is correct"

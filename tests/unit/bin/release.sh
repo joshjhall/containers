@@ -275,8 +275,6 @@ test_auto_confirmation() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_script_exists "Release script exists and is executable"
 run_test test_bump_patch "Patch version bump calculation"

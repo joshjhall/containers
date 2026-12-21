@@ -104,8 +104,6 @@ test_multiple_sourcing_guard() {
     assert_equals "0" "$?" "re-sourcing export-utils.sh succeeds (guard works)"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_exports_defined_function "Exports defined function"
 run_test test_skips_undefined_function "Silently skips undefined function"

@@ -32,8 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR USER_UID USER_GID 2>/dev/null || true
 }
 
-# Run tests
-
 # Helper: run a subshell that sources the file with mocked log_command and log_error
 _run_cache_subshell() {
     bash -c "

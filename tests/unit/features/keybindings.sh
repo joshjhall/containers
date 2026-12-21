@@ -451,8 +451,6 @@ test_dockerfile_integration() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_keybindings_script_exists "keybindings.sh script exists"
 run_test test_keybindings_script_format "keybindings.sh has proper format"

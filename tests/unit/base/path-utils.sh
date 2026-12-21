@@ -220,8 +220,6 @@ test_add_to_system_path_exists() {
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_safe_add_to_path_exists "safe_add_to_path function exists"
 run_test test_safe_add_to_path_valid_directory "Accepts valid directory"

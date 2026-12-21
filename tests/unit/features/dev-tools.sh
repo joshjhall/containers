@@ -333,8 +333,6 @@ test_cache_directory() {
     assert_file_exists "$cache_dir/downloads/lazygit.tar.gz"
 }
 
-# Run tests
-
 # Test: Dynamic checksum fetching is used
 test_checksum_variables_defined() {
     # Check that dev-tools.sh uses dynamic checksum fetching

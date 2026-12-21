@@ -485,8 +485,6 @@ test_python_dev_feature_maps_skip_lsp() {
         "The decision is what gets passed to install_feature_test_script"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_dev_tools_installation "Python dev tools installation"
 run_test test_poetry_config "Poetry configuration"

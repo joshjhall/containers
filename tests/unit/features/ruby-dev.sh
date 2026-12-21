@@ -338,8 +338,6 @@ test_ruby_dev_feature_maps_skip_lsp() {
         "The decision is what gets passed to install_feature_test_script"
 }
 
-# Run tests
-
 # Run all tests
 run_test test_ruby_dev_gems "Ruby dev gems installation"
 run_test test_rubocop_config "Rubocop configuration"

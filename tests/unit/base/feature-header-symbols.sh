@@ -196,8 +196,6 @@ test_full_header_then_bootstrap_is_noop() {
         "Bootstrap is no-op when already loaded via full header"
 }
 
-# Run tests
-
 # Run all tests (bootstrap tests first to avoid function leakage)
 run_test test_bootstrap_defines_core_functions \
     "Bootstrap defines core functions"

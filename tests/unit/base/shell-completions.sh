@@ -205,8 +205,6 @@ EOF
     fi
 }
 
-# Run tests
-
 # Run all tests
 run_test test_completion_sourcing "Completion scripts can be sourced"
 run_test test_completion_function_defined "Completion functions are defined"

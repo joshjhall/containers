@@ -177,8 +177,6 @@ test_source_bashrc_d_error_handling() {
     unset BEFORE_ERROR AFTER_ERROR 2>/dev/null || true
 }
 
-# Run tests
-
 # Run all tests
 run_test test_source_bashrc_d "source_bashrc_d sources files correctly"
 run_test test_source_bashrc_d_skip_nonexecutable "source_bashrc_d skips non-executable files"
