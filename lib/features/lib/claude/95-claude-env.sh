@@ -9,9 +9,11 @@ fi
 
 # Secure ANTHROPIC_AUTH_TOKEN: capture to /dev/shm file, remove from env.
 # Token is injected into only the claude CLI process via the wrapper below.
+# ANTHROPIC_AUTH_TOKEN_FILE overrides the path (shared with claude-auth-refresh
+# and claude-acp-launch, so writer and readers always agree).
 if [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
-    printf '%s' "$ANTHROPIC_AUTH_TOKEN" >/dev/shm/anthropic-auth-token
-    chmod 600 /dev/shm/anthropic-auth-token
+    printf '%s' "$ANTHROPIC_AUTH_TOKEN" >"${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
+    chmod 600 "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
     unset ANTHROPIC_AUTH_TOKEN
 fi
 
@@ -27,7 +29,7 @@ claude() {
         command claude-auth-refresh || true
     fi
     local _token
-    _token=$(command cat /dev/shm/anthropic-auth-token 2>/dev/null) || true
+    _token=$(command cat "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}" 2>/dev/null) || true
     eval "$_old_xtrace"
     if [ -n "$_token" ]; then
         ANTHROPIC_AUTH_TOKEN="$_token" command claude "$@"

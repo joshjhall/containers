@@ -269,7 +269,7 @@ install_buildbound_rules() {
     [ -f "$src" ] || return 0
 
     echo "Rules:"
-    if [ -f "$target" ] && [ "$REFRESH_MODE" != "true" ]; then
+    if [ -f "$target" ] && [ "${REFRESH_MODE:-false}" != "true" ]; then
         echo "    ✓ $rule_name (already installed)"
     else
         mkdir -p "$CLAUDE_DIR/rules"

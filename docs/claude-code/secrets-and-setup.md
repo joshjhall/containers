@@ -559,9 +559,13 @@ returns nothing, it keeps the existing file, so an `op` outage falls back to the
 boot-time key instead of logging you out. Without a ref (a plain
 `ANTHROPIC_AUTH_TOKEN`), it does nothing.
 
+With a ref set, `claude-acp-launch` prefers the refreshed file over an
+`ANTHROPIC_AUTH_TOKEN` the editor may have inherited, because that copy may predate
+the rotation. Without a ref, an explicit env token still wins.
+
 | Variable                      | Default                         | Purpose                               |
 | ----------------------------- | ------------------------------- | ------------------------------------- |
-| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file the refresh writes         |
+| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh, wrapper, ACP)    |
 | `CLAUDE_AUTH_REFRESH_TIMEOUT` | `10`                            | Seconds to wait for `op read`         |
 | `CLAUDE_AUTH_REFRESH_VERBOSE` | unset                           | `1` prints a one-line status (stderr) |
 

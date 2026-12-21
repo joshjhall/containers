@@ -147,6 +147,44 @@ test_refresh_noop_without_op() {
         "token untouched without op"
 }
 
+test_refresh_times_out_hung_op() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    printf '#!/bin/bash\nsleep 30\nprintf late-key\n' >"$TEST_TEMP_DIR/bin/op"
+    chmod +x "$TEST_TEMP_DIR/bin/op"
+    local t0 t1
+    t0=$(command date +%s)
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_TIMEOUT=1
+    t1=$(command date +%s)
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when op hangs"
+    assert_equals "old-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "hung op keeps the existing token"
+    if [ $((t1 - t0)) -lt 10 ]; then
+        pass_test "refresh returned in $((t1 - t0))s (timeout 1s), not after op's 30s"
+    else
+        fail_test "refresh took $((t1 - t0))s; the timeout did not bound op read"
+    fi
+}
+
+test_refresh_keeps_token_in_unwritable_dir() {
+    local ro="$TEST_TEMP_DIR/ro"
+    mkdir -p "$ro"
+    printf 'old-key-2011' >"$ro/token"
+    command chmod 555 "$ro"
+    if [ -w "$ro" ]; then
+        command chmod 755 "$ro"
+        skip_test "running as root: a 555 dir is still writable"
+        return
+    fi
+    _stub_op "new-key-2011" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" ANTHROPIC_AUTH_TOKEN_FILE="$ro/token"
+    command chmod 755 "$ro"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the token dir is unwritable"
+    assert_equals "old-key-2011" "$(command cat "$ro/token")" \
+        "unwritable dir keeps the existing token"
+    assert_equals "" "$(command find "$ro" -name '.anthropic-auth-token.*')" \
+        "no temp file left behind"
+}
+
 test_refresh_silent_under_xtrace() {
     _stub_op "traced-key-2011" 0
     local out
@@ -202,19 +240,97 @@ test_wrapper_works_without_refresh_helper() {
         "claude() still injects the existing token when the helper is absent"
 }
 
+test_wrapper_runs_when_refresh_fails() {
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    printf '#!/bin/bash\nexit 1\n' >"$TEST_TEMP_DIR/bin/claude-auth-refresh"
+    printf '#!/bin/bash\nprintf "%%s" "${ANTHROPIC_AUTH_TOKEN:-<none>}"\n' \
+        >"$TEST_TEMP_DIR/bin/claude"
+    chmod +x "$TEST_TEMP_DIR/bin/claude-auth-refresh" "$TEST_TEMP_DIR/bin/claude"
+
+    local got
+    got=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        /bin/bash -c 'set -e; . "$1"; claude' _ "$env_copy")
+    assert_equals "boot-key-2011" "$got" \
+        "claude() still starts (with the existing token) when the refresh helper fails, even under set -e"
+}
+
+test_wrapper_honors_token_file_override() {
+    # The default path is rewritten to a scratch decoy, never the live token:
+    # if the override were ignored the stub would report the decoy, not leak
+    # this container's real key into the failure output.
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    printf 'default-path-key-2011' >"$TEST_TEMP_DIR/default-token"
+    printf 'override-key-2011' >"$TEST_TEMP_DIR/token"
+    printf '#!/bin/bash\nprintf "%%s" "${ANTHROPIC_AUTH_TOKEN:-<none>}"\n' \
+        >"$TEST_TEMP_DIR/bin/claude"
+    chmod +x "$TEST_TEMP_DIR/bin/claude"
+    local got
+    got=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        /bin/bash -c '. "$1"; claude' _ "$env_copy")
+    assert_equals "override-key-2011" "$got" \
+        "claude() reads ANTHROPIC_AUTH_TOKEN_FILE, not the default path"
+}
+
 # ============================================================================
 # Wiring
 # ============================================================================
 
-test_acp_launch_refreshes_before_reading() {
-    local refresh_line read_line
-    refresh_line=$(command grep -n 'command claude-auth-refresh' "$ACP_LAUNCH_SRC" | command cut -d: -f1 | command head -n1)
-    read_line=$(command grep -n '_token="$(command cat "$TOKEN_FILE")"' "$ACP_LAUNCH_SRC" | command cut -d: -f1 | command head -n1)
-    if [ -n "$refresh_line" ] && [ -n "$read_line" ] && [ "$refresh_line" -lt "$read_line" ]; then
-        pass_test "claude-acp-launch refreshes (line $refresh_line) before reading the token (line $read_line)"
-    else
-        fail_test "claude-acp-launch must call claude-auth-refresh before reading TOKEN_FILE (refresh=$refresh_line read=$read_line)"
-    fi
+# Run a scratch copy of claude-acp-launch whose secrets-cache path points at
+# scratch (the live cache must never be read), with a stub npx that reports the
+# token it was handed. Extra env is passed as leading NAME=value args.
+_run_acp() {
+    command sed "s|/dev/shm/op-secrets-cache|$TEST_TEMP_DIR/op-secrets-cache|" \
+        "$ACP_LAUNCH_SRC" >"$TEST_TEMP_DIR/claude-acp-launch"
+    printf '#!/bin/bash\nprintf "%%s" "${ANTHROPIC_AUTH_TOKEN:-<none>}"\n' \
+        >"$TEST_TEMP_DIR/bin/npx"
+    chmod +x "$TEST_TEMP_DIR/bin/npx"
+    env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        ANTHROPIC_BASE_URL="https://proxy.example.test" ANTHROPIC_MODEL="test-model" \
+        "$@" /bin/bash "$TEST_TEMP_DIR/claude-acp-launch"
+}
+
+_stub_rotating_refresh() {
+    printf '#!/bin/bash\nprintf rotated-key-2011 >"%s/token"\n' "$TEST_TEMP_DIR" \
+        >"$TEST_TEMP_DIR/bin/claude-auth-refresh"
+    chmod +x "$TEST_TEMP_DIR/bin/claude-auth-refresh"
+}
+
+test_acp_launch_forwards_refreshed_token() {
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_rotating_refresh
+    local got
+    got=$(_run_acp OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF")
+    assert_equals "rotated-key-2011" "$got" \
+        "claude-acp-launch forwards the token refreshed at start"
+}
+
+test_acp_launch_file_beats_stale_env_with_ref() {
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_rotating_refresh
+    local got
+    local stale="stale-env-key-2011"
+    got=$(_run_acp OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" ANTHROPIC_AUTH_TOKEN="$stale")
+    assert_equals "rotated-key-2011" "$got" \
+        "with a ref, the refreshed file wins over an inherited pre-rotation env token"
+}
+
+test_acp_launch_env_wins_without_ref() {
+    printf 'file-key-2011' >"$TEST_TEMP_DIR/token"
+    local got
+    local env_value="env-key-2011"
+    got=$(_run_acp ANTHROPIC_AUTH_TOKEN="$env_value")
+    assert_equals "env-key-2011" "$got" \
+        "without a ref, an explicit env token is still preferred (pre-#2011 behavior)"
 }
 
 test_setup_installs_refresh_helper() {
@@ -299,10 +415,16 @@ run_test test_refresh_keeps_token_when_op_fails "refresh keeps the existing toke
 run_test test_refresh_keeps_token_when_op_empty "refresh keeps the existing token on empty op output"
 run_test test_refresh_noop_without_ref "refresh is a silent no-op without OP_ANTHROPIC_AUTH_TOKEN_REF"
 run_test test_refresh_noop_without_op "refresh is a no-op without op"
+run_test test_refresh_times_out_hung_op "refresh bounds a hung op read with the timeout"
+run_test test_refresh_keeps_token_in_unwritable_dir "refresh keeps the token when its dir is unwritable"
 run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
 run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
-run_test test_acp_launch_refreshes_before_reading "claude-acp-launch refreshes before reading the token"
+run_test test_wrapper_runs_when_refresh_fails "claude() runs when the refresh helper fails"
+run_test test_wrapper_honors_token_file_override "claude() honors ANTHROPIC_AUTH_TOKEN_FILE"
+run_test test_acp_launch_forwards_refreshed_token "claude-acp-launch forwards the refreshed token"
+run_test test_acp_launch_file_beats_stale_env_with_ref "claude-acp-launch prefers the refreshed file over a stale env token"
+run_test test_acp_launch_env_wins_without_ref "claude-acp-launch keeps env-first without a ref"
 run_test test_setup_installs_refresh_helper "claude-code-setup.sh installs claude-auth-refresh"
 run_test test_rule_template_content "dk leaked rule template content"
 run_test test_rule_installed_under_drumknott "dk leaked rule installed under DRUMKNOTT_IN_CONTAINER=1"
