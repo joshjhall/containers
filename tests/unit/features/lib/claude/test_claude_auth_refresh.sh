@@ -285,6 +285,11 @@ test_capture_writes_override_0600_and_unsets() {
     local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
     command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
         "$CLAUDE_ENV_SRC" >"$env_copy"
+    # chmod is stubbed to a no-op so the 0600 mode below can only come from the
+    # umask 077 the file is created under (the never-briefly-readable claim),
+    # not from the chmod backstop.
+    printf '#!/bin/bash\nexit 0\n' >"$TEST_TEMP_DIR/bin/chmod"
+    command chmod +x "$TEST_TEMP_DIR/bin/chmod"
     local capture_value="captured-key-2011" out
     out=$(env -u BASH_ENV -u OP_ANTHROPIC_AUTH_TOKEN_REF \
         PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
@@ -294,10 +299,28 @@ test_capture_writes_override_0600_and_unsets() {
     assert_equals "captured-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
         "capture writes the env token to ANTHROPIC_AUTH_TOKEN_FILE"
     assert_equals "600" "$(command stat -c '%a' "$TEST_TEMP_DIR/token")" \
-        "captured token file is mode 600"
+        "captured token file is created 600 by the umask alone (chmod stubbed out)"
     assert_file_not_exists "$TEST_TEMP_DIR/default-token" "default path untouched under the override"
     assert_equals "unset|0022" "$out" \
         "ANTHROPIC_AUTH_TOKEN is unset afterwards and the shell's umask is unchanged"
+}
+
+test_capture_skipped_without_token() {
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    local rc=0
+    env -u BASH_ENV -u OP_ANTHROPIC_AUTH_TOKEN_REF -u ANTHROPIC_AUTH_TOKEN \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        /bin/bash -c '. "$1"' _ "$env_copy" || rc=$?
+    assert_equals "0" "$rc" "sourcing with no token succeeds"
+    assert_file_not_exists "$TEST_TEMP_DIR/token" "no token file created when ANTHROPIC_AUTH_TOKEN is unset"
+    env -u BASH_ENV -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN="" ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        /bin/bash -c '. "$1"' _ "$env_copy" || true
+    assert_file_not_exists "$TEST_TEMP_DIR/token" "no token file created when ANTHROPIC_AUTH_TOKEN is empty"
 }
 
 # ============================================================================
@@ -442,6 +465,7 @@ run_test test_refresh_silent_under_xtrace "refresh never echoes the value under 
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
 run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
 run_test test_capture_writes_override_0600_and_unsets "boot capture honors the override, mode 600, unsets env, keeps umask"
+run_test test_capture_skipped_without_token "boot capture writes nothing without a token"
 run_test test_wrapper_runs_when_refresh_fails "claude() runs when the refresh helper fails"
 run_test test_wrapper_honors_token_file_override "claude() honors ANTHROPIC_AUTH_TOKEN_FILE"
 run_test test_acp_launch_forwards_refreshed_token "claude-acp-launch forwards the refreshed token"
