@@ -22,8 +22,8 @@ test_suite "Workspace FS Health Refusal Report Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_repo,
 # plant_git_pointer, run_fs_health_workspace, get_ignorecase_at,
-# seed_outside_repo, run_test_with_setup. Sourced after init_test_framework —
-# setup() reads TEST_SCRATCH_BASE.
+# seed_outside_repo, assert_utf8_locale_applies, run_test_with_setup. Sourced
+# after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 test_unopenable_git_dir_is_reported() {
@@ -260,16 +260,6 @@ test_unopenable_git_dir_report_keeps_at_cap_reason_whole() {
 
     assert_equals "$reason" "$(relayed_git_reason "$output")" \
         "A reason exactly at the cap should be relayed whole, with no truncation mark"
-}
-
-# Fail unless LC_ALL=C.UTF-8 really gives bash character semantics. On an image
-# without that locale bash falls back to C with only a warning, and the
-# "C.UTF-8" iteration of a locale loop would silently re-run the C case.
-assert_utf8_locale_applies() {
-    local utf8_len
-    utf8_len=$(LC_ALL=C.UTF-8 bash -c 'x=$'"'"'\xc2\x9b'"'"'; command printf %s "${#x}"' 2>/dev/null)
-    assert_equals "1" "$utf8_len" \
-        "LC_ALL=C.UTF-8 must give character semantics, or the UTF-8 iteration tests nothing"
 }
 
 # N question marks — one per byte a neutralized control occupied.

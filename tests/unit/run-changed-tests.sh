@@ -221,6 +221,8 @@ test_runtime_mapping_emits_all_siblings() {
         "child-pointer sibling suite must be included (#1955)"
     assert_contains "$out" "workspace-fs-health-project-root.sh" \
         "PROJECT_ROOT validation sibling suite must be included (#1955)"
+    assert_contains "$out" "workspace-fs-health-bidi-names.sh" \
+        "bidi-name escaping sibling suite must be included (#1959)"
 
     # Every emitted path must be a real file — a stale glob would otherwise
     # feed a nonexistent path to the runner.
@@ -231,8 +233,8 @@ test_runtime_mapping_emits_all_siblings() {
         assert_file_exists "$path" "mapped test path must exist: $path"
     done <<<"$out"
 
-    assert_equals "13" "$count" \
-        "exactly the thirteen known workspace-fs-health suites must be mapped"
+    assert_equals "14" "$count" \
+        "exactly the fourteen known workspace-fs-health suites must be mapped"
 }
 
 test_runtime_mapping_keeps_prefixed_suites() {
@@ -455,6 +457,7 @@ test_collection_keeps_each_sibling_suite() {
         lib/runtime/42-workspace-fs-health.sh | map_changed_files | command sort)
     assert_equals "$TESTS_DIR/unit/bin/check-versions-checkers.sh
 $TESTS_DIR/unit/bin/check-versions.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-bidi-names.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-cron-entry.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-fragment.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-index-lock.sh

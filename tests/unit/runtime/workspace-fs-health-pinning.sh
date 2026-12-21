@@ -28,7 +28,8 @@ test_suite "Workspace FS Health Git-Dir Pinning Tests"
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_repo,
 # make_committed_repo, seed_victim, seed_two_worktrees, swap_git_stub,
 # assert_swap_fired_on, get_ignorecase_at, stale_stat_stub,
-# run_fs_health_workspace, run_fs_health_stderr, run_test_with_setup.
+# run_fs_health_workspace, run_fs_health_stderr, unenterable_git_dir_stub,
+# run_test_with_setup.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # ============================================================================
@@ -464,23 +465,6 @@ test_respelled_linked_worktree_repaired_in_single_scope() {
         "The linked worktree must be repaired when git spells its git dir differently"
     assert_equals "true" "$(get_ignorecase_at "$PROJECT_ROOT")" \
         "The root must still be repaired"
-}
-
-# Install a git stub whose `rev-parse --absolute-git-dir` names a git dir that
-# does not exist; every other call is the real git. Proves the #1919
-# normalization fails CLOSED rather than pinning git's raw answer.
-unenterable_git_dir_stub() {
-    local stub="$TEST_TEMP_DIR/unenterable-git" real_git
-    real_git=$(command -v git)
-    command cat >"$stub" <<UNENTERABLE_STUB_EOF
-#!/bin/bash
-for _arg in "\$@"; do
-    [ "\$_arg" = "--absolute-git-dir" ] && { printf '%s\n' "$TEST_TEMP_DIR/no-such-dir/.git"; exit 0; }
-done
-exec "$real_git" "\$@"
-UNENTERABLE_STUB_EOF
-    command chmod +x "$stub"
-    export FS_HEALTH_GIT="$stub"
 }
 
 test_unenterable_git_dir_is_refused_at_depth_1() {
