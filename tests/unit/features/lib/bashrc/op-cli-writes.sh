@@ -579,11 +579,12 @@ STUB
 }
 
 test_git_identity_term_removes_op_git_dir() {
-    _sandbox_bashrc >/dev/null || {
-        assert_equals "" "sandbox failed" "sandbox"
+    local serr sig
+    # Keep _sandbox_bashrc's reason (e.g. which rewrite did not apply).
+    serr=$(_sandbox_bashrc) || {
+        assert_equals "" "$serr" "sandbox"
         return
     }
-    local sig
     for sig in INT TERM; do
         _stub_git_op "$sig"
         assert_equals "inflight=yes fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
