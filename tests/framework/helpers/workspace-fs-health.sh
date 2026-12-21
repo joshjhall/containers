@@ -15,6 +15,7 @@
 #   tests/unit/runtime/workspace-fs-health-scope.sh      (PROJECT_ROOT scope resolution)
 #   tests/unit/runtime/workspace-fs-health-index-lock.sh (stale index.lock diagnostic, #1086)
 #   tests/unit/runtime/workspace-fs-health-signing.sh    (signing override survives setup, #1794)
+#   tests/unit/runtime/workspace-fs-health-refusal-report.sh (trust-gate refusal reports, #1934)
 #
 # Source it AFTER framework.sh + init_test_framework — setup() reads
 # TEST_SCRATCH_BASE, which init_test_framework establishes, and calls the
@@ -397,6 +398,16 @@ seed_symlinks() {
     command ln -s subdir "$PROJECT_ROOT/dir.link"
     git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
     git -C "$PROJECT_ROOT" commit -qm "seed symlinks" >/dev/null 2>&1
+}
+
+# A repo OUTSIDE the workspace, used as the redirection target. Returns its path
+# via the OUTSIDE_REPO global.
+seed_outside_repo() {
+    OUTSIDE_REPO="$TEST_TEMP_DIR/outside"
+    make_repo "$OUTSIDE_REPO"
+    echo "outside" >"$OUTSIDE_REPO/f.txt"
+    git -C "$OUTSIDE_REPO" add -A >/dev/null 2>&1
+    git -C "$OUTSIDE_REPO" commit -qm "seed" >/dev/null 2>&1
 }
 
 # Run one test between a fresh setup and its teardown.

@@ -187,13 +187,14 @@ test_runtime_mapping_emits_all_siblings() {
     out=$(map_to_test "lib/runtime/42-workspace-fs-health.sh")
 
     # Pin every known sibling by NAME, not a loose count. A bare `count > 1`
-    # would stay green if the glob silently dropped one of the seven, which is
+    # would stay green if the glob silently dropped one of them, which is
     # the same "coverage narrows and nobody notices" failure this arm exists to
-    # prevent. Eight suites cover this script today: the split pair (#832), the
+    # prevent. Eleven suites cover this script today: the split pair (#832), the
     # pre-existing cron-entry suite, the worktree suite (#882), the xattr
     # ELOOP diagnostic suite (#980), the PROJECT_ROOT scope suite (#917), the
-    # stale index.lock diagnostic suite (#1086), and the fragment-loading
-    # suite (#1090).
+    # stale index.lock diagnostic suite (#1086), the fragment-loading
+    # suite (#1090), the signing suite (#1794), the git-dir pinning suite
+    # (#922), and the trust-gate refusal-report suite (#1934).
     assert_contains "$out" "workspace-fs-health.sh" \
         "the exact-match suite must be included"
     assert_contains "$out" "workspace-fs-health-submodules.sh" \
@@ -214,6 +215,8 @@ test_runtime_mapping_emits_all_siblings() {
         "fixture signing-override sibling suite must be included (#1794)"
     assert_contains "$out" "workspace-fs-health-pinning.sh" \
         "git-dir pinning sibling suite must be included (#922)"
+    assert_contains "$out" "workspace-fs-health-refusal-report.sh" \
+        "trust-gate refusal-report sibling suite must be included (#1934)"
 
     # Every emitted path must be a real file — a stale glob would otherwise
     # feed a nonexistent path to the runner.
@@ -224,8 +227,8 @@ test_runtime_mapping_emits_all_siblings() {
         assert_file_exists "$path" "mapped test path must exist: $path"
     done <<<"$out"
 
-    assert_equals "10" "$count" \
-        "exactly the ten known workspace-fs-health suites must be mapped"
+    assert_equals "11" "$count" \
+        "exactly the eleven known workspace-fs-health suites must be mapped"
 }
 
 test_runtime_mapping_keeps_prefixed_suites() {
@@ -426,6 +429,7 @@ $TESTS_DIR/unit/runtime/workspace-fs-health-cron-entry.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-fragment.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-index-lock.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-pinning.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-refusal-report.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-scope.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-signing.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-submodules.sh
