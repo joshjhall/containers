@@ -638,7 +638,7 @@ test_list_unquotes_whole_list() {
     : >"$TEST_TEMP_DIR/claude.calls"
     out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
-    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Lone leading quote is rejected by the name check"
+    assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "Lone leading quote is rejected by the name check"
 
     # Mismatched outer quotes are not a wrapping pair: the value is split as typed.
     : >"$TEST_TEMP_DIR/claude.calls"
@@ -1098,7 +1098,20 @@ test_configure_list_stray_header_redacted() {
     # A rejected entry that does read as a name is still named.
     # shellcheck disable=SC2016
     out=$(_in_lib MCPS='my.server=https://y.test' -- 'configure_mcp_list "$MCPS" T')
-    assert_contains "$out" "entry 1 with invalid name: 'my.server'" "a name-shaped server name is shown"
+    assert_contains "$out" "Skipping HTTP MCP with invalid name: 'my.server'" "a name-shaped server name is shown"
+}
+
+# claude-setup hands CLAUDE_MCPS to _install_default_mcp one entry at a time, so
+# a number counted per call would report every entry as the first.
+test_default_path_rejection_is_not_numbered() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(_in_lib MCPS='pkg-a,pkg-b,bad$x' -- '
+        mapfile -t items < <(_split_list "$MCPS")
+        for item in "${items[@]}"; do _install_default_mcp "$item"; done')
+    assert_contains "$out" "Passthrough: pkg-b" "The entries before the bad one are installed"
+    assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "The bad entry is reported"
+    assert_not_contains "$out" "entry 1" "It is not reported as entry 1"
 }
 
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
@@ -1179,6 +1192,7 @@ run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: c
 run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
 run_test test_configure_list_multiline_headers "configure_mcp_list: header lists use the first line only (#2008)"
 run_test test_configure_list_stray_header_redacted "configure_mcp_list: stray header values stay out of the log (#2008)"
+run_test test_default_path_rejection_is_not_numbered "default MCP path: a rejected entry gets no misleading number (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report

@@ -116,6 +116,25 @@ test_mixed_warning_hides_header_value() {
     done
 }
 
+test_mixed_warning_shows_plain_names() {
+    local val
+    for val in 'x,none' '"a@b/c.d", none' " 'x' , none "; do
+        TV="$val"
+        _resolve
+        assert_contains "$ERR" "TV=$val mixes 'none'" "[$val] is shown as written"
+    done
+}
+
+# Classifying a value and then splitting it must warn once, not twice.
+test_multiline_header_list_warns_once() {
+    TV=$'web=https://x.test/|X-Key:v\nb'
+    _resolve
+    assert_equals "$TV" "$OUT" "the list is resolved unchanged"
+    assert_equals "" "$ERR" "classifying the value does not warn"
+    ERR=$(_split_list "$OUT" 2>&1 >/dev/null)
+    assert_contains "$ERR" "must be on one line" "splitting it does"
+}
+
 test_runtime_list_overrides() {
     TV="x,y"
     TV_DEFAULT="p,q"
@@ -315,6 +334,8 @@ test_file_path_falls_through_on_empty() {
 }
 
 run_test test_mixed_warning_hides_header_value "mixed: the warning does not print header values (#2008)"
+run_test test_mixed_warning_shows_plain_names "mixed: the warning shows a plain list as written"
+run_test test_multiline_header_list_warns_once "multi-line header list: only the split warns"
 run_test test_classify_quoted_and_multiline "classify: quoted and multi-line none (#2008, #2023)"
 run_test test_unset_returns_defaults "Resolve: unset returns defaults"
 run_test test_runtime_list_overrides "Resolve: runtime list overrides"

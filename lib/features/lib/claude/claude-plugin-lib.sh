@@ -88,7 +88,7 @@ _classify_override_value() {
         return 0
     }
 
-    mapfile -t items < <(_split_list "$1")
+    mapfile -t items < <(_split_list "$1" 2>/dev/null)
     for item in "${items[@]}"; do
         if [ "$item" = "none" ]; then
             has_none=1
