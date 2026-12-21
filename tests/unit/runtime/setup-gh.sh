@@ -151,6 +151,7 @@ test_persist_token_marker() {
     local func_script="$TEST_TEMP_DIR/func.sh"
     command sed -n '/^_HEADER_STEM=/p;/^_V3_HEADER_RE=/p;/^_persist_token()/,/^}/p' "$SETUP_GH_SCRIPT" >"$func_script"
 
+    local rc=0
     (
         set -euo pipefail
         export HOME="$TEST_HOME"
@@ -159,8 +160,9 @@ test_persist_token_marker() {
         _warn_leftover_snippets() { :; }
         source "$func_script"
         _persist_token
-    )
+    ) || rc=$?
 
+    assert_equals "0" "$rc" "_persist_token runs to completion over an existing v3 marker"
     assert_equals "1" "$(command grep -c "# setup-gh: GITHUB_TOKEN" "$TEST_HOME/.bashrc")" \
         "An indented, edited v3 marker suppresses the append (no duplicate block)"
 }
@@ -608,15 +610,20 @@ run_test_with_setup test_verification_after_auth "Verification step after authen
 # tests/framework/helpers/forge-rc-migration.sh (#1927); this suite supplies
 # the gh-specific contract it is written against.
 # ---------------------------------------------------------------------------
-FRC_CMD=gh
-FRC_TOKEN_VAR=GITHUB_TOKEN
-FRC_SCRIPT="$SETUP_GH_SCRIPT"
-FRC_STUB_TOKEN="gho_fake_stored_token_5555555555"
-FRC_HINT_CMD="gh auth token"
-FRC_ENV_UNSET=GH_TOKEN
-FRC_LEGACY_MATCH='if command -v gh >/dev/null 2>&1 && gh auth status'
-FRC_V2_EDIT_SED='s/^        gh auth status /        gh auth status --hostname github.com /'
-FRC_V2_EDIT_MARK="gh auth status --hostname github.com"
+# The contract is read by the sourced helper, which shellcheck only follows
+# when it is linted in the same run (the hook lints staged files only).
+# shellcheck disable=SC2034
+{
+    FRC_CMD=gh
+    FRC_TOKEN_VAR=GITHUB_TOKEN
+    FRC_SCRIPT="$SETUP_GH_SCRIPT"
+    FRC_STUB_TOKEN="gho_fake_stored_token_5555555555"
+    FRC_HINT_CMD="gh auth token"
+    FRC_ENV_UNSET=GH_TOKEN
+    FRC_LEGACY_MATCH='if command -v gh >/dev/null 2>&1 && gh auth status'
+    FRC_V2_EDIT_SED='s/^        gh auth status /        gh auth status --hostname github.com /'
+    FRC_V2_EDIT_MARK="gh auth status --hostname github.com"
+}
 
 _frc_install_stub() { _install_stub_gh ok; }
 
