@@ -215,6 +215,8 @@ test_runtime_mapping_emits_all_siblings() {
         "fixture signing-override sibling suite must be included (#1794)"
     assert_contains "$out" "workspace-fs-health-pinning.sh" \
         "git-dir pinning sibling suite must be included (#922)"
+    assert_contains "$out" "workspace-fs-health-git-dir-spelling.sh" \
+        "git-dir spelling sibling suite must be included (#1969)"
     assert_contains "$out" "workspace-fs-health-refusal-report.sh" \
         "trust-gate refusal-report sibling suite must be included (#1934)"
     assert_contains "$out" "workspace-fs-health-worktree-pointers.sh" \
@@ -233,8 +235,8 @@ test_runtime_mapping_emits_all_siblings() {
         assert_file_exists "$path" "mapped test path must exist: $path"
     done <<<"$out"
 
-    assert_equals "14" "$count" \
-        "exactly the fourteen known workspace-fs-health suites must be mapped"
+    assert_equals "15" "$count" \
+        "exactly the fifteen known workspace-fs-health suites must be mapped"
 }
 
 test_runtime_mapping_keeps_prefixed_suites() {
@@ -460,6 +462,7 @@ $TESTS_DIR/unit/bin/check-versions.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-bidi-names.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-cron-entry.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-fragment.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-git-dir-spelling.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-index-lock.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-pinning.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-project-root.sh
