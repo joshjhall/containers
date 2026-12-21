@@ -17,6 +17,7 @@
 #   tests/unit/runtime/workspace-fs-health-signing.sh    (signing override survives setup, #1794)
 #   tests/unit/runtime/workspace-fs-health-refusal-report.sh (trust-gate refusal reports, #1934)
 #   tests/unit/runtime/workspace-fs-health-pinning.sh    (git-dir pinning races, #922)
+#   tests/unit/runtime/workspace-fs-health-git-dir-spelling.sh (second git-dir spelling, #1919/#1969)
 #   tests/unit/runtime/workspace-fs-health-worktree-pointers.sh (child pointers, #922/#1921)
 #   tests/unit/runtime/workspace-fs-health-project-root.sh (PROJECT_ROOT validation, #922)
 #   tests/unit/runtime/workspace-fs-health-bidi-names.sh (C-locale %q in refusals, #1959)
