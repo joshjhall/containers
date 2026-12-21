@@ -388,7 +388,7 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
             if ! mcp_registry_is_registered "$mcp_name"; then
                 # Name only: an HTTP entry (name=url|Header:Value) can hold a token
-                log_message "Unknown MCP server '${mcp_name%%[=|:[:space:]]*}' - will be resolved at runtime via npx"
+                log_message "Unknown MCP server '$(_loggable_name "$mcp_name")' - will be resolved at runtime via npx"
                 continue
             fi
 

@@ -680,7 +680,7 @@ test_list_single_quoted_json_array() {
     _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
-    assert_contains "$out" "invalid package name: ''[{\"name\"'" "Mutant ran and comma-split the JSON as CSV"
+    assert_contains "$out" "invalid package name: '(hidden)'" "Mutant ran and comma-split the JSON as CSV"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
@@ -1076,12 +1076,14 @@ test_configure_list_multiline_headers() {
 
 # A stray header fragment must not put its value in the setup log (#2008).
 test_configure_list_stray_header_redacted() {
-    local out bad='X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test,Token s3cret=https://y.test'
+    local out bad='X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test,Token s3cret=https://y.test,s3cret==,ab+s3cret,s3cret+ab=https://y.test'
     out=$(_in_lib MCPS="$bad" -- 'configure_mcp_list "$MCPS" T')
     assert_contains "$out" "invalid package name: 'X-Key'" "a stray header is reported by its name"
     assert_contains "$out" "invalid package name: 'Bearer'" "a stray value is cut at the space"
     assert_contains "$out" "invalid name: 'X-Url'" "so is a stray header holding a URL"
     assert_contains "$out" "invalid name: 'Token'" "and a stray value holding one"
+    assert_contains "$out" "invalid package name: '(hidden)'" "a bare base64 fragment is hidden whole"
+    assert_contains "$out" "invalid name: '(hidden)'" "also when it holds a URL"
     assert_not_contains "$out" "s3cret" "no value is ever printed"
 }
 

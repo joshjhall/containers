@@ -610,7 +610,7 @@ test_list_loops_parse_entries() {
 test_build_loop_log_hides_headers() {
     local out
     out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
-        EXTRA_MCPS_TO_INSTALL 'web=https://x.test/|Authorization: Bearer s3cret,X-Key:s3cret,Bearer s3cret,|X-Key:s3cret' | command grep '^LOG')
+        EXTRA_MCPS_TO_INSTALL 'web=https://x.test/|Authorization: Bearer s3cret,X-Key:s3cret,Bearer s3cret,|X-Key:s3cret,s3cret==,ab+s3cret' | command grep '^LOG')
     assert_contains "$out" "Unknown MCP server 'web'" "the entry is logged by name"
     assert_not_contains "$out" "s3cret" "no header value or stray fragment is"
 }
@@ -634,7 +634,7 @@ test_single_trim_implementation() {
         "$PROJECT_ROOT/lib/features/claude-code-setup.sh" || true)
     assert_equals "" "$hits" "no claude script trims through xargs"
     local defs
-    defs=$(command grep -lE '^_[a-z_]*trim[[:space:]]*\(\)' "$lib_dir"/*.sh "$lib_dir"/claude-setup || true)
+    defs=$(command grep -lE '^_[a-z_]*trim[[:space:]]*\(\)' "$lib_dir"/* || true)
     assert_equals "$lib_dir/claude-trim-lib.sh" "$defs" \
         "only claude-trim-lib.sh defines a trim function"
 }

@@ -108,10 +108,12 @@ test_classify_quoted_and_multiline() {
 }
 
 test_mixed_warning_hides_header_value() {
-    TV='web=https://x.test/|X-Key:s3cret,none'
-    _resolve
-    assert_contains "$ERR" "TV=web=https://x.test/ mixes 'none'" "the value is shown up to its headers"
-    assert_not_contains "$ERR" "s3cret" "a header value is never printed"
+    # With and without a `|` before the value
+    for TV in 'web=https://x.test/|X-Key:s3cret,none' 'X-Key: s3cret,none' 's3cret==,none'; do
+        _resolve
+        assert_contains "$ERR" "TV=(hidden) mixes 'none'" "the variable is named for '$TV'"
+        assert_not_contains "$ERR" "s3cret" "no part of '$TV' is printed"
+    done
 }
 
 test_runtime_list_overrides() {

@@ -144,8 +144,12 @@ _resolve_override_list() {
                 return 0
                 ;;
             mixed)
-                # Cut at the first `|`: MCP header values after it may be tokens
-                echo "  ⚠ ${tier_var}=${tier_val%%|*} mixes 'none' with other entries — ignored" >&2
+                # Show a plain list of names only: an MCP value with a URL or a
+                # header (`=`, `|`, `:`, ...) can hold a token
+                case "$tier_val" in
+                    *[!a-zA-Z0-9_./@\'\",[:space:]-]*) tier_val="(hidden)" ;;
+                esac
+                echo "  ⚠ ${tier_var}=${tier_val} mixes 'none' with other entries — ignored" >&2
                 ;;
             unset)
                 # Only a set-but-empty RUNTIME value warns: it is the spelling

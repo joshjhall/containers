@@ -340,7 +340,7 @@ configure_mcp_list() {
             local http_name="${mcp_entry%%=*}"
             # Validate server name: must be non-empty, alphanumeric with hyphens/underscores
             if [[ ! "$http_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-                echo "  ⚠ Skipping HTTP MCP with invalid name: '${http_name%%[|:[:space:]]*}'"
+                echo "  ⚠ Skipping HTTP MCP with invalid name: '$(_loggable_name "$http_name")'"
                 continue
             fi
             local http_rest="${mcp_entry#*=}"
@@ -405,9 +405,9 @@ configure_mcp_list() {
             # Unknown name: passthrough as npx -y <package>
             # Validate npm package name to prevent command injection
             if [[ ! "$mcp_name" =~ ^[@a-zA-Z0-9][-a-zA-Z0-9_./@]*$ ]]; then
-                # Print only up to the first `|`, `:` or space: a stray header
-                # fragment lands here, and its value may be a token (#2008)
-                echo "  ⚠ Skipping MCP with invalid package name: '${mcp_name%%[|:[:space:]]*}'"
+                # A stray header fragment lands here and may be part of a token,
+                # so never print the entry itself (#2008)
+                echo "  ⚠ Skipping MCP with invalid package name: '$(_loggable_name "$mcp_name")'"
                 continue
             fi
             local short_name
