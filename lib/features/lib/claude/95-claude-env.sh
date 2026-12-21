@@ -15,11 +15,17 @@ if [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
     unset ANTHROPIC_AUTH_TOKEN
 fi
 
-# Wrapper: inject token from secure file into claude process only
+# Wrapper: inject token from secure file into claude process only.
+# claude-auth-refresh re-resolves OP_ANTHROPIC_AUTH_TOKEN_REF first, so a key
+# rotated in the vault reaches each new claude process without a rebuild (#2011).
+# It keeps the existing file on any failure and never prints the value.
 claude() {
     local _old_xtrace
     _old_xtrace=$(set +o | command grep xtrace)
     set +x
+    if command -v claude-auth-refresh >/dev/null 2>&1; then
+        command claude-auth-refresh || true
+    fi
     local _token
     _token=$(command cat /dev/shm/anthropic-auth-token 2>/dev/null) || true
     eval "$_old_xtrace"

@@ -13,6 +13,9 @@
 # docker-development) plus any user-additive CLAUDE_EXTRA_SKILLS /
 # CLAUDE_EXTRA_AGENTS. Build-bound skills install ABSENT-ONLY so a user edit is
 # never clobbered; --refresh (REFRESH_MODE=true) forces them to regenerate.
+#
+# install_buildbound_rules adds the build-bound Claude Code user rules
+# (~/.claude/rules), currently the drumknott `dk leaked` rule (#2011).
 
 # _buildbound_needs_install — true (0) when a build-bound artifact should be
 # (re)written: the target dir is absent (first install) OR --refresh was passed.
@@ -237,5 +240,41 @@ CLOUD_HEADER
         done
     fi
 
+    echo ""
+
+    install_buildbound_rules
+}
+
+# _drumknott_present — true (0) when this container runs under drumknott: the
+# `dk` command is on PATH or the drumknott mount set DRUMKNOTT_IN_CONTAINER=1.
+_drumknott_present() {
+    [ "${DRUMKNOTT_IN_CONTAINER:-}" = "1" ] && return 0
+    command -v dk >/dev/null 2>&1
+}
+
+# install_buildbound_rules — install the build-bound Claude Code user rules from
+# $TEMPLATES_DIR/rules into $CLAUDE_DIR/rules (loaded in every project).
+#
+# drumknott-leaked-credentials.md (#2011) tells agents to report a credential
+# that reached their context via `dk leaked`. It is only meaningful when dk is
+# available, so it installs only under drumknott. Absent-only per file, like the
+# build-bound skills: --refresh (REFRESH_MODE=true) rewrites it. Interim until
+# the generated memory baseline context carries the rule.
+install_buildbound_rules() {
+    local rule_name="drumknott-leaked-credentials.md"
+    local src="$TEMPLATES_DIR/rules/$rule_name"
+    local target="$CLAUDE_DIR/rules/$rule_name"
+
+    _drumknott_present || return 0
+    [ -f "$src" ] || return 0
+
+    echo "Rules:"
+    if [ -f "$target" ] && [ "$REFRESH_MODE" != "true" ]; then
+        echo "    ✓ $rule_name (already installed)"
+    else
+        mkdir -p "$CLAUDE_DIR/rules"
+        cp "$src" "$target"
+        echo "    ✓ $rule_name installed"
+    fi
     echo ""
 }

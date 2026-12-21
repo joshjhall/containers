@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# Unit tests for credential-rotation support (#2011):
+#   - lib/features/lib/claude/claude-auth-refresh (per-start token re-resolve)
+#   - the claude() wrapper in 95-claude-env.sh and claude-acp-launch calling it
+#   - install_buildbound_rules in claude-skills-lib.sh (the `dk leaked` rule)
+#
+# The live /dev/shm/anthropic-auth-token is this container's real token: every
+# test points ANTHROPIC_AUTH_TOKEN_FILE (or a sed-rewritten copy) at scratch and
+# runs with ANTHROPIC_AUTH_TOKEN unset so nothing reads or writes the real file.
+
+set -euo pipefail
+
+# Source test framework
+source "$(dirname "${BASH_SOURCE[0]}")/../../../../framework.sh"
+
+# Initialize test framework
+init_test_framework
+
+# Test suite
+test_suite "Claude Auth Token Refresh + dk leaked Rule Tests"
+
+CLAUDE_LIB_DIR="$PROJECT_ROOT/lib/features/lib/claude"
+REFRESH_BIN="$CLAUDE_LIB_DIR/claude-auth-refresh"
+CLAUDE_ENV_SRC="$CLAUDE_LIB_DIR/95-claude-env.sh"
+ACP_LAUNCH_SRC="$CLAUDE_LIB_DIR/claude-acp-launch"
+CLAUDE_SKILLS_LIB="$CLAUDE_LIB_DIR/claude-skills-lib.sh"
+SETUP_SRC="$PROJECT_ROOT/lib/features/claude-code-setup.sh"
+RULE_TEMPLATE="$PROJECT_ROOT/lib/features/templates/claude/rules/drumknott-leaked-credentials.md"
+
+TOKEN_REF="op://vault/anthropic/token"
+
+setup() {
+    local unique_id
+    unique_id="$$-$(date +%s%N)"
+    export TEST_TEMP_DIR="$TEST_SCRATCH_BASE/test-claude-auth-refresh-$unique_id"
+    mkdir -p "$TEST_TEMP_DIR/bin" "$TEST_TEMP_DIR/home/.claude"
+}
+
+teardown() {
+    if [ -n "${TEST_TEMP_DIR:-}" ]; then
+        command rm -rf "$TEST_TEMP_DIR"
+    fi
+    unset TEST_TEMP_DIR 2>/dev/null || true
+}
+
+# Stub op: records each call, then `op read` prints $1 and exits $2.
+_stub_op() {
+    local value="$1" rc="$2"
+    printf '#!/bin/bash
+echo "$*" >>"%s/op.calls"
+[ "$1" = read ] || exit 1
+printf %%s "%s"
+exit %s
+' "$TEST_TEMP_DIR" "$value" "$rc" >"$TEST_TEMP_DIR/bin/op"
+    chmod +x "$TEST_TEMP_DIR/bin/op"
+}
+
+# Run claude-auth-refresh with a scratch token file and a PATH of the stub dir
+# + system dirs (no dk). BASH_ENV is cleared because this image's /etc/bash_env
+# rebuilds PATH and would drop the stub; the ambient ANTHROPIC_AUTH_TOKEN and
+# OP_ANTHROPIC_AUTH_TOKEN_REF (set in a live devcontainer) are cleared so only
+# what a test passes reaches the script. $TOOLS_PATH overrides the system dirs.
+# Sets REFRESH_RC and REFRESH_OUT (combined stdout+stderr). Not meant to be
+# called inside $(...), which would lose both.
+_run_refresh() {
+    REFRESH_RC=0
+    REFRESH_OUT=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:${TOOLS_PATH:-/usr/bin:/bin}" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        "$@" /bin/bash "$REFRESH_BIN" 2>&1) || REFRESH_RC=$?
+}
+
+# ============================================================================
+# claude-auth-refresh
+# ============================================================================
+
+test_refresh_replaces_rotated_token() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "new-key-2011" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    local out="$REFRESH_OUT"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0"
+    assert_equals "new-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "rotated value replaces the boot-time copy"
+    assert_equals "600" "$(command stat -c '%a' "$TEST_TEMP_DIR/token")" \
+        "token file is mode 600"
+    assert_not_contains "$out" "new-key-2011" "value never printed"
+    assert_equals "read $TOKEN_REF" "$(command cat "$TEST_TEMP_DIR/op.calls")" \
+        "op read called once with the ref"
+    # No temp file left behind next to the token
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name '.anthropic-auth-token.*')" \
+        "atomic-rename temp file cleaned up"
+}
+
+test_refresh_creates_missing_token_file() {
+    _stub_op "first-key-2011" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "first-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "token file created when absent"
+}
+
+test_refresh_keeps_token_when_op_fails() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "partial" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_VERBOSE=1
+    local out="$REFRESH_OUT"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when op read fails"
+    assert_equals "old-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "failed op read keeps the existing token"
+    assert_contains "$out" "keeping existing token" "verbose mode explains the fallback"
+}
+
+test_refresh_keeps_token_when_op_empty() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 on empty op output"
+    assert_equals "old-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "empty op output keeps the existing token"
+}
+
+test_refresh_noop_without_ref() {
+    printf 'static-key-2011' >"$TEST_TEMP_DIR/token"
+    _stub_op "should-not-be-used" 0
+    local out
+    _run_refresh
+    out="$REFRESH_OUT"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 without a ref"
+    assert_equals "" "$out" "silent by default"
+    assert_file_not_exists "$TEST_TEMP_DIR/op.calls" "op never invoked without a ref"
+    assert_equals "static-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "static token untouched"
+}
+
+test_refresh_noop_without_op() {
+    printf 'old-key-2011' >"$TEST_TEMP_DIR/token"
+    # No op stub, and the system dirs replaced by a tools dir holding only what
+    # the script needs: the image's real op in /usr/bin is out of reach.
+    local tools="$TEST_TEMP_DIR/tools" t
+    mkdir -p "$tools"
+    for t in bash cat dirname mktemp chmod mv rm timeout; do
+        ln -s "$(command -v "$t")" "$tools/$t"
+    done
+    TOOLS_PATH="$tools" _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 without op"
+    assert_equals "old-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "token untouched without op"
+}
+
+test_refresh_silent_under_xtrace() {
+    _stub_op "traced-key-2011" 0
+    local out
+    out=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" \
+        /bin/bash -x "$REFRESH_BIN" 2>&1) || true
+    assert_equals "traced-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "refresh still works under bash -x"
+    assert_not_contains "$out" "traced-key-2011" "bash -x does not echo the value"
+}
+
+# ============================================================================
+# claude() wrapper — refresh runs before the token is injected
+# ============================================================================
+
+test_wrapper_injects_refreshed_token() {
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    # Stub refresh: simulates a rotation landing in the token file.
+    printf '#!/bin/bash\nprintf rotated-key-2011 >"%s/token"\n' "$TEST_TEMP_DIR" \
+        >"$TEST_TEMP_DIR/bin/claude-auth-refresh"
+    # Stub claude: report the token it was given.
+    printf '#!/bin/bash\nprintf "%%s" "${ANTHROPIC_AUTH_TOKEN:-<none>}"\n' \
+        >"$TEST_TEMP_DIR/bin/claude"
+    chmod +x "$TEST_TEMP_DIR/bin/claude-auth-refresh" "$TEST_TEMP_DIR/bin/claude"
+
+    local got
+    got=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        /bin/bash -c '. "$1"; claude' _ "$env_copy")
+    assert_equals "rotated-key-2011" "$got" \
+        "claude() injects the token refreshed at start, not the boot-time copy"
+}
+
+test_wrapper_works_without_refresh_helper() {
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    printf 'boot-key-2011' >"$TEST_TEMP_DIR/token"
+    printf '#!/bin/bash\nprintf "%%s" "${ANTHROPIC_AUTH_TOKEN:-<none>}"\n' \
+        >"$TEST_TEMP_DIR/bin/claude"
+    chmod +x "$TEST_TEMP_DIR/bin/claude"
+
+    local got
+    got=$(env -u BASH_ENV -u ANTHROPIC_AUTH_TOKEN -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        /bin/bash -c '. "$1"; claude' _ "$env_copy")
+    assert_equals "boot-key-2011" "$got" \
+        "claude() still injects the existing token when the helper is absent"
+}
+
+# ============================================================================
+# Wiring
+# ============================================================================
+
+test_acp_launch_refreshes_before_reading() {
+    local refresh_line read_line
+    refresh_line=$(command grep -n 'command claude-auth-refresh' "$ACP_LAUNCH_SRC" | command cut -d: -f1 | command head -n1)
+    read_line=$(command grep -n '_token="$(command cat "$TOKEN_FILE")"' "$ACP_LAUNCH_SRC" | command cut -d: -f1 | command head -n1)
+    if [ -n "$refresh_line" ] && [ -n "$read_line" ] && [ "$refresh_line" -lt "$read_line" ]; then
+        pass_test "claude-acp-launch refreshes (line $refresh_line) before reading the token (line $read_line)"
+    else
+        fail_test "claude-acp-launch must call claude-auth-refresh before reading TOKEN_FILE (refresh=$refresh_line read=$read_line)"
+    fi
+}
+
+test_setup_installs_refresh_helper() {
+    assert_file_contains "$SETUP_SRC" "features/lib/claude/claude-auth-refresh" \
+        "claude-code-setup.sh installs claude-auth-refresh from the staged lib"
+    assert_file_contains "$SETUP_SRC" "/usr/local/bin/claude-auth-refresh" \
+        "claude-auth-refresh lands on PATH"
+    if [ -x "$REFRESH_BIN" ]; then
+        pass_test "claude-auth-refresh is executable in the repo"
+    else
+        fail_test "claude-auth-refresh is not executable in the repo"
+    fi
+}
+
+# ============================================================================
+# install_buildbound_rules — the dk leaked rule
+# ============================================================================
+
+# Run install_buildbound_rules against scratch dirs. Extra env is passed as
+# leading NAME=value args; PATH excludes ~/.local/bin so the host's dk is unseen.
+_run_rules_install() {
+    local refresh="$1"
+    shift
+    env -u BASH_ENV -u DRUMKNOTT_IN_CONTAINER \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        TEMPLATES_DIR="$PROJECT_ROOT/lib/features/templates/claude" \
+        CLAUDE_DIR="$TEST_TEMP_DIR/home/.claude" \
+        REFRESH_MODE="$refresh" \
+        "$@" \
+        /bin/bash -c '. "$1"; install_buildbound_rules' _ "$CLAUDE_SKILLS_LIB"
+}
+
+test_rule_template_content() {
+    assert_file_exists "$RULE_TEMPLATE" "dk leaked rule template exists"
+    assert_file_contains "$RULE_TEMPLATE" "| dk leaked" "rule pipes the value on stdin"
+    assert_file_contains "$RULE_TEMPLATE" "Never pass it as a command-line" "rule forbids argv"
+    assert_file_contains "$RULE_TEMPLATE" "Never repeat the value" "rule forbids repeating the value"
+    local code
+    for code in "| 0 " "| 1 " "| 3 " "| 75 "; do
+        assert_file_contains "$RULE_TEMPLATE" "$code" "rule documents exit code ${code//|/}"
+    done
+}
+
+test_rule_installed_under_drumknott() {
+    _run_rules_install false DRUMKNOTT_IN_CONTAINER=1 >/dev/null
+    assert_file_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
+        "rule installed when DRUMKNOTT_IN_CONTAINER=1"
+}
+
+test_rule_installed_when_dk_on_path() {
+    printf '#!/bin/bash\nexit 0\n' >"$TEST_TEMP_DIR/bin/dk"
+    chmod +x "$TEST_TEMP_DIR/bin/dk"
+    _run_rules_install false >/dev/null
+    assert_file_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
+        "rule installed when dk is on PATH"
+}
+
+test_rule_skipped_without_drumknott() {
+    _run_rules_install false >/dev/null
+    assert_file_not_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
+        "rule not installed without drumknott"
+}
+
+test_rule_absent_only_and_refresh() {
+    local target="$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md"
+    mkdir -p "$(dirname "$target")"
+    printf 'user edit\n' >"$target"
+    _run_rules_install false DRUMKNOTT_IN_CONTAINER=1 >/dev/null
+    assert_equals "user edit" "$(command cat "$target")" "existing rule not clobbered"
+    _run_rules_install true DRUMKNOTT_IN_CONTAINER=1 >/dev/null
+    assert_file_contains "$target" "dk leaked" "--refresh rewrites the rule"
+}
+
+test_rules_called_from_skills_install() {
+    assert_file_contains "$CLAUDE_SKILLS_LIB" "^    install_buildbound_rules$" \
+        "install_buildbound_skills calls install_buildbound_rules"
+}
+
+run_test test_refresh_replaces_rotated_token "refresh replaces the boot-time token with the rotated value"
+run_test test_refresh_creates_missing_token_file "refresh creates the token file when absent"
+run_test test_refresh_keeps_token_when_op_fails "refresh keeps the existing token when op read fails"
+run_test test_refresh_keeps_token_when_op_empty "refresh keeps the existing token on empty op output"
+run_test test_refresh_noop_without_ref "refresh is a silent no-op without OP_ANTHROPIC_AUTH_TOKEN_REF"
+run_test test_refresh_noop_without_op "refresh is a no-op without op"
+run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
+run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
+run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
+run_test test_acp_launch_refreshes_before_reading "claude-acp-launch refreshes before reading the token"
+run_test test_setup_installs_refresh_helper "claude-code-setup.sh installs claude-auth-refresh"
+run_test test_rule_template_content "dk leaked rule template content"
+run_test test_rule_installed_under_drumknott "dk leaked rule installed under DRUMKNOTT_IN_CONTAINER=1"
+run_test test_rule_installed_when_dk_on_path "dk leaked rule installed when dk is on PATH"
+run_test test_rule_skipped_without_drumknott "dk leaked rule skipped without drumknott"
+run_test test_rule_absent_only_and_refresh "dk leaked rule is absent-only; --refresh rewrites"
+run_test test_rules_called_from_skills_install "install_buildbound_skills wires in the rules install"
+
+generate_report

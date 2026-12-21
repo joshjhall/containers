@@ -42,6 +42,13 @@ _cache_value() {
 # the cache. ANTHROPIC_API_KEY is NOT stripped by 95-claude-env.sh, so a
 # key-based setup already has it in the environment — forward it as-is and never
 # fabricate one.
+#
+# Re-resolve OP_ANTHROPIC_AUTH_TOKEN_REF into the token file first, so an ACP
+# session started after a vault rotation gets the current key (#2011). Keeps the
+# existing file on failure; never prints the value.
+if command -v claude-auth-refresh >/dev/null 2>&1; then
+    command claude-auth-refresh || true
+fi
 _token="${ANTHROPIC_AUTH_TOKEN:-}"
 if [ -z "$_token" ] && [ -r "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ]; then
     _token="$(command cat "$TOKEN_FILE")"
