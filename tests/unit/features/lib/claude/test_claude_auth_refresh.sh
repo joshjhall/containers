@@ -279,6 +279,27 @@ test_wrapper_honors_token_file_override() {
         "claude() reads ANTHROPIC_AUTH_TOKEN_FILE, not the default path"
 }
 
+test_capture_writes_override_0600_and_unsets() {
+    # Default path rewritten to a scratch decoy so a regression can never touch
+    # the live token file.
+    local env_copy="$TEST_TEMP_DIR/95-claude-env.sh"
+    command sed "s|/dev/shm/anthropic-auth-token|$TEST_TEMP_DIR/default-token|g" \
+        "$CLAUDE_ENV_SRC" >"$env_copy"
+    local capture_value="captured-key-2011" out
+    out=$(env -u BASH_ENV -u OP_ANTHROPIC_AUTH_TOKEN_REF \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        ANTHROPIC_AUTH_TOKEN="$capture_value" \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" \
+        /bin/bash -c 'umask 022; . "$1"; printf "%s|%s" "${ANTHROPIC_AUTH_TOKEN-unset}" "$(umask)"' _ "$env_copy")
+    assert_equals "captured-key-2011" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "capture writes the env token to ANTHROPIC_AUTH_TOKEN_FILE"
+    assert_equals "600" "$(command stat -c '%a' "$TEST_TEMP_DIR/token")" \
+        "captured token file is mode 600"
+    assert_file_not_exists "$TEST_TEMP_DIR/default-token" "default path untouched under the override"
+    assert_equals "unset|0022" "$out" \
+        "ANTHROPIC_AUTH_TOKEN is unset afterwards and the shell's umask is unchanged"
+}
+
 # ============================================================================
 # Wiring
 # ============================================================================
@@ -420,6 +441,7 @@ run_test test_refresh_keeps_token_in_unwritable_dir "refresh keeps the token whe
 run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
 run_test test_wrapper_works_without_refresh_helper "claude() works when the refresh helper is absent"
+run_test test_capture_writes_override_0600_and_unsets "boot capture honors the override, mode 600, unsets env, keeps umask"
 run_test test_wrapper_runs_when_refresh_fails "claude() runs when the refresh helper fails"
 run_test test_wrapper_honors_token_file_override "claude() honors ANTHROPIC_AUTH_TOKEN_FILE"
 run_test test_acp_launch_forwards_refreshed_token "claude-acp-launch forwards the refreshed token"

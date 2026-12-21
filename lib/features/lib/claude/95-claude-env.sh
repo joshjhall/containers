@@ -11,9 +11,15 @@ fi
 # Token is injected into only the claude CLI process via the wrapper below.
 # ANTHROPIC_AUTH_TOKEN_FILE overrides the path (shared with claude-auth-refresh
 # and claude-acp-launch, so writer and readers always agree).
+# Written under umask 077 in a subshell, so the file is never briefly
+# group/world-readable and the umask change does not leak into the shell.
 if [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]; then
-    printf '%s' "$ANTHROPIC_AUTH_TOKEN" >"${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
-    chmod 600 "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
+    (
+        _f="${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
+        umask 077
+        printf '%s' "$ANTHROPIC_AUTH_TOKEN" >"$_f"
+        chmod 600 "$_f"
+    )
     unset ANTHROPIC_AUTH_TOKEN
 fi
 
