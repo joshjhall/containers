@@ -910,8 +910,9 @@ test_auto_auth_token_file_override() {
         '${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}' "Default token path unchanged"
 
     # Mutant: the helper ignores the override and reads the default path. The
-    # outcome no longer depends on the override, whether or not the default
-    # file exists on this host, so with and without must agree.
+    # contract is "override set -> header, override missing -> none"; the mutant
+    # gives the same answer for both (header on a host with the real /dev/shm
+    # file, none on one without), so the pair can never match the contract.
     # shellcheck disable=SC2016
     _use_mutant 's|"\${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"|/dev/shm/anthropic-auth-token|' || return
     _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" ENTRY="$entry" -- \
@@ -921,7 +922,7 @@ test_auto_auth_token_file_override() {
     command rm -f "$TEST_TEMP_DIR/home/.claude.json"
     _in_lib ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
     without=$(_cfg '.mcpServers.api.headers.Authorization')
-    assert_equals "$with" "$without" "Mutant (override ignored) is caught"
+    assert_not_equals "$ref|null" "$with|$without" "Mutant (override ignored) is caught"
 }
 
 test_install_default_reports_success() {
