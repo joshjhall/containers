@@ -168,7 +168,6 @@ _stub_cmd() {
 # Print "fileref=<type|absent> exported=<yes|no> cache=<mode|absent>
 # leftovers=<n> fetchdirs=<n>".
 _run_writes() {
-    local fileref=absent exported=no cache left fetch
     command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
         PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
         OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
@@ -179,6 +178,12 @@ _run_writes() {
         bash --norc --noprofile -i -c '. "$1"' _ "$1" \
         </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
     command rm -f "$TEST_TEMP_DIR/bin/mktemp" "$TEST_TEMP_DIR/bin/cat" "$TEST_TEMP_DIR/bin/mv"
+    _writes_verdict
+}
+
+# The observable state after a run, shared by _run_writes and _run_bg_writes.
+_writes_verdict() {
+    local fileref=absent exported=no cache left fetch
     [ -e "$TEST_TEMP_DIR/gcp-creds.json" ] &&
         fileref=$(command stat -c '%F' "$TEST_TEMP_DIR/gcp-creds.json" | command tr ' ' '-')
     command grep -q '^export GCP_CREDS=' "$CACHE_FILE" 2>/dev/null && exported=yes
@@ -431,6 +436,120 @@ STUB
         "$(_timed_run "$m")" "Mutant (jobs not killed) is caught: cleanup blocks on the running op read"
 }
 
+# #1957: the non-interactive (VS Code userEnvProbe) path resolves in a
+# disowned `( ... ) &` job. Source $1 in a non-interactive bash, record the
+# job's PID and the parent's INT/TERM traps, then wait for the job — it is not
+# the test's child, so poll /proc until it is gone or a zombie (5s cap).
+# Print "traps=<none|set> " + _writes_verdict.
+_run_bg_writes() {
+    local pid state traps=set
+    command rm -f "$TEST_TEMP_DIR/bg.pid" "$TEST_TEMP_DIR/traps"
+    command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
+        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
+        OP_SERVICE_ACCOUNT_TOKEN=sa-token \
+        OP_GITHUB_TOKEN_REF="op://Dev/GitHub/token" \
+        OP_GCP_CREDS_FILE_REF="op://Dev/GCP/creds.json" \
+        bash --norc --noprofile -c '. "$1"; echo "$!" >"$2/bg.pid"; trap -p INT TERM >"$2/traps"' \
+        _ "$1" "$TEST_TEMP_DIR" </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
+    pid=$(command cat "$TEST_TEMP_DIR/bg.pid" 2>/dev/null || true)
+    if [ -n "$pid" ]; then
+        for _ in $(command seq 50); do
+            state=$(command awk '{print $3}' "/proc/$pid/stat" 2>/dev/null) || break
+            [ -z "$state" ] || [ "$state" = Z ] && break
+            command sleep 0.1
+        done
+    fi
+    command rm -f "$TEST_TEMP_DIR/bin/mv"
+    [ -f "$TEST_TEMP_DIR/traps" ] && [ ! -s "$TEST_TEMP_DIR/traps" ] && traps=none
+    printf 'traps=%s %s' "$traps" "$(_writes_verdict)"
+}
+
+# A TERM mid-write in the background job: no SIGINT case, since bash starts
+# async lists with SIGINT ignored when job control is off. The job's own trap
+# must remove the in-flight temp and op-fetch dir; the probe shell gets none.
+test_bg_term_mid_write_leaves_no_temp() {
+    _sandbox_and_stub || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    _reset_writes
+    _stub_cmd mv 'gcp-creds.json' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
+    assert_equals "traps=none fileref=absent exported=no cache=absent leftovers=0 fetchdirs=0" \
+        "$(_run_bg_writes "$BASHRC")" "Background SIGTERM mid-write: temp removed, probe shell untrapped"
+
+    # Mutation: the background job no longer installs the in-flight trap.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant "$m" 's/^        _op_trap_inflight$/        :/') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    _reset_writes
+    _stub_cmd mv 'gcp-creds.json' "kill -TERM \$PPID; kill -TERM \$\$; exit 1"
+    assert_equals "traps=none fileref=absent exported=no cache=absent leftovers=1 fetchdirs=1" \
+        "$(_run_bg_writes "$m")" "Mutant (no trap in the background job) is caught: temp stranded"
+}
+
+# #1957: TERM to the resolution subshell while git-identity resolution is
+# blocked on the `last name` read. The `full name` read (via _op_load_secrets)
+# returns nothing, so GIT_USER_NAME stays unset and the first/last fallback
+# runs; the `first name` read then signals its parent (bash execs op in the
+# job). Print "fast=<yes|no> gitdirs=<n>"; fast = done within 3s (op sleeps 8s).
+_run_git_identity_term() {
+    local t0 t1 fast=no gitdirs
+    _reset_run
+    command rm -rf "$TEST_TEMP_DIR"/op-git.* "$TEST_TEMP_DIR/op.pid"
+    t0=$(command date +%s%N)
+    command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
+        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
+        OP_WHOAMI_CACHE_DIR="$TEST_TEMP_DIR/whoami-cache" \
+        CONTAINER_CREDENTIAL_ENV_FILE="$TEST_TEMP_DIR/credential-env" \
+        OP_SERVICE_ACCOUNT_TOKEN=sa-token \
+        OP_GIT_USER_NAME_REF="op://Dev/Identity/full name" \
+        bash --norc --noprofile -i -c '. "$1"' _ "$1" \
+        </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
+    t1=$(command date +%s%N)
+    [ $(((t1 - t0) / 1000000)) -lt 3000 ] && fast=yes
+    gitdirs=$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name 'op-git.*' |
+        command wc -l | command tr -d ' ')
+    printf 'fast=%s gitdirs=%s' "$fast" "$gitdirs"
+}
+
+test_git_identity_term_removes_op_git_dir() {
+    _sandbox_bashrc >/dev/null || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    command cat >"$TEST_TEMP_DIR/bin/op" <<STUB
+#!/bin/bash
+[ "\$1" = read ] || exit 0
+case "\$2" in
+*/last\ name)
+    printf 'Last'
+    echo \$\$ >"$TEST_TEMP_DIR/op.pid"
+    exec sleep 8 ;;
+*/first\ name)
+    for i in \$(seq 50); do [ -s "$TEST_TEMP_DIR/op.pid" ] && break; sleep 0.1; done
+    kill -TERM \$PPID
+    exit 1 ;;
+esac
+exit 1
+STUB
+    command chmod +x "$TEST_TEMP_DIR/bin/op"
+    assert_equals "fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
+        "TERM mid git-identity read: op-git dir removed promptly"
+
+    # Mutation: the cleanup no longer removes the git-identity temp dir.
+    local m="$TEST_TEMP_DIR/mutant.sh" err
+    err=$(_mutant "$m" '/^    \[ -n "${_git_tmp_dir:-}" \] && command rm -rf "$_git_tmp_dir"$/d') || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "fast=yes gitdirs=1" "$(_run_git_identity_term "$m")" \
+        "Mutant (op-git dir not cleaned) is caught: the dir is stranded"
+}
+
 run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
 run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
@@ -441,5 +560,7 @@ run_test_with_setup test_cache_planted_directory_refused "Cache write refuses a 
 run_test_with_setup test_signal_mid_write_leaves_no_temp "INT/TERM mid-write removes the in-flight secret temp (#1917, mutation-checked)"
 run_test_with_setup test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
 run_test_with_setup test_term_reaps_running_op_jobs "TERM mid op read reaps the running job promptly (#1917, mutation-checked)"
+run_test_with_setup test_bg_term_mid_write_leaves_no_temp "Non-interactive background TERM mid-write leaves no temp, no parent trap (#1957, mutation-checked)"
+run_test_with_setup test_git_identity_term_removes_op_git_dir "TERM mid git-identity resolution removes the op-git dir (#1957, mutation-checked)"
 
 generate_report
