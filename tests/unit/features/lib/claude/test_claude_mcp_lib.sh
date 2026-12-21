@@ -1055,19 +1055,24 @@ test_configure_list_multiline() {
 # header fragment must not put its value in the setup log (#2008).
 test_configure_list_wrapped_header() {
     local list out
-    for list in $'web=https://x.test/mcp\n  |X-Key: s3cret\ncodegraph' \
-        $'web=https://x.test/mcp|\n  X-Key: s3cret\ncodegraph'; do
+    for list in $'web=https://x.test/mcp\n  |X-Key: Bearer s3cret,\ncodegraph\n' \
+        $'web=https://x.test/mcp|\n  X-Key: Bearer s3cret,\ncodegraph' \
+        $'web=https://x.test/mcp|X-Key: Bearer\n  s3cret,\ncodegraph'; do
         out=$(_in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T')
-        assert_equals "s3cret" "$(_cfg '.mcpServers.web.headers["X-Key"] // empty')" "wrapped header is applied"
-        assert_contains "$(_adds)" "codegraph" "the next line is still its own entry"
-        assert_not_contains "$out" "Skipping" "no line became a bogus entry"
+        assert_equals "Bearer s3cret" "$(_cfg '.mcpServers.web.headers["X-Key"] // empty')" "wrapped header is applied"
+        assert_contains "$(_adds)" "codegraph" "the entry after the comma is still added"
+        assert_not_contains "$(_adds)" "npx -y s3cret" "the wrapped value never becomes a package"
+        assert_not_contains "$out" "s3cret" "nor reaches the log"
         command rm -f "$TEST_TEMP_DIR/home/.claude.json"
         : >"$TEST_TEMP_DIR/claude.calls"
     done
 
-    out=$(_in_lib MCPS='codegraph,X-Key: s3cret,|X-Key:s3cret' -- 'configure_mcp_list "$MCPS" T')
-    assert_contains "$out" "invalid package name: 'X-Key'" "a stray fragment is reported by its name"
-    assert_not_contains "$out" "s3cret" "its value is never printed"
+    local bad='codegraph,X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test'
+    out=$(_in_lib MCPS="$bad" -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "invalid package name: 'X-Key'" "a stray header is reported by its name"
+    assert_contains "$out" "invalid package name: 'Bearer'" "a stray value is cut at the space"
+    assert_contains "$out" "invalid name: 'X-Url'" "so is a stray header holding a URL"
+    assert_not_contains "$out" "s3cret" "no value is ever printed"
 }
 
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both

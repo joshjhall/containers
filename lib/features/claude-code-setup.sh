@@ -387,7 +387,8 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
         mapfile -t EXTRA_MCP_LIST < <(_split_list "$EXTRA_MCPS_TO_INSTALL")
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
             if ! mcp_registry_is_registered "$mcp_name"; then
-                log_message "Unknown MCP server '$mcp_name' - will be resolved at runtime via npx"
+                # Name only: an HTTP entry (name=url|Header:Value) can hold a token
+                log_message "Unknown MCP server '${mcp_name%%[=|:[:space:]]*}' - will be resolved at runtime via npx"
                 continue
             fi
 

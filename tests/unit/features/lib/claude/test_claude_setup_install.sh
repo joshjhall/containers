@@ -582,7 +582,7 @@ _run_loop() {
             install_plugin() { echo "GOT[$1]"; }
             _install_default_mcp() { echo "GOT[$1]"; }
             mcp_registry_is_registered() { echo "GOT[$1]"; return 1; }
-            log_message() { :; }
+            log_message() { [ -z "${SHOW_LOG:-}" ] || echo "LOG[$1]"; }
             eval "$LOOP"
             echo LOOP_DONE' 2>&1
 }
@@ -604,6 +604,15 @@ test_list_loops_parse_entries() {
         out=$(_run_loop "$file" "$array" "$var" '"one, two"')
         assert_equals $'GOT[one]\nGOT[two]\nLOOP_DONE' "$out" "$array: whole list quoted"
     done
+}
+
+# An HTTP entry can carry a token; the build log gets its name only.
+test_build_loop_log_hides_headers() {
+    local out
+    out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
+        EXTRA_MCPS_TO_INSTALL 'web=https://x.test/|Authorization: Bearer s3cret' | command grep '^LOG')
+    assert_contains "$out" "Unknown MCP server 'web'" "the entry is logged by name"
+    assert_not_contains "$out" "s3cret" "its header value is not"
 }
 
 # The build loop needs the lib sourced before it; the extracted loop above has
@@ -713,6 +722,7 @@ run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs tri
 run_test test_real_install_wrapped_quotes_stripped "extras: env-file wrapping quotes come off (#2008)"
 run_test test_split_list "trim: _split_list entry parsing"
 run_test test_list_loops_parse_entries "loops: plugin/MCP loops parse padded and quoted lists (#2008)"
+run_test test_build_loop_log_hides_headers "loops: build log omits MCP header values (#2008)"
 run_test test_build_loop_sources_trim_lib "loops: build loop sources the trim lib first"
 run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in any claude script"
 run_test test_installer_ships_trim_lib "trim: claude-code-setup.sh installs claude-trim-lib.sh"

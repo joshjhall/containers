@@ -62,15 +62,16 @@ _unquote_list() {
 
 # Turn the newlines of a multi-line list (a YAML block scalar, say) into commas:
 # `read` stops at the first newline, so later lines would otherwise be lost, and
-# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open. A line break
-# next to a `|` is a wrapped MCP header (name=url|Header:Value), not a new entry,
-# so it is joined instead.
+# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open. Once
+# an MCP entry has a header (name=url|Header:Value) a line break continues it, and
+# only a comma starts the next entry: a wrapped token must never become an entry
+# of its own, which would be logged and handed to npx as a package name.
 _lines_to_commas() {
     case "$1" in
         *$'\n'*)
             command printf '%s' "$1" | command sed -z \
-                -e 's/|[[:space:]]*\n[[:space:]]*/|/g' \
                 -e 's/[[:space:]]*\n[[:space:]]*|/|/g' \
+                -e ':join' -e 's/\(|[^,\n]*\)\n[[:space:]]*/\1 /' -e 'tjoin' \
                 -e 's/\n/,/g'
             ;;
         *) command printf '%s' "$1" ;;
