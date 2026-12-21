@@ -62,25 +62,28 @@ _unquote_list() {
 
 # Turn the newlines of a multi-line list (a YAML block scalar, say) into commas:
 # `read` stops at the first newline, so later lines would otherwise be lost, and
-# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open. Once
-# an MCP entry has a header (name=url|Header:Value) a line break continues it, and
-# only a comma starts the next entry: a wrapped token must never become an entry
-# of its own, which would be logged and handed to npx as a package name.
+# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open.
+#
+# Except when the list carries MCP headers (name=url|Header:Value). There a line
+# break may be a wrapped header or a new entry, and guessing wrong sends one
+# server's token to another or hands it to npx as a package name. So only the
+# first line is used, as before #2008, with a warning that prints no values.
 _lines_to_commas() {
-    case "$1" in
-        *$'\n'*)
-            command printf '%s' "$1" | command sed -z \
-                -e 's/[[:space:]]*\n[[:space:]]*|/|/g' \
-                -e ':join' -e 's/\(|[^,\n]*\)\n[[:space:]]*/\1 /' -e 'tjoin' \
-                -e 's/\n/,/g'
+    local s="$1"
+    # A trailing newline alone is not a second line
+    [[ "$s" == *$'\n'* ]] && s=$(_trim "$s")
+    case "$s" in
+        *$'\n'*'|'* | *'|'*$'\n'*)
+            echo "  ⚠ A list with |Header:Value entries must be on one line, separated by commas — ignoring every line after the first" >&2
+            command printf '%s' "${s%%$'\n'*}"
             ;;
-        *) command printf '%s' "$1" ;;
+        *) command printf '%s' "${s//$'\n'/,}" ;;
     esac
 }
 
 # Split a comma-separated list of names into clean entries, one per line: each
 # is trimmed and loses one pair of wrapping quotes; empty entries are dropped.
-# A newline separates entries too.
+# A newline separates entries too (see _lines_to_commas).
 #
 # Usage: mapfile -t items < <(_split_list "$list")
 _split_list() {

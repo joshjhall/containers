@@ -566,7 +566,7 @@ test_list_trims_entry_whitespace() {
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
         'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
-    assert_contains "$out" "Skipping HTTP MCP with invalid name: '  a'" "Mutant ran and rejected the untrimmed name"
+    assert_contains "$out" "Skipping HTTP MCP with invalid name: ''" "Mutant ran and rejected the untrimmed name"
 }
 
 # One pair of quotes wrapping a whole entry is dropped (env files passed through
@@ -1036,13 +1036,12 @@ test_install_default_codegraph_gated_on_binary() {
 }
 
 # A list from a YAML block scalar spans lines; every entry must be configured,
-# as the build loop installs all of them (#2008). HTTP headers stay intact.
+# as the build loop installs all of them (#2008).
 test_configure_list_multiline() {
-    local list=$'codegraph,\n  web=https://x.test/mcp|X-Say:say "hi"\n'
+    local list=$'codegraph\n  web=https://x.test/mcp\n'
     _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_contains "$(_adds)" "codegraph" "the first line's entry is added"
     assert_contains "$(_adds)" "https://x.test/mcp" "the second line's entry is added"
-    assert_contains "$(_config)" 'say \"hi\"' "the header value keeps its inner quotes"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
     _use_mutant 's/<<<"\$(_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
@@ -1051,27 +1050,32 @@ test_configure_list_multiline() {
     assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
 }
 
-# A header wrapped onto its own line belongs to the entry before it, and a stray
-# header fragment must not put its value in the setup log (#2008).
-test_configure_list_wrapped_header() {
-    local list out
-    for list in $'web=https://x.test/mcp\n  |X-Key: Bearer s3cret,\ncodegraph\n' \
-        $'web=https://x.test/mcp|\n  X-Key: Bearer s3cret,\ncodegraph' \
-        $'web=https://x.test/mcp|X-Key: Bearer\n  s3cret,\ncodegraph'; do
-        out=$(_in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T')
-        assert_equals "Bearer s3cret" "$(_cfg '.mcpServers.web.headers["X-Key"] // empty')" "wrapped header is applied"
-        assert_contains "$(_adds)" "codegraph" "the entry after the comma is still added"
-        assert_not_contains "$(_adds)" "npx -y s3cret" "the wrapped value never becomes a package"
-        assert_not_contains "$out" "s3cret" "nor reaches the log"
+# With headers in the list a line break is ambiguous (wrapped value or new
+# entry?), so only the first line counts: a later line must not leak its value
+# into another server's headers, an npx package or the log (#2008).
+test_configure_list_multiline_headers() {
+    local rest out
+    for rest in $'b=https://b.test/|X-Key: s3cret' 's3cret' '|X-Key: s3cret' 'c,d s3cret'; do
+        out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n'"$rest" -- 'configure_mcp_list "$MCPS" T' 2>&1)
+        assert_equals '{"X-Key":"mine"}' "$(_cfg -c '.mcpServers.a.headers')" "server a gets only its own header"
+        assert_not_contains "$(_config)$(_adds)$out" "s3cret" "the later line's value goes nowhere"
+        assert_contains "$out" "must be on one line" "the operator is told"
         command rm -f "$TEST_TEMP_DIR/home/.claude.json"
         : >"$TEST_TEMP_DIR/claude.calls"
     done
 
-    local bad='codegraph,X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test'
+    out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n' -- 'configure_mcp_list "$MCPS" T' 2>&1)
+    assert_not_contains "$out" "must be on one line" "a trailing newline alone does not warn"
+}
+
+# A stray header fragment must not put its value in the setup log (#2008).
+test_configure_list_stray_header_redacted() {
+    local out bad='X-Key: s3cret,|X-Key:s3cret,Bearer s3cret,X-Url: s3cret=https://y.test,Token s3cret=https://y.test'
     out=$(_in_lib MCPS="$bad" -- 'configure_mcp_list "$MCPS" T')
     assert_contains "$out" "invalid package name: 'X-Key'" "a stray header is reported by its name"
     assert_contains "$out" "invalid package name: 'Bearer'" "a stray value is cut at the space"
     assert_contains "$out" "invalid name: 'X-Url'" "so is a stray header holding a URL"
+    assert_contains "$out" "invalid name: 'Token'" "and a stray value holding one"
     assert_not_contains "$out" "s3cret" "no value is ever printed"
 }
 
@@ -1151,7 +1155,8 @@ run_test test_install_default_reports_failure "_install_default_mcp: reports add
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
 run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
-run_test test_configure_list_wrapped_header "configure_mcp_list: wrapped headers join, stray values stay out of the log (#2008)"
+run_test test_configure_list_multiline_headers "configure_mcp_list: header lists use the first line only (#2008)"
+run_test test_configure_list_stray_header_redacted "configure_mcp_list: stray header values stay out of the log (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report

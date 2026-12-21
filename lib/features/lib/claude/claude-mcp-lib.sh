@@ -340,7 +340,7 @@ configure_mcp_list() {
             local http_name="${mcp_entry%%=*}"
             # Validate server name: must be non-empty, alphanumeric with hyphens/underscores
             if [[ ! "$http_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-                echo "  ⚠ Skipping HTTP MCP with invalid name: '${http_name%%[|:]*}'"
+                echo "  ⚠ Skipping HTTP MCP with invalid name: '${http_name%%[|:[:space:]]*}'"
                 continue
             fi
             local http_rest="${mcp_entry#*=}"
