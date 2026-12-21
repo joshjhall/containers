@@ -124,6 +124,58 @@ test_discovery_functions_live_in_discovery_fragment() {
         entry_is_gitlink_of_parent entry_git_dir_is_trusted discover_repos
 }
 
+# Prints every function name defined in $1, one per line. Accepts both
+# `name()` / `name ()` and `function name` forms, at any indentation.
+list_defined_functions() {
+    command sed -nE \
+        -e 's/^[[:space:]]*function[[:space:]]+([A-Za-z_][A-Za-z0-9_:.-]*).*/\1/p' \
+        -e 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_:.-]*)[[:space:]]*\(\).*/\1/p' \
+        "$1"
+}
+
+test_every_function_defined_in_exactly_one_file() {
+    # The per-fragment guards above check named lists; this derives the
+    # inventory, so a function nobody thought to list that ends up in two
+    # files (later-sourced copy silently wins) still fails.
+    local f fn dupes="" all
+    all=$(for f in "$FS_HEALTH_SCRIPT" "${FS_HEALTH_FRAGMENTS[@]}"; do
+        list_defined_functions "$f" | command sort -u | command sed "s|\$|@${f##*/}|"
+    done)
+    if [ -z "$all" ]; then
+        fail_test "No function definitions found — the inventory regex is broken"
+        return
+    fi
+    for fn in $(command printf '%s\n' "$all" | command cut -d@ -f1 | command sort | command uniq -d); do
+        dupes="$dupes $(command printf '%s\n' "$all" | command grep "^${fn}@" | command tr '\n' ' ')"
+    done
+    assert_empty "$dupes" "Each function is defined in exactly one of the script + fragments"
+}
+
+test_incomplete_beside_lib_without_installed_reports_all() {
+    # lib/ beside the copy holds only repo-tree and the installed location does
+    # not exist. The incomplete lib/ must not be half-used: nothing loads, the
+    # warning names all three fragments, and startup still succeeds.
+    local copy rc=0 stderr
+    copy=$(make_fragmentless_copy) || {
+        fail_test "Could not build a fragmentless copy of the script"
+        return
+    }
+    command mkdir -p "${copy%/*}/lib"
+    command cp "$FS_HEALTH_FRAGMENT" "${copy%/*}/lib/"
+
+    stderr=$( (
+        export PROJECT_ROOT FS_HEALTH_ENV_FILE
+        export FS_CASE_STATE=insensitive
+        { bash "$copy" >/dev/null; } 2>&1
+    )) || rc=$?
+
+    assert_exit_code 0 "$rc" "An incomplete lib/ must never fail startup"
+    assert_contains "$stderr" "Warning: workspace-fs-health-repo-tree.sh workspace-fs-health-worktrees.sh workspace-fs-health-discovery.sh not found" \
+        "Every fragment the (absent) installed location lacks is named"
+    assert_equals "unset" "$(get_ignorecase)" \
+        "No repair runs from a half-populated lib/"
+}
+
 test_missing_fragment_reports_and_exits_zero() {
     local copy rc=0 stderr
     copy=$(make_fragmentless_copy) || {
@@ -327,7 +379,9 @@ run_test_with_setup test_fragment_exists_and_parses "Fragment exists and parses"
 run_test_with_setup test_moved_functions_not_defined_in_main_script "Repo-tree functions live only in the fragment"
 run_test_with_setup test_worktree_functions_live_in_worktrees_fragment "Linked-worktree repair lives only in its fragment"
 run_test_with_setup test_discovery_functions_live_in_discovery_fragment "Repo discovery lives only in its fragment"
+run_test_with_setup test_every_function_defined_in_exactly_one_file "Every function is defined in exactly one file"
 run_test_with_setup test_missing_fragment_reports_and_exits_zero "Missing fragment reports and exits 0"
+run_test_with_setup test_incomplete_beside_lib_without_installed_reports_all "Incomplete lib/ with no installed copy reports all and exits 0"
 run_test_with_setup test_installed_fallback_location_loads_fragment "Installed fallback location loads the fragment"
 run_test_with_setup test_partial_location_reports_only_what_is_missing "Partial fragment set reports what is missing and exits 0"
 run_test_with_setup test_one_location_supplies_every_fragment "One location supplies every fragment"

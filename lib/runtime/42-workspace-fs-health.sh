@@ -691,10 +691,17 @@ detect_case_state() {
 # A missing fragment reports and exits 0: this script must never be why a
 # container fails to start. The env snapshot is left alone, so a broken image
 # does not also silently disable the hourly leg once fixed.
+#
+# (1) is offered only when its directory resolved: a failed cd would otherwise
+# leave "" + "/lib", and /lib is a real system directory.
 _fs_health_lib_dir=""
-for _fs_health_lib_candidate in \
-    "$(cd -- "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/lib" \
-    "/opt/container-runtime/lib"; do
+_fs_health_lib_candidates=()
+if _fs_health_script_dir=$(cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) &&
+    [ -n "$_fs_health_script_dir" ]; then
+    _fs_health_lib_candidates+=("$_fs_health_script_dir/lib")
+fi
+_fs_health_lib_candidates+=("/opt/container-runtime/lib")
+for _fs_health_lib_candidate in "${_fs_health_lib_candidates[@]}"; do
     _fs_health_lib_missing=""
     for _fs_health_fragment in workspace-fs-health-repo-tree.sh \
         workspace-fs-health-worktrees.sh workspace-fs-health-discovery.sh; do
@@ -718,7 +725,8 @@ source "$_fs_health_lib_dir/workspace-fs-health-repo-tree.sh"
 source "$_fs_health_lib_dir/workspace-fs-health-worktrees.sh"
 # shellcheck source=lib/runtime/lib/workspace-fs-health-discovery.sh
 source "$_fs_health_lib_dir/workspace-fs-health-discovery.sh"
-unset _fs_health_lib_dir _fs_health_lib_candidate _fs_health_lib_missing _fs_health_fragment
+unset _fs_health_lib_dir _fs_health_lib_candidate _fs_health_lib_candidates \
+    _fs_health_lib_missing _fs_health_fragment _fs_health_script_dir
 
 # ============================================================================
 # Run
