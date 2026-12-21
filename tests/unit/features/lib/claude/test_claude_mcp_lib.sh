@@ -399,10 +399,25 @@ test_list_unquotes_wrapped_entry() {
     _in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Single- and double-quoted names resolve via the registry"
 
+    # Only a MATCHING pair is dropped: a mismatched pair and a lone quote stay
+    # as typed, so the package-name check rejects them.
+    local out
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="'codegraph\", '" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mismatched pair and lone quote are not unquoted"
+    assert_contains "$out" "invalid package name: ''codegraph\"'" "Mismatched pair reaches the name check intact"
+    assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
+
     # shellcheck disable=SC2016
     _use_mutant 's/"\$(_mcp_unquote "\$(_mcp_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
-    _in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
+    assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
+
+    # A pattern that strips on the opening quote alone unquotes a mismatched pair.
+    _use_mutant "s/\\\\') s=/) s=/" || return
+    _in_lib MCPS="'codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD" "$(_adds)" "Mutant (pair not required to match) is caught"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
