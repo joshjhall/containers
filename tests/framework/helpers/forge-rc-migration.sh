@@ -522,16 +522,17 @@ test_v2_header_appended_comment_warned() {
     assert_not_contains "$output" $'\e' "An ESC from the rc never reaches the warning"
 }
 
-# #1928: a CRLF-terminated rc (edited on Windows) — the trailing \r is a
-# control char and must not reach the quote.
+# #1928: a CRLF-terminated rc (edited on Windows). The trailing \r is also
+# [[:space:]], so the trim alone would drop it; the CR mid-line can only be
+# removed by the control-char strip, so that one is what discriminates.
 test_crlf_header_warned() {
-    command printf 'before\r\n%s (v2, edited)\r\nafter\r\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
-    assert_equals "1" "$(command grep -c "^$FRC_HDR (v2, edited)"$'\r'"\$" "$TEST_HOME/.bashrc")" \
-        "Precondition: the leftover header is CRLF-terminated"
+    command printf 'before\r\n%s (v2,\r edited)\r\nafter\r\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
+    assert_equals "1" "$(command grep -c "^$FRC_HDR (v2,"$'\r'" edited)"$'\r'"\$" "$TEST_HOME/.bashrc")" \
+        "Precondition: the leftover header has a CR mid-line and is CRLF-terminated"
     local output
     output=$(_run_setup_authed) || true
     assert_contains "$output" "still has an older token block ('$FRC_HDR (v2, edited)' —" \
-        "A CRLF-terminated header is warned about, quoted without the \\r"
+        "A CRLF-terminated header is warned about, quoted with every CR stripped"
     assert_not_contains "$output" $'\r' "A carriage return from the rc never reaches the warning"
 }
 
@@ -573,6 +574,10 @@ test_lookalike_stem_not_warned() {
     output=$(_run_setup_authed) || true
     assert_file_contains "$TEST_HOME/.bashrc" "${FRC_HDR}S_NOTE" \
         "Precondition: the lookalike line is still in the rc"
+    # The v3 block is appended just before the leftover scan, so its presence
+    # proves the run got that far and the negative below is not vacuous.
+    assert_file_contains "$TEST_HOME/.bashrc" "$FRC_HDR (v3" \
+        "Precondition: setup reached the append (a lookalike is not a v3 header)"
     assert_not_contains "$output" "still has an older token block" \
         "A ${FRC_TOKEN_VAR}S lookalike is not warned about"
 }
