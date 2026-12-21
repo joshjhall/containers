@@ -217,6 +217,10 @@ test_runtime_mapping_emits_all_siblings() {
         "git-dir pinning sibling suite must be included (#922)"
     assert_contains "$out" "workspace-fs-health-refusal-report.sh" \
         "trust-gate refusal-report sibling suite must be included (#1934)"
+    assert_contains "$out" "workspace-fs-health-worktree-pointers.sh" \
+        "child-pointer sibling suite must be included (#1955)"
+    assert_contains "$out" "workspace-fs-health-project-root.sh" \
+        "PROJECT_ROOT validation sibling suite must be included (#1955)"
 
     # Every emitted path must be a real file — a stale glob would otherwise
     # feed a nonexistent path to the runner.
@@ -227,8 +231,8 @@ test_runtime_mapping_emits_all_siblings() {
         assert_file_exists "$path" "mapped test path must exist: $path"
     done <<<"$out"
 
-    assert_equals "11" "$count" \
-        "exactly the eleven known workspace-fs-health suites must be mapped"
+    assert_equals "13" "$count" \
+        "exactly the thirteen known workspace-fs-health suites must be mapped"
 }
 
 test_runtime_mapping_keeps_prefixed_suites() {
@@ -445,10 +449,12 @@ $TESTS_DIR/unit/runtime/workspace-fs-health-cron-entry.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-fragment.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-index-lock.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-pinning.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-project-root.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-refusal-report.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-scope.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-signing.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-submodules.sh
+$TESTS_DIR/unit/runtime/workspace-fs-health-worktree-pointers.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-worktrees.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health-xattr.sh
 $TESTS_DIR/unit/runtime/workspace-fs-health.sh" "$out" \

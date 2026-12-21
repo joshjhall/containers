@@ -16,6 +16,9 @@
 #   tests/unit/runtime/workspace-fs-health-index-lock.sh (stale index.lock diagnostic, #1086)
 #   tests/unit/runtime/workspace-fs-health-signing.sh    (signing override survives setup, #1794)
 #   tests/unit/runtime/workspace-fs-health-refusal-report.sh (trust-gate refusal reports, #1934)
+#   tests/unit/runtime/workspace-fs-health-pinning.sh    (git-dir pinning races, #922)
+#   tests/unit/runtime/workspace-fs-health-worktree-pointers.sh (child pointers, #922/#1921)
+#   tests/unit/runtime/workspace-fs-health-project-root.sh (PROJECT_ROOT validation, #922)
 #
 # Source it AFTER framework.sh + init_test_framework — setup() reads
 # TEST_SCRATCH_BASE, which init_test_framework establishes, and calls the
@@ -408,6 +411,99 @@ seed_outside_repo() {
     echo "outside" >"$OUTSIDE_REPO/f.txt"
     git -C "$OUTSIDE_REPO" add -A >/dev/null 2>&1
     git -C "$OUTSIDE_REPO" commit -qm "seed" >/dev/null 2>&1
+}
+
+# ============================================================================
+# Pinning fixtures (issue #922; moved here from the pinning suite in #1955)
+# ============================================================================
+
+# A committed repo at $1 — the shape every pinning fixture starts from.
+# Args: $1 = path
+make_committed_repo() {
+    make_repo "$1"
+    echo "content" >"$1/f.txt"
+    git -C "$1" add -A >/dev/null 2>&1
+    git -C "$1" commit -qm "seed" >/dev/null 2>&1
+}
+
+# A repo the swap redirects AT. Nothing in any test names it as a target, so a
+# core.ignorecase value appearing here is the redirected write, unambiguously.
+seed_victim() {
+    VICTIM_REPO="$TEST_TEMP_DIR/victim"
+    make_committed_repo "$VICTIM_REPO"
+}
+
+# A committed tracked symlink plus two linked worktrees x and y, each carrying it.
+seed_two_worktrees() {
+    command ln -s f.txt "$PROJECT_ROOT/AGENTS.md"
+    echo "content" >"$PROJECT_ROOT/f.txt"
+    git -C "$PROJECT_ROOT" add -A >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" commit -qm "seed link" >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/x" -b wt-x >/dev/null 2>&1
+    git -C "$PROJECT_ROOT" worktree add -q "$PROJECT_ROOT/.worktrees/y" -b wt-y >/dev/null 2>&1
+}
+
+# Install a git stub that runs an action ONCE, at the first git call whose argv
+# contains a trigger argument, then behaves exactly like the real git.
+#
+# The action runs BEFORE that call executes, so the call itself — and every one
+# after it — sees the swapped state. Pick the trigger to land after the gate
+# and before the first repair (`config`, which only check_ignorecase passes), or
+# inside the gate itself (`--absolute-git-dir`).
+#
+# The marker records the firing call's argv (space-joined, one line) so a test
+# can prove WHICH call fired the swap, not just that one did: see
+# assert_swap_fired_on. It is written before the action runs and the action's
+# exit status is ignored, so it proves the swap was attempted, not that it
+# landed — assert on the swapped state for that.
+#
+# A PATH-shadowed stub would be silently ignored: /etc/bash_env rebuilds PATH
+# inside the script's own bash (.claude/memory/bash-env-breaks-path-stubs.md).
+#
+# Args: $1 = trigger argument, $2 = file holding the action (a bash script)
+swap_git_stub() {
+    local trigger="$1" action="$2"
+    local stub="$TEST_TEMP_DIR/swap-git"
+    local marker="$TEST_TEMP_DIR/swap-git.fired"
+    local real_git
+    real_git=$(command -v git)
+
+    command cat >"$stub" <<SWAP_STUB_EOF
+#!/bin/bash
+if [ ! -e "$marker" ]; then
+    for _arg in "\$@"; do
+        if [ "\$_arg" = "$trigger" ]; then
+            printf '%s\n' "\$*" >"$marker"
+            bash "$action"
+            break
+        fi
+    done
+fi
+exec "$real_git" "\$@"
+SWAP_STUB_EOF
+    command chmod +x "$stub"
+    export FS_HEALTH_GIT="$stub"
+    SWAP_MARKER="$marker"
+}
+
+# Assert the swap fired, and fired on a PINNED call ending in exactly $1.
+#
+# Every pinned call goes through fs_git, which spells it
+# `-C <root> --git-dir=<pin> --work-tree=. <args>`; the tail after
+# `--work-tree=. ` must equal $1 in full. An unpinned call has no such prefix,
+# and a call with extra arguments has a longer tail, so either fails — e.g.
+# entry_is_gitlink_of_parent's `ls-files -s -- <name>`, which runs before the
+# gate and would land the swap in the wrong place.
+#
+# Args: $1 = expected argv tail (e.g. "ls-files -s"), $2 = what the swap targets
+assert_swap_fired_on() {
+    local expected="$1" what="$2" argv=""
+    assert_file_exists "$SWAP_MARKER" "The swap must have fired before $what"
+    argv=$(command cat "$SWAP_MARKER" 2>/dev/null) || true
+    assert_contains "$argv" " --git-dir=" \
+        "The swap must have fired on a pinned call (fs_git), not: $argv"
+    assert_equals "$expected" "${argv#* --work-tree=. }" \
+        "The swap must have fired on the pinned '$expected' call, not: $argv"
 }
 
 # Run one test between a fresh setup and its teardown.
