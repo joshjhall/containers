@@ -447,7 +447,7 @@ STUB
 # _writes_verdict, so an all-zero verdict from a job that never ran or never
 # reached the stubbed mv cannot pass for a clean one.
 _run_bg_writes() {
-    local pid state traps=set done=nopid mvhit=no
+    local pid state traps=set finished=nopid mvhit=no
     command rm -f "$TEST_TEMP_DIR/bg.pid" "$TEST_TEMP_DIR/traps" "$TEST_TEMP_DIR/mv-hit"
     command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" \
         PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
@@ -460,11 +460,11 @@ _run_bg_writes() {
         _ "$1" "$TEST_TEMP_DIR" </dev/null >/dev/null 2>"$TEST_TEMP_DIR/stderr" || true
     pid=$(command cat "$TEST_TEMP_DIR/bg.pid" 2>/dev/null || true)
     if [ -n "$pid" ]; then
-        done=timeout
+        finished="timeout"
         for _ in $(command seq 50); do
             state=$(command awk '{print $3}' "/proc/$pid/stat" 2>/dev/null) || state=""
             if [ -z "$state" ] || [ "$state" = Z ]; then
-                done=yes
+                finished="yes"
                 break
             fi
             command sleep 0.1
@@ -473,7 +473,7 @@ _run_bg_writes() {
     command rm -f "$TEST_TEMP_DIR/bin/mv"
     [ -e "$TEST_TEMP_DIR/mv-hit" ] && mvhit=yes
     [ -f "$TEST_TEMP_DIR/traps" ] && [ ! -s "$TEST_TEMP_DIR/traps" ] && traps=none
-    printf 'done=%s mvhit=%s traps=%s %s' "$done" "$mvhit" "$traps" "$(_writes_verdict)"
+    printf 'done=%s mvhit=%s traps=%s %s' "$finished" "$mvhit" "$traps" "$(_writes_verdict)"
 }
 
 # The mv stub: mark that the signal path ran, then TERM the background job
