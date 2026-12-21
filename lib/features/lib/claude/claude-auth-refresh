@@ -20,16 +20,19 @@
 #     is kept, so an op outage degrades to the boot-time key rather than to no
 #     key. Always exits 0: a refresh failure must never stop Claude starting.
 #   - Throttled (#2014) so a slow or locked op does not stall every start:
-#     a token file younger than CLAUDE_AUTH_REFRESH_MIN_AGE is used as-is, and
-#     a failed/empty op read writes a value-free 0600 stamp ("$TOKEN_FILE.backoff")
-#     that suppresses further attempts for CLAUDE_AUTH_REFRESH_BACKOFF seconds.
-#     A successful refresh removes the stamp. A timestamp in the future (clock
-#     skew) counts as stale, so neither skip can stick.
+#     a successful refresh writes a value-free 0600 marker ("$TOKEN_FILE.refreshed")
+#     and further starts within CLAUDE_AUTH_REFRESH_MIN_AGE seconds reuse the token,
+#     unless something rewrote the token file since (e.g. the shell-start capture
+#     of an inherited, possibly stale ANTHROPIC_AUTH_TOKEN). A failed/empty op
+#     read writes a value-free 0600 stamp ("$TOKEN_FILE.backoff") that suppresses
+#     further attempts for CLAUDE_AUTH_REFRESH_BACKOFF seconds; a successful
+#     refresh removes it. A timestamp in the future (clock skew) counts as
+#     stale, so neither skip can stick.
 #
 # Environment:
 #   ANTHROPIC_AUTH_TOKEN_FILE    token file (default /dev/shm/anthropic-auth-token)
 #   CLAUDE_AUTH_REFRESH_TIMEOUT  seconds to wait for `op read` (default 10)
-#   CLAUDE_AUTH_REFRESH_MIN_AGE  skip if the token file is younger (default 60; 0 = off)
+#   CLAUDE_AUTH_REFRESH_MIN_AGE  skip if the last refresh is younger (default 60; 0 = off)
 #   CLAUDE_AUTH_REFRESH_BACKOFF  skip this long after a failed read (default 300; 0 = off)
 #   CLAUDE_AUTH_REFRESH_VERBOSE  1 = print a one-line status to stderr
 
@@ -38,6 +41,7 @@ set -uo pipefail
 TOKEN_FILE="${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
 TIMEOUT_SECS="${CLAUDE_AUTH_REFRESH_TIMEOUT:-10}"
 STAMP_FILE="$TOKEN_FILE.backoff"
+MARK_FILE="$TOKEN_FILE.refreshed"
 
 _note() {
     [ "${CLAUDE_AUTH_REFRESH_VERBOSE:-0}" = "1" ] || return 0
@@ -66,6 +70,23 @@ _recent() {
     [ "$age" -ge 0 ] && [ "$age" -lt "$window" ]
 }
 
+# _owned_recent FILE WINDOW — _recent, but only for a regular file we own that
+# is not a symlink, so another user cannot plant one in a shared /dev/shm.
+_owned_recent() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && _recent "$1" "$2"
+}
+
+# _stamp FILE — write a value-free 0600 marker via mktemp + rename, so a
+# symlink planted at the predictable path is replaced, never followed. Best
+# effort: an unwritable dir just means no throttling.
+_stamp() {
+    local tmp
+    tmp=$(umask 077 && command mktemp "$(command dirname "$1")/.anthropic-auth-stamp.XXXXXX" 2>/dev/null) || return 0
+    { printf 'stamp\n' >"$tmp" && command chmod 600 "$tmp" &&
+        command mv -f "$tmp" "$1"; } 2>/dev/null || command rm -f "$tmp" 2>/dev/null
+    return 0
+}
+
 MIN_AGE=$(_num "${CLAUDE_AUTH_REFRESH_MIN_AGE:-}" 60)
 BACKOFF=$(_num "${CLAUDE_AUTH_REFRESH_BACKOFF:-}" 300)
 
@@ -83,15 +104,16 @@ if ! command -v op >/dev/null 2>&1; then
 fi
 
 # Both skips need a non-empty token to fall back on: with none, every start
-# would otherwise run keyless for the whole window. The stamp only counts when
-# it is a regular file we own, so another user cannot plant a fresh one in a
-# shared /dev/shm to pin a stale key.
-if [ -s "$TOKEN_FILE" ] && _recent "$TOKEN_FILE" "$MIN_AGE"; then
+# would otherwise run keyless for the whole window. The fresh-skip keys off the
+# refresh marker, not the token's own mtime: other writers (the shell-start
+# capture, claude-setup) may rewrite the token with an older key, and a token
+# newer than the marker means exactly that.
+if [ -s "$TOKEN_FILE" ] && [ ! "$TOKEN_FILE" -nt "$MARK_FILE" ] &&
+    _owned_recent "$MARK_FILE" "$MIN_AGE"; then
     _note "token refreshed under ${MIN_AGE}s ago; skipping"
     exit 0
 fi
-if [ -s "$TOKEN_FILE" ] && [ -f "$STAMP_FILE" ] && [ ! -L "$STAMP_FILE" ] &&
-    [ -O "$STAMP_FILE" ] && _recent "$STAMP_FILE" "$BACKOFF"; then
+if [ -s "$TOKEN_FILE" ] && _owned_recent "$STAMP_FILE" "$BACKOFF"; then
     _note "backing off after a recent failed refresh; keeping existing token"
     exit 0
 fi
@@ -103,16 +125,7 @@ else
 fi
 
 if [ -z "$value" ]; then
-    # Value-free stamp: its mtime is the whole signal. Written via mktemp +
-    # rename like the token, so a symlink planted at the predictable path in a
-    # shared /dev/shm is replaced, never followed. Best effort — an unwritable
-    # dir just means no back-off.
-    stamp_tmp=$(umask 077 && command mktemp "$(command dirname "$STAMP_FILE")/.anthropic-auth-backoff.XXXXXX" 2>/dev/null) &&
-        { printf 'refresh failed\n' >"$stamp_tmp" &&
-            command chmod 600 "$stamp_tmp" &&
-            command mv -f "$stamp_tmp" "$STAMP_FILE"; } 2>/dev/null ||
-        command rm -f "${stamp_tmp:-}" 2>/dev/null
-    stamp_tmp=""
+    _stamp "$STAMP_FILE"
     _note "op read failed or returned nothing; keeping existing token"
     exit 0
 fi
@@ -131,5 +144,6 @@ if ! { umask 077 && printf '%s' "$value" >"$tmp"; } ||
 fi
 unset value
 command rm -f "$STAMP_FILE" 2>/dev/null || true
+_stamp "$MARK_FILE"
 _note "token refreshed"
 exit 0

@@ -257,13 +257,23 @@ _op_calls() {
     fi
 }
 
+# _mark [AGE] - token file + refresh marker as a successful refresh leaves
+# them; AGE (a touch -d spec) backdates both together.
+_mark() {
+    printf 'refreshed-key-2014' >"$TEST_TEMP_DIR/token"
+    printf 'stamp\n' >"$TEST_TEMP_DIR/token.refreshed"
+    if [ -n "${1:-}" ]; then
+        command touch -d "$1" "$TEST_TEMP_DIR/token" "$TEST_TEMP_DIR/token.refreshed"
+    fi
+}
+
 test_refresh_skips_fresh_token() {
-    printf 'fresh-key-2014' >"$TEST_TEMP_DIR/token"
+    _mark
     _stub_op "new-key-2014" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
     assert_equals "0" "$REFRESH_RC" "refresh exits 0 on the fresh-skip"
-    assert_equals "0" "$(_op_calls)" "op not invoked for a token younger than MIN_AGE"
-    assert_equals "fresh-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+    assert_equals "0" "$(_op_calls)" "op not invoked within MIN_AGE of the last refresh"
+    assert_equals "refreshed-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
         "fresh token kept as-is"
     # Default MIN_AGE (unset -> 60) skips too.
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=
@@ -271,26 +281,64 @@ test_refresh_skips_fresh_token() {
 }
 
 test_refresh_runs_when_token_old() {
-    printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
-    command touch -d '-120 seconds' "$TEST_TEMP_DIR/token"
+    _mark '-120 seconds'
     _stub_op "new-key-2014" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
-    assert_equals "1" "$(_op_calls)" "op invoked once the token is older than MIN_AGE"
+    assert_equals "1" "$(_op_calls)" "op invoked once the last refresh is older than MIN_AGE"
     assert_equals "new-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
         "stale token replaced"
+    local mark="$TEST_TEMP_DIR/token.refreshed"
+    assert_equals "600" "$(command stat -c '%a' "$mark")" "success writes a mode-600 marker"
+    assert_not_contains "$(command cat "$mark")" "new-key-2014" "marker holds no token material"
     # A second start right after is now inside the fresh window.
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
     assert_equals "1" "$(_op_calls)" "second refresh inside the fresh window skips op"
 }
 
 test_refresh_runs_when_token_mtime_in_future() {
-    printf 'skewed-key-2014' >"$TEST_TEMP_DIR/token"
-    command touch -d '+1 hour' "$TEST_TEMP_DIR/token"
+    _mark '+1 hour'
     _stub_op "new-key-2014" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
     assert_equals "1" "$(_op_calls)" "a future mtime (clock skew) is stale, not fresh"
     assert_equals "new-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
         "skewed token replaced"
+}
+
+test_refresh_runs_when_token_rewritten_after_refresh() {
+    # The shell-start capture (or claude-setup) may rewrite the token with an
+    # older inherited key right after a refresh. The token's own fresh mtime
+    # must not count as a refresh, or that stale key would be used.
+    _mark '-10 seconds'
+    printf 'stale-inherited-key' >"$TEST_TEMP_DIR/token"
+    _stub_op "vault-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "a token rewritten after the refresh is re-resolved"
+    assert_equals "vault-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "stale rewritten key replaced by the vault key"
+}
+
+test_refresh_runs_without_marker() {
+    # A just-written token with no refresh marker (boot capture) is not fresh.
+    printf 'boot-key-2014' >"$TEST_TEMP_DIR/token"
+    _stub_op "vault-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "no marker means no fresh-skip"
+}
+
+test_refresh_ignores_symlinked_marker() {
+    printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
+    command touch -d '-10 seconds' "$TEST_TEMP_DIR/token"
+    printf 'x' >"$TEST_TEMP_DIR/decoy"
+    ln -s "$TEST_TEMP_DIR/decoy" "$TEST_TEMP_DIR/token.refreshed"
+    _stub_op "vault-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "a symlinked marker is ignored"
+    if [ -L "$TEST_TEMP_DIR/token.refreshed" ]; then
+        fail_test "marker path is still the planted symlink"
+    else
+        pass_test "marker path replaced by a regular file"
+    fi
+    assert_equals "x" "$(command cat "$TEST_TEMP_DIR/decoy")" "marker write does not follow the symlink"
 }
 
 test_refresh_backs_off_after_failure() {
@@ -348,7 +396,7 @@ test_refresh_stamp_replaces_planted_symlink() {
     else
         pass_test "stamp path replaced by a regular file"
     fi
-    assert_equals "" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name '.anthropic-auth-backoff.*')" \
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name '.anthropic-auth-stamp.*')" \
         "stamp temp file cleaned up"
 }
 
@@ -365,6 +413,7 @@ test_refresh_no_backoff_without_token() {
 test_refresh_no_skip_with_empty_token() {
     # A zero-byte token is no fallback: neither the fresh-skip nor a young
     # stamp may keep op from running.
+    _mark
     : >"$TEST_TEMP_DIR/token"
     printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
     _stub_op "first-key-2014" 0
@@ -397,7 +446,7 @@ test_refresh_ignores_symlinked_stamp() {
 }
 
 test_refresh_invalid_tunables_use_defaults() {
-    printf 'fresh-key-2014' >"$TEST_TEMP_DIR/token"
+    _mark
     _stub_op "new-key-2014" 0
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=abc
     assert_equals "0" "$(_op_calls)" "non-numeric MIN_AGE falls back to the 60s default"
@@ -405,7 +454,7 @@ test_refresh_invalid_tunables_use_defaults() {
     assert_equals "0" "$(_op_calls)" "negative MIN_AGE falls back to the 60s default"
     assert_equals "0" "$REFRESH_RC" "invalid tunables still exit 0"
     # Same fallback for BACKOFF: a young stamp still holds under the 300s default.
-    command touch -d '-120 seconds' "$TEST_TEMP_DIR/token"
+    _mark '-120 seconds'
     printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_BACKOFF=abc
     assert_equals "0" "$(_op_calls)" "non-numeric BACKOFF falls back to the 300s default"
@@ -769,9 +818,12 @@ run_test test_refresh_keeps_token_in_unwritable_dir "refresh keeps the token whe
 run_test test_refresh_without_timeout_binary "refresh works via the no-timeout fallback"
 run_test test_refresh_without_timeout_keeps_token_on_failure "no-timeout fallback keeps the token on op failure"
 run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
-run_test test_refresh_skips_fresh_token "refresh skips op when the token file is younger than MIN_AGE"
-run_test test_refresh_runs_when_token_old "refresh runs once the token is older than MIN_AGE"
-run_test test_refresh_runs_when_token_mtime_in_future "refresh treats a future token mtime as stale"
+run_test test_refresh_skips_fresh_token "refresh skips op within MIN_AGE of the last refresh"
+run_test test_refresh_runs_when_token_old "refresh runs once the last refresh is older than MIN_AGE"
+run_test test_refresh_runs_when_token_mtime_in_future "refresh treats a future marker mtime as stale"
+run_test test_refresh_runs_when_token_rewritten_after_refresh "a token rewritten after the refresh is re-resolved"
+run_test test_refresh_runs_without_marker "a token with no refresh marker is not fresh"
+run_test test_refresh_ignores_symlinked_marker "a symlinked refresh marker is ignored and replaced"
 run_test test_refresh_backs_off_after_failure "refresh backs off after a failed op read, then retries"
 run_test test_refresh_backoff_tunable "CLAUDE_AUTH_REFRESH_BACKOFF tunes and disables the back-off"
 run_test test_refresh_stamp_replaces_planted_symlink "back-off stamp replaces a planted symlink instead of following it"
