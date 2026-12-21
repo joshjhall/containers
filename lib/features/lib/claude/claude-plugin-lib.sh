@@ -659,10 +659,8 @@ librarian_install_plugins() {
         return 0
     fi
 
-    IFS=',' read -ra plugin_list <<<"$plugins"
+    mapfile -t plugin_list < <(_split_list "$plugins")
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(_trim "$plugin")
-        [ -z "$plugin" ] && continue
         # Deny-list (#789). Checked here too because this loop has its own
         # inline install path and never calls install_plugin — without it
         # the kill-switch would be inert for the librarian plugins, which
@@ -806,10 +804,8 @@ librarian_verify_plugins() {
     plugins=$(librarian_resolve_plugins 2>/dev/null)
     [ -z "$plugins" ] && return 0
 
-    IFS=',' read -ra plugin_list <<<"$plugins"
+    mapfile -t plugin_list < <(_split_list "$plugins")
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(_trim "$plugin")
-        [ -z "$plugin" ] && continue
         # A denied plugin is absent on purpose — verifying it would report a
         # failure for the operator's own kill-switch.
         _plugin_is_denied "$plugin" && continue

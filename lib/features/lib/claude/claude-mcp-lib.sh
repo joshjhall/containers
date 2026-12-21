@@ -5,9 +5,9 @@
 # directly. Callers provide MCP_REGISTRY (path to mcp-registry.sh) and, for
 # credentialed registry entries, the mcp_registry_* functions it defines.
 
-# _trim comes from claude-trim-lib.sh beside this file, shared with
-# claude-plugin-lib.sh (#2008). Sourced here too because this lib is sourced on
-# its own by tests; CLAUDE_TRIM_LIB overrides the path. Unlike
+# _trim, _unquote and _unquote_list come from claude-trim-lib.sh beside this
+# file, shared with claude-plugin-lib.sh (#2008). Sourced here too because this
+# lib is sourced on its own by tests; CLAUDE_TRIM_LIB overrides the path. Unlike
 # `echo "$x" | xargs`, _trim does not interpret quotes or backslashes, so a
 # header value like `say "hi"` or `a\b` survives.
 case "${BASH_SOURCE[0]}" in
@@ -98,39 +98,6 @@ add_mcp_server() {
     fi
 }
 
-# Strip one pair of matching outer quotes ('x' or "x") from an entry. The old
-# xargs trim did this as a side effect, and an env file passed through
-# `docker run --env-file` keeps quotes literally, so `'github'` must still
-# resolve. Only a matching pair at both ends is removed; inner quotes stay.
-_mcp_unquote() {
-    local s="$1"
-    if [ "${#s}" -ge 2 ]; then
-        case "$s" in
-            \'*\') s="${s:1:${#s}-2}" ;;
-            \"*\") s="${s:1:${#s}-2}" ;;
-        esac
-    fi
-    command printf '%s' "$s"
-}
-
-# Strip one pair of quotes wrapping a whole list value, then trim. An env file
-# usually quotes the full value (`CLAUDE_MCPS="github,codegraph"`), and
-# `docker run --env-file` keeps those quotes, so they must go before the comma
-# split or each half keeps a lone quote (#2010). When the same quote char also
-# appears inside, the value is per-entry quoting (`'a','b'`), not one wrapped
-# list, so it is left for the per-entry _mcp_unquote. A value with no wrapping
-# pair is returned untouched.
-_mcp_unquote_list() {
-    local s inner
-    s=$(_trim "$1")
-    inner=$(_mcp_unquote "$s")
-    if [ "$inner" != "$s" ] && [[ "$inner" != *"${s:0:1}"* ]]; then
-        _trim "$inner"
-    else
-        command printf '%s' "$1"
-    fi
-}
-
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -171,7 +138,7 @@ inject_mcp_headers() {
         # Values are sent literally (#2007), so `Authorization: "Bearer x"`
         # puts the quotes on the wire. Warn but keep the value as given; it is
         # not echoed because it may be a secret.
-        if [ "$(_mcp_unquote "$header_value")" != "$header_value" ]; then
+        if [ "$(_unquote "$header_value")" != "$header_value" ]; then
             echo "    ⚠ Header $header_key for $server_name is wrapped in quotes; they are sent literally"
         fi
 
@@ -319,7 +286,7 @@ configure_mcp_from_json_object() {
 # ============================================================================
 configure_mcp_list() {
     local mcp_list
-    mcp_list=$(_mcp_unquote_list "$1")
+    mcp_list=$(_unquote_list "$1")
     local label="$2"
 
     [ -z "$mcp_list" ] && return 0
@@ -363,7 +330,7 @@ configure_mcp_list() {
     for mcp_entry in "${MCP_ITEMS[@]}"; do
         # Trim and drop one pair of wrapping quotes, without xargs: header
         # values after `|` must keep their inner quotes/backslashes (#1996)
-        mcp_entry=$(_trim "$(_mcp_unquote "$(_trim "$mcp_entry")")")
+        mcp_entry=$(_trim "$(_unquote "$(_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers

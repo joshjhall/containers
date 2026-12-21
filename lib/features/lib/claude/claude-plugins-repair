@@ -152,10 +152,8 @@ run_check() {
         return
     fi
 
-    IFS=',' read -ra plugin_list <<<"$plugins"
+    mapfile -t plugin_list < <(_split_list "$plugins")
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(_trim "$plugin")
-        [ -z "$plugin" ] && continue
         if _plugin_is_denied "$plugin"; then
             _log_denied_plugin "$plugin"
             continue

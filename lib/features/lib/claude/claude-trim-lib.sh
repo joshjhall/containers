@@ -1,7 +1,8 @@
 #!/bin/bash
-# claude-trim-lib.sh - the one whitespace trim shared by the claude libs (#2008)
+# claude-trim-lib.sh - the one trim / unquote / list split shared by the claude
+#                      libs and scripts (#2008)
 #
-# SOURCED, never executed; defines a single function and nothing else. Sourced
+# SOURCED, never executed; defines functions and nothing else. Sourced
 # by claude-plugin-lib.sh and claude-mcp-lib.sh from their own directory (both
 # are sourced standalone — claude-plugins-repair loads only the plugin lib, and
 # the tests load each lib on its own), so neither can borrow the other's copy.
@@ -24,4 +25,51 @@ _trim() {
     s="${s#"${s%%[![:space:]]*}"}"
     s="${s%"${s##*[![:space:]]}"}"
     command printf '%s' "$s"
+}
+
+# Strip one pair of matching outer quotes ('x' or "x") from a value. The old
+# xargs trim did this as a side effect, and an env file passed through
+# `docker run --env-file` keeps quotes literally, so `'github'` must still
+# resolve. Only a matching pair at both ends is removed; inner quotes stay.
+_unquote() {
+    local s="$1"
+    if [ "${#s}" -ge 2 ]; then
+        case "$s" in
+            \'*\') s="${s:1:${#s}-2}" ;;
+            \"*\") s="${s:1:${#s}-2}" ;;
+        esac
+    fi
+    command printf '%s' "$s"
+}
+
+# Strip one pair of quotes wrapping a whole list value, then trim. An env file
+# usually quotes the full value (`CLAUDE_MCPS="github,codegraph"`), and
+# `docker run --env-file` keeps those quotes, so they must go before the comma
+# split or each half keeps a lone quote (#2010). When the same quote char also
+# appears inside, the value is per-entry quoting (`'a','b'`), not one wrapped
+# list, so it is left for the per-entry _unquote. A value with no wrapping
+# pair is returned untouched.
+_unquote_list() {
+    local s inner
+    s=$(_trim "$1")
+    inner=$(_unquote "$s")
+    if [ "$inner" != "$s" ] && [[ "$inner" != *"${s:0:1}"* ]]; then
+        _trim "$inner"
+    else
+        command printf '%s' "$1"
+    fi
+}
+
+# Split a comma-separated list of names into clean entries, one per line: each
+# is trimmed and loses one pair of wrapping quotes; empty entries are dropped.
+#
+# Usage: mapfile -t items < <(_split_list "$list")
+_split_list() {
+    local -a items
+    local item
+    IFS=',' read -ra items <<<"$(_unquote_list "$1")"
+    for item in "${items[@]}"; do
+        item=$(_trim "$(_unquote "$(_trim "$item")")")
+        [ -z "$item" ] || command printf '%s\n' "$item"
+    done
 }

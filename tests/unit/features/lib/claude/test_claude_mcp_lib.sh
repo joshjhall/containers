@@ -71,15 +71,21 @@ _cfg() {
     command jq -r "$@" "$TEST_TEMP_DIR/home/.claude.json"
 }
 
-# Point _in_lib at a sed mutant of a mktemp copy of the lib and wipe the
-# previous run's calls/config. Returns 1 (after failing the test) when sed
-# errors, the expression changes nothing, or the mutant no longer parses, so a
-# stale or malformed mutation can't pass vacuously (a lib that fails to source
-# would satisfy every assert_not_equals below for the wrong reason).
+# Point _in_lib at a sed mutant of a scratch copy of the lib and wipe the
+# previous run's calls/config. $2 = trim mutates claude-trim-lib.sh, which the
+# lib sources from its own directory (#2008), instead of the lib itself.
+# Returns 1 (after failing the test) when sed errors, the expression changes
+# nothing, or the mutant no longer parses, so a stale or malformed mutation
+# can't pass vacuously (a lib that fails to source would satisfy every
+# assert_not_equals below for the wrong reason).
 _use_mutant() {
-    local m
-    m=$(command mktemp "$TEST_TEMP_DIR/mutant.XXXXXX")
-    if ! command sed -e "$1" "$MCP_LIB" >"$m" || command cmp -s "$MCP_LIB" "$m"; then
+    local trim_src="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
+    local lib="$TEST_TEMP_DIR/mutant-lib.sh" trim="$TEST_TEMP_DIR/claude-trim-lib.sh"
+    local src="$MCP_LIB" m="$lib"
+    [ "${2:-}" = "trim" ] && src="$trim_src" m="$trim"
+    command cp "$MCP_LIB" "$lib"
+    command cp "$trim_src" "$trim"
+    if ! command sed -e "$1" "$src" >"$m" || command cmp -s "$src" "$m"; then
         assert_equals "" "mutation did not apply: $1" "mutation applies"
         return 1
     fi
@@ -87,10 +93,7 @@ _use_mutant() {
         assert_equals "" "mutant does not parse: $1" "mutant is valid bash"
         return 1
     fi
-    # The lib sources claude-trim-lib.sh from its own directory (#2008), so the
-    # scratch copy needs the real one beside it.
-    command cp "$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh" "$TEST_TEMP_DIR/"
-    LIB_UNDER_TEST="$m"
+    LIB_UNDER_TEST="$lib"
     : >"$TEST_TEMP_DIR/claude.calls"
     command rm -f "$TEST_TEMP_DIR/home/.claude.json"
 }
@@ -258,7 +261,7 @@ test_inject_headers_warns_on_quote_wrapped_value() {
     assert_not_contains "$out" "tok3n" "Warning does not echo a single-quoted value"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/if \[ "\$(_mcp_unquote "\$header_value")" != "\$header_value" \]; then/if false; then/' || return
+    _use_mutant 's/if \[ "\$(_unquote "\$header_value")" != "\$header_value" \]; then/if false; then/' || return
     out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
     assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant ran and wrote the headers"
     assert_equals "" "$out" "Mutant (warning removed) is caught"
@@ -583,13 +586,13 @@ test_list_unquotes_wrapped_entry() {
     assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/"\$(_mcp_unquote "\$(_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
+    _use_mutant 's/"\$(_unquote "\$(_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
     out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
     assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
 
     # A pattern that strips on the opening quote alone unquotes a mismatched pair.
-    _use_mutant "s/\\\\') s=/) s=/" || return
+    _use_mutant "s/\\\\') s=/) s=/" trim || return
     _in_lib MCPS="'codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD" "$(_adds)" "Mutant (pair not required to match) is caught"
 }
@@ -640,7 +643,7 @@ test_list_unquotes_whole_list() {
     assert_contains "$out" "invalid package name: '\"codegraph'" "Mismatched outer quotes reach the name check intact"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (whole-list quotes kept): no entry resolves"
     assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and rejected the half-quoted entry"
@@ -650,14 +653,14 @@ test_list_unquotes_whole_list() {
     # Without the inner-quote guard, `'a','b'` loses its outer pair and both
     # halves are left with a lone quote.
     # shellcheck disable=SC2016
-    _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' || return
+    _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' trim || return
     out=$(_in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no inner-quote guard): per-entry quoting breaks"
     assert_contains "$out" "invalid package name: 'codegraph''" "Mutant ran and stripped the per-entry pair"
 
     # A guard that refuses on ANY inner quote breaks the other-kind case.
     # shellcheck disable=SC2016
-    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' || return
+    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' trim || return
     out=$(_in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (guard matches either quote kind) is caught"
     assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and left the outer pair"
@@ -674,7 +677,7 @@ test_list_single_quoted_json_array() {
 
     local out
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
     assert_contains "$out" "invalid package name: ''[{\"name\":\"s\"'" "Mutant ran and comma-split the JSON as CSV"

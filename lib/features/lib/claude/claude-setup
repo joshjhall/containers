@@ -588,10 +588,9 @@ elif is_claude_authenticated; then
 
     echo "Core plugins:"
     if [ -n "$PLUGIN_LIST" ]; then
-        IFS=',' read -ra CORE_PLUGINS <<<"$PLUGIN_LIST"
+        mapfile -t CORE_PLUGINS < <(_split_list "$PLUGIN_LIST")
         for plugin in "${CORE_PLUGINS[@]}"; do
-            plugin=$(_trim "$plugin")
-            [ -n "$plugin" ] && { install_plugin "$plugin" || true; }
+            install_plugin "$plugin" || true
         done
     else
         echo "    (none — CLAUDE_PLUGINS=none)"
@@ -622,10 +621,9 @@ elif is_claude_authenticated; then
     if [ -n "$EXTRA_PLUGINS_TO_INSTALL" ]; then
         echo ""
         echo "Extra plugins (CLAUDE_EXTRA_PLUGINS):"
-        IFS=',' read -ra EXTRA_PLUGINS <<<"$EXTRA_PLUGINS_TO_INSTALL"
+        mapfile -t EXTRA_PLUGINS < <(_split_list "$EXTRA_PLUGINS_TO_INSTALL")
         for plugin in "${EXTRA_PLUGINS[@]}"; do
-            plugin=$(_trim "$plugin")
-            [ -n "$plugin" ] && { install_plugin "$plugin" || true; }
+            install_plugin "$plugin" || true
         done
     fi
 
@@ -690,12 +688,9 @@ if [ "$RESOLVED_FROM" = "file" ]; then
 else
     MCP_LIST="$MCP_RESULT"
     if [ -n "$MCP_LIST" ]; then
-        IFS=',' read -ra DEFAULT_MCP_ITEMS <<<"$MCP_LIST"
+        mapfile -t DEFAULT_MCP_ITEMS < <(_split_list "$MCP_LIST")
         for mcp_item in "${DEFAULT_MCP_ITEMS[@]}"; do
-            # Same entry parsing as configure_mcp_list: trim + one pair of
-            # wrapping quotes, never xargs (#2008).
-            mcp_item=$(_trim "$(_mcp_unquote "$(_trim "$mcp_item")")")
-            [ -n "$mcp_item" ] && _install_default_mcp "$mcp_item"
+            _install_default_mcp "$mcp_item"
         done
     else
         echo "    (none — CLAUDE_MCPS=none)"
