@@ -682,7 +682,9 @@ test_op_cli_bashrc_fixtures_map_to_every_sourcing_suite() {
         return 0
     fi
 
-    out=$(map_to_test "tests/lib/op-cli-bashrc-fixtures.sh" | command sort)
+    # LC_ALL=C: the literal below is byte order ("-" before "."); a UTF-8
+    # collation would sort op-cli.sh first and fail a correct mapping.
+    out=$(map_to_test "tests/lib/op-cli-bashrc-fixtures.sh" | LC_ALL=C command sort)
     assert_equals "$TESTS_DIR/unit/features/lib/bashrc/op-cli-signals.sh
 $TESTS_DIR/unit/features/lib/bashrc/op-cli-writes.sh
 $TESTS_DIR/unit/features/lib/bashrc/op-cli.sh
