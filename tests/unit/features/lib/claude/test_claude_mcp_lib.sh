@@ -62,9 +62,10 @@ _adds() {
 }
 
 # jq query against the scratch ~/.claude.json ("" when it does not exist).
+# Leading jq flags (e.g. -c, -cS) may precede the filter.
 _cfg() {
     [ -f "$TEST_TEMP_DIR/home/.claude.json" ] || return 0
-    command jq -r "$1" "$TEST_TEMP_DIR/home/.claude.json"
+    command jq -r "$@" "$TEST_TEMP_DIR/home/.claude.json"
 }
 
 # Point _in_lib at a sed mutant of a mktemp copy of the lib and wipe the
@@ -90,6 +91,14 @@ _use_mutant() {
 
 _config() {
     command cat "$TEST_TEMP_DIR/home/.claude.json"
+}
+
+# A mutant assertion on a _cfg value passes vacuously when the mutant run never
+# reached `mcp add` (no ~/.claude.json, so _cfg prints ""). Pin that it did, so
+# the not-equals proves the mutated line changed the config, not that the run
+# died earlier (#1996). $1 is the server name as it appears in the add argv.
+_assert_mutant_added() {
+    assert_contains "$(_adds)" " $1 " "Mutant run still reached mcp add for $1"
 }
 
 # The header must be the literal ${ANTHROPIC_AUTH_TOKEN} reference: Claude Code
@@ -124,6 +133,105 @@ test_inject_headers_parses_pipe_list() {
 test_inject_headers_empty_is_noop() {
     _in_lib -- 'inject_mcp_headers srv ""' >/dev/null
     assert_file_not_exists "$TEST_TEMP_DIR/home/.claude.json" "Empty header string creates no config"
+}
+
+# A segment without a colon is skipped (with a warning that does not echo it,
+# since it may be a mistyped `Authorization Bearer <token>`); the good segment
+# after it is still written. Without the guard both `%%:*` and `#*:` return the
+# whole segment, writing `"NoColon": "NoColon"`.
+test_inject_headers_skips_segment_without_colon() {
+    local out
+    out=$(_in_lib -- 'inject_mcp_headers srv "NoColon | X-A: b"')
+    assert_equals '{"X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" "No-colon segment skipped, X-A written"
+    assert_contains "$out" "Skipping malformed header for srv (no colon)" "Skip is reported"
+    assert_not_contains "$out" "NoColon" "Malformed segment is not echoed to the log"
+
+    # shellcheck disable=SC2016  # sed expression, not a shell expansion
+    _use_mutant 's/if \[\[ "\$header_pair" != \*:\* \]\]; then/if false; then/' || return
+    _in_lib -- 'inject_mcp_headers srv "NoColon | X-A: b"' >/dev/null
+    assert_equals '{"NoColon":"NoColon","X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" \
+        "Mutant (no colon guard) is caught"
+}
+
+test_inject_headers_skips_empty_key() {
+    _in_lib -- 'inject_mcp_headers srv " : v | X-A: b"' >/dev/null
+    assert_equals '{"X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" "Empty-key segment skipped, X-A written"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/\[ -z "\$header_key" \] && continue/:/' || return
+    _in_lib -- 'inject_mcp_headers srv " : v | X-A: b"' >/dev/null
+    assert_equals '{"":"v","X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (empty key kept) is caught"
+}
+
+# An empty value is legal HTTP and is written as "" rather than dropped.
+test_inject_headers_keeps_empty_value() {
+    _in_lib -- 'inject_mcp_headers srv "X-E: | X-A: b"' >/dev/null
+    assert_equals '{"X-E":"","X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" "Empty value written as \"\""
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/\[ -z "\$header_key" \] && continue/& ; [ -z "$header_value" ] \&\& continue/' || return
+    _in_lib -- 'inject_mcp_headers srv "X-E: | X-A: b"' >/dev/null
+    assert_equals '{"X-A":"b"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (empty value dropped) is caught"
+}
+
+# Injection merges: other servers, other fields of this server, and its
+# existing headers all survive; a repeated key is overwritten in place.
+test_inject_headers_merges_into_existing() {
+    local seed='{"k":1,"mcpServers":{"other":{"type":"stdio"},"srv":{"type":"http","url":"https://h/","headers":{"X-Old":"keep","X-Dup":"old"}}}}'
+    local want='{"k":1,"mcpServers":{"other":{"type":"stdio"},"srv":{"headers":{"X-Dup":"new","X-New":"n","X-Old":"keep"},"type":"http","url":"https://h/"}}}'
+    printf '%s\n' "$seed" >"$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib -- 'inject_mcp_headers srv "X-New: n | X-Dup: new"' >/dev/null
+    assert_equals "$want" "$(_cfg -cS '.')" "Headers merged; existing config preserved"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/\.headers\[\$key\] = \$val/.headers = {($key): $val}/' || return
+    printf '%s\n' "$seed" >"$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib -- 'inject_mcp_headers srv "X-New: n | X-Dup: new"' >/dev/null
+    assert_equals '{"X-Dup":"new"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (headers replaced, not merged) is caught"
+}
+
+# Quotes, backslashes and internal runs of spaces reach jq byte-for-byte; only
+# the outer whitespace is trimmed. The old `echo | xargs` trim stripped quotes,
+# ate backslashes, collapsed spaces, and blanked a value with an apostrophe.
+test_inject_headers_preserves_quotes_and_backslashes() {
+    local hdrs='X-Q: say "hi" | X-B: a\b\\c | X-S: it'"'"'s | X-W:   a   b   '
+    local want='{"X-Q":"say \"hi\"","X-B":"a\\b\\\\c","X-S":"it'"'"'s","X-W":"a   b"}'
+    local out
+    out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Values round-trip through jq unchanged"
+    assert_equals "" "$out" "No warnings or xargs errors"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/header_value=\$(_mcp_trim "\$header_value")/header_value=$(echo "$header_value" | xargs)/' || return
+    _in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' >/dev/null 2>&1
+    assert_not_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (xargs trim) is caught"
+    assert_equals "say hi" "$(_cfg -r '.mcpServers.srv.headers["X-Q"]')" "Mutant ran and mangled the quoted value"
+}
+
+# Empty segments from a trailing or doubled pipe are skipped silently (not
+# reported as "no colon"), and tabs trim like spaces.
+test_inject_headers_blank_segments_and_tabs() {
+    local out
+    out=$(_in_lib HDRS=$'X-A: b ||  | \tX-T:\tv\t | ' -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_equals '{"X-A":"b","X-T":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Blank segments skipped, tabs trimmed"
+    assert_equals "" "$out" "Blank segments produce no warning"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/^        \[ -z "\$header_pair" \] && continue$/        :/' || return
+    out=$(_in_lib HDRS=$'X-A: b ||  | \tX-T:\tv\t | ' -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
+    assert_contains "$out" "(no colon)" "Mutant (blank-segment skip removed) is caught"
+}
+
+# Whitespace between a key and its colon is trimmed off the key: `X-K : v` must
+# not write the header name "X-K ", which is not a valid HTTP field name.
+test_inject_headers_trims_key_before_colon() {
+    _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
+    assert_equals '{"X-K":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Key trimmed before the colon"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/header_key=\$(_mcp_trim "\$header_key")/:/' || return
+    _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
+    assert_equals '{"X-K \t":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (no key trim) is caught"
 }
 
 # Opt-out must return before scanning /workspace or adding any forge MCP.
@@ -196,16 +304,21 @@ test_list_http_entry_headers_and_auto_auth() {
     # shellcheck disable=SC2016
     _use_mutant 's#\[\[ "\$http_url" != \*/ \]\] && http_url="\${http_url}/"#:#' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
-    assert_not_equals "$want" "$(_adds)" "Mutant (no trailing slash) is caught"
+    assert_equals "mcp add -s user -t http api https://h.example/mcp" "$(_adds)" "Mutant (no trailing slash) is caught"
 
     # shellcheck disable=SC2016
     _use_mutant 's/inject_mcp_headers "\$http_name" "\$http_headers_str"/:/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
     assert_not_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Mutant (no header injection) is caught"
 
     # shellcheck disable=SC2016
     _use_mutant 's/inject_mcp_auth_header "\$http_name"/:/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    # Positive anchor: the run got past header injection, so a missing
+    # Authorization is the skipped auth line, not an early exit.
+    assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Mutant run still injected X-Key"
     # shellcheck disable=SC2016
     assert_not_equals 'Bearer ${ANTHROPIC_AUTH_TOKEN}' "$(_cfg '.mcpServers.api.headers.Authorization')" \
         "Mutant (no auto-auth) is caught"
@@ -222,6 +335,7 @@ test_list_http_explicit_auth_skips_auto_auth() {
 
     _use_mutant 's/has_explicit_auth=true/has_explicit_auth=false/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
     assert_not_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" \
         "Mutant (explicit auth ignored) is caught"
 }
@@ -241,6 +355,101 @@ test_list_http_invalid_name_rejected() {
     _use_mutant 's/if \[\[ ! "\$http_name" =~ .*$/if false; then/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$bad" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_not_equals "" "$(_adds)" "Mutant (no name validation) is caught"
+}
+
+# The CSV path trims each entry before splitting out its headers, so that trim
+# must not interpret quotes either: xargs stripped them, ate backslashes, and
+# on an apostrophe failed outright and dropped the whole server (#1996).
+test_list_http_headers_keep_quotes() {
+    local entry='api=https://h.example/mcp|X-Q: say "hi"|X-B: a\b|X-S: it'"'"'s'
+    local want='{"X-Q":"say \"hi\"","X-B":"a\\b","X-S":"it'"'"'s"}'
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
+    assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "Entry with quoted header values added"
+    assert_equals "$want" "$(_cfg -c '.mcpServers.api.headers')" "Header values keep quotes and backslashes"
+
+    # The mutant entry has no apostrophe, so xargs succeeds and the add happens.
+    # shellcheck disable=SC2016
+    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY='api=https://h.example/mcp|X-Q: say "hi"' -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
+    _assert_mutant_added api
+    assert_equals "say hi" "$(_cfg -r '.mcpServers.api.headers["X-Q"]')" "Mutant (xargs entry trim) is caught"
+}
+
+# Spaces and tabs around comma-separated entries are trimmed before the
+# name/URL split, so neither leaks into the server name.
+test_list_trims_entry_whitespace() {
+    local want="mcp add -s user -t http a https://a.example/;mcp add -s user -t http b https://b.example/"
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
+        'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$want" "$(_adds)" "Entries trimmed of surrounding spaces and tabs"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/:/' || return
+    local out
+    out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
+        'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
+    assert_contains "$out" "Skipping HTTP MCP with invalid name: '  a'" "Mutant ran and rejected the untrimmed name"
+}
+
+# One pair of quotes wrapping a whole entry is dropped (env files passed through
+# `docker run --env-file` keep them literally); xargs used to do this.
+test_list_unquotes_wrapped_entry() {
+    _in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Single- and double-quoted names resolve via the registry"
+
+    # Only a MATCHING pair is dropped: a mismatched pair and a lone quote stay
+    # as typed, so the package-name check rejects them.
+    local out
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="'codegraph\", '" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mismatched pair and lone quote are not unquoted"
+    assert_contains "$out" "invalid package name: ''codegraph\"'" "Mismatched pair reaches the name check intact"
+    assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/"\$(_mcp_unquote "\$(_mcp_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
+    out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
+    assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
+
+    # A pattern that strips on the opening quote alone unquotes a mismatched pair.
+    _use_mutant "s/\\\\') s=/) s=/" || return
+    _in_lib MCPS="'codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD" "$(_adds)" "Mutant (pair not required to match) is caught"
+}
+
+# `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
+# normalization, or it would become `url /`.
+test_list_http_url_trimmed_before_pipe() {
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
+    assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "URL trimmed before the pipe"
+    assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Header after a spaced pipe injected"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/http_url=\$(_mcp_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
+    assert_equals "mcp add -s user -t http api https://h.example/mcp /" "$(_adds)" "Mutant (URL untrimmed) is caught"
+}
+
+# Keys are trimmed, so `| authorization : x` writes a real authorization
+# header; explicit-auth detection must see it too, or auto-auth would add a
+# second Authorization carrying the Anthropic token.
+test_list_http_spaced_explicit_auth_skips_auto_auth() {
+    local entry='api=https://h.example/mcp| authorization : Bearer mine'
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    assert_equals "Bearer mine" "$(_cfg '.mcpServers.api.headers.authorization')" "Spaced explicit header kept"
+    assert_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "No auto-auth header added"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/\[\[:space:]]\*Authorization\[\[:space:]]\*:/Authorization:/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    assert_equals "Bearer mine" "$(_cfg '.mcpServers.api.headers.authorization')" "Mutant run still injected the explicit header"
+    # shellcheck disable=SC2016  # literal reference is the expected value
+    assert_equals 'Bearer ${ANTHROPIC_AUTH_TOKEN}' "$(_cfg '.mcpServers.api.headers.Authorization')" \
+        "Mutant (spaced explicit auth missed) is caught"
 }
 
 # Only https:// anywhere, or http:// to a loopback/docker-host name.
@@ -299,10 +508,12 @@ test_list_json_objects() {
     # shellcheck disable=SC2016
     _use_mutant 's/configure_mcp_from_json_object "\$item_json"/:/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$json" -- 'configure_mcp_list "$MCPS" T' >/dev/null
-    assert_not_equals "$want" "$(_adds)" "Mutant (objects not routed) is caught"
+    assert_equals "mcp add -s user -t stdio widget-server -- npx -y @acme/widget-server" "$(_adds)" \
+        "Mutant (objects not routed) is caught"
 
     _use_mutant "s/'.headers \/\/ empty'/'.nohdr \/\/ empty'/" || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS="$json" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    _assert_mutant_added j
     assert_not_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "Mutant (object headers dropped) is caught"
 }
 
@@ -350,6 +561,7 @@ test_list_http_auto_auth_opt_out() {
     _use_mutant '/has_explicit_auth" = "false" \] &&$/{n;s/\[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&/true \&\&/}' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false -- \
         'configure_mcp_list "api=https://h.example/mcp" T' >/dev/null
+    _assert_mutant_added api
     assert_not_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Mutant (opt-out ignored) is caught"
 }
 
@@ -371,11 +583,14 @@ test_json_object_auto_auth() {
     # shellcheck disable=SC2016
     _use_mutant 's/if \[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&$/if false \&\&/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$bare" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    _assert_mutant_added j
     assert_not_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (no-headers branch) is caught"
 
     # shellcheck disable=SC2016
     _use_mutant 's/if \[ "\$has_auth" = "false" \] &&/if false \&\&/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$hdrs" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    _assert_mutant_added j
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "Mutant run still injected X-Team"
     assert_not_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (headers branch) is caught"
 }
 
@@ -395,12 +610,14 @@ test_json_object_auto_auth_suppressed() {
 
     _use_mutant 's/has_auth=true/has_auth=false/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$own" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    _assert_mutant_added j
     assert_not_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (explicit auth ignored) is caught"
 
     # shellcheck disable=SC2016
     _use_mutant 's/if \[ "\${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" \] &&$/if true \&\&/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok CLAUDE_MCP_AUTO_AUTH=false OBJ="$bare" -- \
         'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    _assert_mutant_added j
     assert_not_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (opt-out ignored) is caught"
 }
 
@@ -439,6 +656,7 @@ test_install_default_figma_no_auto_auth() {
 
     _use_mutant 's#\("http://host.docker.internal:3845/mcp" || true\)#\1; inject_mcp_auth_header figma-desktop#' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok -- '_install_default_mcp figma-desktop' >/dev/null
+    _assert_mutant_added figma-desktop
     assert_not_equals "" "$(_cfg '.mcpServers["figma-desktop"].headers.Authorization // empty')" \
         "Mutant (figma auto-auth) is caught"
 }
@@ -466,6 +684,13 @@ run_test test_auth_header_writes_reference_not_token "Auth header writes the env
 run_test test_auth_header_keeps_existing "Auth header leaves an explicit Authorization alone"
 run_test test_inject_headers_parses_pipe_list "Header injection parses pipe-delimited pairs"
 run_test test_inject_headers_empty_is_noop "Empty header string is a no-op"
+run_test test_inject_headers_skips_segment_without_colon "Header injection skips a segment with no colon"
+run_test test_inject_headers_skips_empty_key "Header injection skips an empty key"
+run_test test_inject_headers_keeps_empty_value "Header injection writes an empty value"
+run_test test_inject_headers_merges_into_existing "Header injection merges into existing config"
+run_test test_inject_headers_preserves_quotes_and_backslashes "Header injection preserves quotes and backslashes"
+run_test test_inject_headers_blank_segments_and_tabs "Header injection skips blank segments silently and trims tabs"
+run_test test_inject_headers_trims_key_before_colon "Header injection trims whitespace before the colon"
 run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
 run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
 
@@ -475,6 +700,11 @@ run_test test_list_invalid_package_rejected "configure_mcp_list: invalid package
 run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP entry, headers and auto-auth"
 run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
+run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
+run_test test_list_trims_entry_whitespace "configure_mcp_list: entries trimmed of surrounding whitespace"
+run_test test_list_unquotes_wrapped_entry "configure_mcp_list: one pair of wrapping quotes is dropped"
+run_test test_list_http_url_trimmed_before_pipe "configure_mcp_list: URL trimmed before a spaced pipe"
+run_test test_list_http_spaced_explicit_auth_skips_auto_auth "configure_mcp_list: spaced explicit authorization skips auto-auth"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
 run_test test_list_http_loopback_lookalike_rejected "configure_mcp_list: loopback-lookalike http:// rejected"
 run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"

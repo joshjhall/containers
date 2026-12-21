@@ -69,6 +69,32 @@ add_mcp_server() {
     fi
 }
 
+# Trim leading and trailing whitespace, parameter expansion only. Mirrors
+# _trim in claude-plugin-lib.sh (#943) — this lib is sourced on its own, so it
+# cannot borrow that one. Unlike `echo "$x" | xargs`, it does not interpret
+# quotes or backslashes, so a header value like `say "hi"` or `a\b` survives.
+_mcp_trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    command printf '%s' "$s"
+}
+
+# Strip one pair of matching outer quotes ('x' or "x") from an entry. The old
+# xargs trim did this as a side effect, and an env file passed through
+# `docker run --env-file` keeps quotes literally, so `'github'` must still
+# resolve. Only a matching pair at both ends is removed; inner quotes stay.
+_mcp_unquote() {
+    local s="$1"
+    if [ "${#s}" -ge 2 ]; then
+        case "$s" in
+            \'*\') s="${s:1:${#s}-2}" ;;
+            \"*\") s="${s:1:${#s}-2}" ;;
+        esac
+    fi
+    command printf '%s' "$s"
+}
+
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -87,14 +113,22 @@ inject_mcp_headers() {
     # Parse pipe-delimited headers and inject via jq
     IFS='|' read -ra HEADER_PAIRS <<<"$headers_str"
     for header_pair in "${HEADER_PAIRS[@]}"; do
-        header_pair=$(echo "$header_pair" | xargs) # Trim whitespace
+        header_pair=$(_mcp_trim "$header_pair")
         [ -z "$header_pair" ] && continue
+
+        # Without a colon both expansions below return the whole segment, which
+        # would write a bogus `Seg: Seg` header. The segment is not echoed: a
+        # mistyped `Authorization Bearer <token>` would leak into the log.
+        if [[ "$header_pair" != *:* ]]; then
+            echo "    ⚠ Skipping malformed header for $server_name (no colon)"
+            continue
+        fi
 
         # Split on first colon only (value may contain colons)
         local header_key="${header_pair%%:*}"
         local header_value="${header_pair#*:}"
-        header_key=$(echo "$header_key" | xargs)
-        header_value=$(echo "$header_value" | xargs)
+        header_key=$(_mcp_trim "$header_key")
+        header_value=$(_mcp_trim "$header_value")
 
         [ -z "$header_key" ] && continue
 
@@ -283,7 +317,9 @@ configure_mcp_list() {
     local required_env_vars=""
     IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
-        mcp_entry=$(echo "$mcp_entry" | xargs) # Trim whitespace
+        # Trim and drop one pair of wrapping quotes, without xargs: header
+        # values after `|` must keep their inner quotes/backslashes (#1996)
+        mcp_entry=$(_mcp_trim "$(_mcp_unquote "$(_mcp_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
@@ -297,7 +333,8 @@ configure_mcp_list() {
             fi
             local http_rest="${mcp_entry#*=}"
             # Split on pipe: first segment is URL, remaining are headers
-            local http_url="${http_rest%%|*}"
+            local http_url
+            http_url=$(_mcp_trim "${http_rest%%|*}")
             # Normalize URL: ensure trailing slash to avoid redirect chains
             # that strip Authorization headers (HTTPS->HTTP redirect security)
             [[ "$http_url" != */ ]] && http_url="${http_url}/"
@@ -321,7 +358,7 @@ configure_mcp_list() {
             local has_explicit_auth=false
             if [ -n "$http_headers_str" ]; then
                 # Check if Authorization was explicitly provided before injecting
-                if echo "$http_headers_str" | command grep -qiE '(^|[|])Authorization:'; then
+                if echo "$http_headers_str" | command grep -qiE '(^|[|])[[:space:]]*Authorization[[:space:]]*:'; then
                     has_explicit_auth=true
                 fi
                 inject_mcp_headers "$http_name" "$http_headers_str"
