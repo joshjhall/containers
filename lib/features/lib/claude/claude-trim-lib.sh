@@ -62,12 +62,16 @@ _unquote_list() {
 
 # Split a comma-separated list of names into clean entries, one per line: each
 # is trimmed and loses one pair of wrapping quotes; empty entries are dropped.
+# A newline separates entries too: `read` stops at the first one, so a list from
+# a YAML block scalar would otherwise lose every later line, and for the
+# CLAUDE_DISABLED_PLUGINS deny-list that means failing open.
 #
 # Usage: mapfile -t items < <(_split_list "$list")
 _split_list() {
     local -a items
-    local item
-    IFS=',' read -ra items <<<"$(_unquote_list "$1")"
+    local list item
+    list=$(_unquote_list "$1")
+    IFS=',' read -ra items <<<"${list//$'\n'/,}"
     for item in "${items[@]}"; do
         item=$(_trim "$(_unquote "$(_trim "$item")")")
         [ -z "$item" ] || command printf '%s\n' "$item"

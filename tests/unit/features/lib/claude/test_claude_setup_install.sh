@@ -558,6 +558,8 @@ test_split_list() {
     assert_equals $'it\'s\nsay"hi"\na\\b' "$(_split_list "it's, say\"hi\" ,a\\b")" \
         "inner quotes, an apostrophe and a backslash survive"
     assert_equals "" "$(_split_list '')" "an empty list yields nothing"
+    assert_equals $'a\nb\nc' "$(_split_list $'a,\n  b\nc\n')" "entries after a newline are kept"
+    assert_equals $'a\nb' "$(_split_list $'"a,\nb"\n')" "a quoted multi-line list is unwrapped"
 }
 
 # Print the production loop over array $2 in file $1, from its mapfile line to

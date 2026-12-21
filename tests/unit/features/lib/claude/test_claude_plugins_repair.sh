@@ -509,10 +509,11 @@ test_quoted_plugin_list_resolves() {
     done
 }
 
-# The kill-switch must not fail open on a quoted value (#2008).
+# The kill-switch must not fail open on a quoted or multi-line value (#2008).
 test_quoted_deny_list_still_denies() {
     local deny
-    for deny in "'workflow'" '"workflow,review-audit"' "\"review-audit\", 'workflow'"; do
+    for deny in "'workflow'" '"workflow,review-audit"' "\"review-audit\", 'workflow'" \
+        $'review-audit,\n  workflow\n'; do
         setup
         _set_all_status "absent"
         _run_with_lists repair "dev-core,review-audit,workflow" "$deny" >/dev/null || true
@@ -1163,7 +1164,7 @@ run_test test_repair_is_idempotent "repair: idempotent (second run installs noth
 run_test test_repair_honors_librarian_plugins_override "repair: honors CLAUDE_LIBRARIAN_PLUGINS"
 run_test test_padded_plugin_list_installs_correctly "repair: a space/tab-padded plugin list installs cleanly (#943)"
 run_test test_quoted_plugin_list_resolves "check/repair: a quoted plugin list resolves (#2008)"
-run_test test_quoted_deny_list_still_denies "repair: a quoted CLAUDE_DISABLED_PLUGINS still denies (#2008)"
+run_test test_quoted_deny_list_still_denies "repair: a quoted or multi-line CLAUDE_DISABLED_PLUGINS still denies (#2008)"
 run_test test_repair_honors_disabled_plugins_kill_switch "repair: honors CLAUDE_DISABLED_PLUGINS (#789)"
 run_test test_failed_marketplace_registration_warns "repair: a failed marketplace registration warns loudly"
 run_test test_repair_fails_when_hooks_not_discovered "verify: Hooks (0) fails despite a clean install"
