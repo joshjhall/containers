@@ -17,7 +17,7 @@ Consumers read the secret at the point of use instead:
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `setup-git`, `setup-gh`, `setup-glab`                       | Source the cache in their own process via `_wait-for-op-cache`                                                   |
 | Registry MCPs (`kagi`, `github`, `gitlab`, `brave-search`, …) | Command wrapped in `with-op-secrets`, which injects the named secret into that one server process               |
-| Claude Code / Zed ACP (`ANTHROPIC_AUTH_TOKEN`)              | `claude()` wrapper and `claude-acp-launch` read `/dev/shm/anthropic-auth-token` per process                       |
+| Claude Code / Zed ACP (`ANTHROPIC_AUTH_TOKEN`)              | `claude()` wrapper and `claude-acp-launch` re-resolve the ref via `claude-auth-refresh`, then read `/dev/shm/anthropic-auth-token` per process |
 | Your own commands                                           | `with-op-secrets NAME -- cmd` or `with-op-secrets DEST=SRC -- cmd`                                               |
 
 **Why:** editors attach to a devcontainer by first probing a login shell's

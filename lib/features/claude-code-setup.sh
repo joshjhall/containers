@@ -602,6 +602,13 @@ log_message "Installing ACP agent launch wrapper..."
 install -m 755 /tmp/build-scripts/features/lib/claude/claude-acp-launch \
     /usr/local/bin/claude-acp-launch
 
+# Per-start token refresh (#2011): the claude() wrapper and claude-acp-launch
+# call this to re-resolve OP_ANTHROPIC_AUTH_TOKEN_REF so a rotated key reaches
+# each new Claude process without a rebuild.
+log_message "Installing Claude auth token refresh helper..."
+install -m 755 /tmp/build-scripts/features/lib/claude/claude-auth-refresh \
+    /usr/local/bin/claude-auth-refresh
+
 # Install inotify-tools for efficient file watching (if apt available)
 if command -v apt-get &>/dev/null; then
     log_message "Installing inotify-tools for efficient authentication detection..."

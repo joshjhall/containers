@@ -1,0 +1,76 @@
+#!/bin/bash
+# claude-auth-refresh - re-resolve the Anthropic auth token before Claude starts
+#
+# Why this exists (#2011):
+#   claude-auth-watcher / claude-setup resolve OP_ANTHROPIC_AUTH_TOKEN_REF once
+#   at boot into /dev/shm/anthropic-auth-token. When the key is rotated in the
+#   vault (e.g. bent rotating the Bifrost key behind a drumknott holder), that
+#   boot-time copy goes stale and Claude keeps sending the old key until the
+#   container is rebuilt. The `claude()` wrapper (95-claude-env.sh) and
+#   claude-acp-launch call this on every start, so each new Claude process gets
+#   the vault's current value.
+#
+# Behavior:
+#   - No-op (exit 0) unless OP_ANTHROPIC_AUTH_TOKEN_REF is set and `op` exists.
+#     A plain ANTHROPIC_AUTH_TOKEN with no ref has nothing to re-resolve.
+#   - `op read` runs under a timeout; the value goes stdout -> local variable ->
+#     a 0600 temp file in the same directory, then an atomic rename over the
+#     token file. It is never put on argv and never printed.
+#   - On any failure (op locked, timeout, empty result) the existing token file
+#     is kept, so an op outage degrades to the boot-time key rather than to no
+#     key. Always exits 0: a refresh failure must never stop Claude starting.
+#
+# Environment:
+#   ANTHROPIC_AUTH_TOKEN_FILE    token file (default /dev/shm/anthropic-auth-token)
+#   CLAUDE_AUTH_REFRESH_TIMEOUT  seconds to wait for `op read` (default 10)
+#   CLAUDE_AUTH_REFRESH_VERBOSE  1 = print a one-line status to stderr
+
+set -uo pipefail
+
+TOKEN_FILE="${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"
+TIMEOUT_SECS="${CLAUDE_AUTH_REFRESH_TIMEOUT:-10}"
+
+_note() {
+    [ "${CLAUDE_AUTH_REFRESH_VERBOSE:-0}" = "1" ] || return 0
+    printf 'claude-auth-refresh: %s\n' "$1" >&2
+}
+
+# Never trace: a `bash -x` caller would otherwise echo the resolved value.
+set +x
+
+ref="${OP_ANTHROPIC_AUTH_TOKEN_REF:-}"
+if [ -z "$ref" ]; then
+    _note "no OP_ANTHROPIC_AUTH_TOKEN_REF; nothing to refresh"
+    exit 0
+fi
+if ! command -v op >/dev/null 2>&1; then
+    _note "op not found; keeping existing token"
+    exit 0
+fi
+
+if command -v timeout >/dev/null 2>&1; then
+    value=$(command timeout "$TIMEOUT_SECS" op read "$ref" 2>/dev/null) || value=""
+else
+    value=$(op read "$ref" 2>/dev/null) || value=""
+fi
+
+if [ -z "$value" ]; then
+    _note "op read failed or returned nothing; keeping existing token"
+    exit 0
+fi
+
+dir=$(command dirname "$TOKEN_FILE")
+tmp=$(umask 077 && command mktemp "$dir/.anthropic-auth-token.XXXXXX" 2>/dev/null) || {
+    _note "cannot create temp file in $dir; keeping existing token"
+    exit 0
+}
+if ! { umask 077 && printf '%s' "$value" >"$tmp"; } ||
+    ! command chmod 600 "$tmp" ||
+    ! command mv -f "$tmp" "$TOKEN_FILE"; then
+    command rm -f "$tmp"
+    _note "cannot write $TOKEN_FILE; keeping existing token"
+    exit 0
+fi
+unset value
+_note "token refreshed"
+exit 0

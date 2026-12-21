@@ -544,6 +544,41 @@ Verify configuration with:
 - `claude mcp list` - See configured MCP servers
 - `pgrep -f claude-auth-watcher` - Check if watcher is running
 
+### Key rotation (`claude-auth-refresh`)
+
+When `OP_ANTHROPIC_AUTH_TOKEN_REF` is set, every `claude` start (the shell
+wrapper) and every Zed ACP start (`claude-acp-launch`) first runs
+`/usr/local/bin/claude-auth-refresh`. It re-reads the ref with `op read` and
+atomically replaces `/dev/shm/anthropic-auth-token`. A key rotated in the vault
+(for example, bent rotating the Bifrost key behind a drumknott holder) therefore
+reaches the next Claude process without a rebuild or restart. A session that is
+already running keeps the key it started with.
+
+The refresh never prints the value. If `op` is missing, locked, or times out, or
+returns nothing, it keeps the existing file, so an `op` outage falls back to the
+boot-time key instead of logging you out. Without a ref (a plain
+`ANTHROPIC_AUTH_TOKEN`), it does nothing.
+
+With a ref set, `claude-acp-launch` prefers the refreshed file over an
+`ANTHROPIC_AUTH_TOKEN` the editor may have inherited, because that copy may predate
+the rotation. Without a ref, an explicit env token still wins.
+
+| Variable                      | Default                         | Purpose                               |
+| ----------------------------- | ------------------------------- | ------------------------------------- |
+| `ANTHROPIC_AUTH_TOKEN_FILE`   | `/dev/shm/anthropic-auth-token` | Token file (refresh, wrapper, ACP)    |
+| `CLAUDE_AUTH_REFRESH_TIMEOUT` | `10`                            | Seconds to wait for `op read`         |
+| `CLAUDE_AUTH_REFRESH_VERBOSE` | unset                           | `1` prints a one-line status (stderr) |
+
+### Leaked credentials (`dk leaked` rule)
+
+Under drumknott (`dk` on `PATH` or `DRUMKNOTT_IN_CONTAINER=1`), `claude-setup`
+installs `~/.claude/rules/drumknott-leaked-credentials.md`, which Claude Code
+loads in every project. It tells agents that if a credential appears in their
+context, they must pipe it on stdin to `dk leaked` (never pass it as an
+argument), tell the user, and never repeat the value. It installs only if absent;
+`claude-setup --refresh` rewrites it. The rule is interim and will be replaced
+by the generated memory baseline context.
+
 ### Zed AI panel (ACP agent)
 
 Zed's "AI panel" runs Claude Code as an external ACP agent, launched directly
