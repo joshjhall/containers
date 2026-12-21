@@ -124,6 +124,23 @@ test_discovery_functions_live_in_discovery_fragment() {
         entry_is_gitlink_of_parent entry_git_dir_is_trusted discover_repos
 }
 
+test_beside_candidate_only_when_script_dir_resolves() {
+    # A failed cd must not leave "" + "/lib" (a real system directory) as a
+    # candidate. No test can make that cd fail while bash still reads the
+    # script, so pin the shape statically: the beside-script candidate is
+    # appended only from the resolved dir, never inline from a $(cd ...).
+    local code
+    code=$(command grep -vE '^[[:space:]]*#' "$FS_HEALTH_SCRIPT")
+    if command grep -qE 'pwd[[:space:]]*\)/lib' <<<"$code"; then
+        fail_test "A \$(cd ...)/lib candidate degrades to /lib when the cd fails"
+        return
+    fi
+    assert_contains "$code" '_fs_health_lib_candidates+=("$_fs_health_script_dir/lib")' \
+        "The beside-script candidate is built from the resolved script dir"
+    assert_contains "$code" 'if _fs_health_script_dir=$(cd --' \
+        "The candidate is appended only when the script-dir cd succeeded"
+}
+
 # Prints every function name defined in $1, one per line. Accepts both
 # `name()` / `name ()` and `function name` forms, at any indentation.
 list_defined_functions() {
@@ -380,6 +397,7 @@ run_test_with_setup test_moved_functions_not_defined_in_main_script "Repo-tree f
 run_test_with_setup test_worktree_functions_live_in_worktrees_fragment "Linked-worktree repair lives only in its fragment"
 run_test_with_setup test_discovery_functions_live_in_discovery_fragment "Repo discovery lives only in its fragment"
 run_test_with_setup test_every_function_defined_in_exactly_one_file "Every function is defined in exactly one file"
+run_test_with_setup test_beside_candidate_only_when_script_dir_resolves "Beside-script candidate only when the script dir resolves"
 run_test_with_setup test_missing_fragment_reports_and_exits_zero "Missing fragment reports and exits 0"
 run_test_with_setup test_incomplete_beside_lib_without_installed_reports_all "Incomplete lib/ with no installed copy reports all and exits 0"
 run_test_with_setup test_installed_fallback_location_loads_fragment "Installed fallback location loads the fragment"
