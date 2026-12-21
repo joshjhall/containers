@@ -303,6 +303,32 @@ test_ignorecase_report_escapes_bidi_root() {
     assert_refusal_escapes_bidi "$output" "config core.ignorecase true"
 }
 
+test_ignorecase_value_line_escapes_hostile_value() {
+    # Real git refuses a non-boolean core.ignorecase before the scan gets this
+    # far, so a git stub feeds the value in through the FS_HEALTH_GIT seam.
+    # That keeps the escaping on this line from silently regressing.
+    assert_utf8_locale_applies
+    make_committed_repo "$PROJECT_ROOT"
+    local stub="$TEST_TEMP_DIR/ignorecase-value-git" real_git
+    real_git=$(command -v git)
+    command cat >"$stub" <<IGNORECASE_STUB_EOF
+#!/bin/bash
+if [ "\${*: -3}" = "config --get core.ignorecase" ]; then
+    command printf '%s\\n' "no${RLO}x"\$'\\n'"FORGED"
+    exit 0
+fi
+exec "$real_git" "\$@"
+IGNORECASE_STUB_EOF
+    command chmod +x "$stub"
+
+    local output
+    output=$(FS_HEALTH_GIT="$stub" SKIP_CASE_FIX=true LC_ALL=C.UTF-8 \
+        run_fs_health_stderr insensitive)
+
+    assert_refusal_escapes_bidi "$output" "git core.ignorecase is "
+    assert_no_forged_line "$output" "git core.ignorecase is " "x\\nFORGED"
+}
+
 test_symlink_repair_escapes_bidi() {
     # Both the tracked name and its target carry a U+202E.
     assert_utf8_locale_applies
@@ -459,6 +485,7 @@ run_test test_submodule_git_dir_refusal_escapes_bidi "The submodule git-dir refu
 run_test test_git_dir_changed_warning_escapes_bidi "The changed-git-dir warning escapes bidi"
 run_test test_stale_index_lock_report_escapes_bidi "The stale index.lock report escapes bidi"
 run_test test_ignorecase_report_escapes_bidi_root "The ignorecase report escapes bidi in the root"
+run_test test_ignorecase_value_line_escapes_hostile_value "The ignorecase value line escapes a hostile value"
 run_test test_symlink_repair_escapes_bidi "The symlink repair report escapes bidi in the name and target"
 run_test test_refresh_failure_warning_escapes_bidi "The refresh-failure warning escapes bidi"
 run_test test_xattr_report_escapes_bidi "The xattr report and its remedies escape bidi"
