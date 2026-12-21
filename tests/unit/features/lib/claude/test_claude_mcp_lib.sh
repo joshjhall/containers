@@ -304,6 +304,9 @@ test_list_http_entry_headers_and_auto_auth() {
     _use_mutant 's/inject_mcp_auth_header "\$http_name"/:/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
     _assert_mutant_added api
+    # Positive anchor: the run got past header injection, so a missing
+    # Authorization is the skipped auth line, not an early exit.
+    assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Mutant run still injected X-Key"
     # shellcheck disable=SC2016
     assert_not_equals 'Bearer ${ANTHROPIC_AUTH_TOKEN}' "$(_cfg '.mcpServers.api.headers.Authorization')" \
         "Mutant (no auto-auth) is caught"
@@ -478,6 +481,7 @@ test_json_object_auto_auth() {
     _use_mutant 's/if \[ "\$has_auth" = "false" \] &&/if false \&\&/' || return
     _in_lib ANTHROPIC_AUTH_TOKEN=tok OBJ="$hdrs" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
     _assert_mutant_added j
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "Mutant run still injected X-Team"
     assert_not_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (headers branch) is caught"
 }
 
