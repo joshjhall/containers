@@ -329,6 +329,16 @@ test_refresh_failure_warning_escapes_bidi() {
     stale_size_stub
     command chmod a-w "$PROJECT_ROOT"
 
+    # Root ignores directory mode bits, and so does a mount that does not
+    # enforce them. If a probe write still lands, ln cannot be made to fail
+    # here, so skip rather than fail on the fixture.
+    if command touch "$PROJECT_ROOT/.write-probe" 2>/dev/null; then
+        command rm -f "$PROJECT_ROOT/.write-probe"
+        command chmod u+w "$PROJECT_ROOT"
+        skip_test "a read-only directory does not stop writes here (root or a mode-blind mount)"
+        return 0
+    fi
+
     local output
     output=$(LC_ALL=C.UTF-8 run_fs_health_stderr sensitive)
     command chmod u+w "$PROJECT_ROOT"
