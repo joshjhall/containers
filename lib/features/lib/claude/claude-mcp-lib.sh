@@ -5,6 +5,15 @@
 # directly. Callers provide MCP_REGISTRY (path to mcp-registry.sh) and, for
 # credentialed registry entries, the mcp_registry_* functions it defines.
 
+# True when an Anthropic token is available for MCP auto-auth: the env var, or
+# a non-empty token file. ANTHROPIC_AUTH_TOKEN_FILE overrides the file path
+# (the same override 95-claude-env.sh writes through), so tests can point it at
+# scratch instead of inheriting the container's real /dev/shm file (#1999).
+_mcp_auth_token_available() {
+    [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] ||
+        [ -s "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}" ]
+}
+
 # Pattern matching function (testable - takes list output as parameter)
 # Output format from 'claude mcp list':
 #   servername: npx -y @modelcontextprotocol/server-xxx - running
@@ -263,13 +272,13 @@ configure_mcp_from_json_object() {
 
             if [ "$has_auth" = "false" ] &&
                 [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
-                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+                _mcp_auth_token_available; then
                 inject_mcp_auth_header "$name"
             fi
         else
             # No explicit headers — auto-inject auth if available
             if [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
-                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+                _mcp_auth_token_available; then
                 inject_mcp_auth_header "$name"
             fi
         fi
@@ -389,7 +398,7 @@ configure_mcp_list() {
             # - ANTHROPIC_AUTH_TOKEN is available (env or secure file)
             if [ "$has_explicit_auth" = "false" ] &&
                 [ "${CLAUDE_MCP_AUTO_AUTH:-true}" != "false" ] &&
-                { [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -s /dev/shm/anthropic-auth-token ]; }; then
+                _mcp_auth_token_available; then
                 inject_mcp_auth_header "$http_name"
             fi
             continue
