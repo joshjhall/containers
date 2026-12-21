@@ -80,6 +80,21 @@ _mcp_trim() {
     command printf '%s' "$s"
 }
 
+# Strip one pair of matching outer quotes ('x' or "x") from an entry. The old
+# xargs trim did this as a side effect, and an env file passed through
+# `docker run --env-file` keeps quotes literally, so `'github'` must still
+# resolve. Only a matching pair at both ends is removed; inner quotes stay.
+_mcp_unquote() {
+    local s="$1"
+    if [ "${#s}" -ge 2 ]; then
+        case "$s" in
+            \'*\') s="${s:1:${#s}-2}" ;;
+            \"*\") s="${s:1:${#s}-2}" ;;
+        esac
+    fi
+    command printf '%s' "$s"
+}
+
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -302,8 +317,9 @@ configure_mcp_list() {
     local required_env_vars=""
     IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
-        # Trim only: header values after `|` must keep quotes/backslashes (#1996)
-        mcp_entry=$(_mcp_trim "$mcp_entry")
+        # Trim and drop one pair of wrapping quotes, without xargs: header
+        # values after `|` must keep their inner quotes/backslashes (#1996)
+        mcp_entry=$(_mcp_trim "$(_mcp_unquote "$(_mcp_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
@@ -317,7 +333,8 @@ configure_mcp_list() {
             fi
             local http_rest="${mcp_entry#*=}"
             # Split on pipe: first segment is URL, remaining are headers
-            local http_url="${http_rest%%|*}"
+            local http_url
+            http_url=$(_mcp_trim "${http_rest%%|*}")
             # Normalize URL: ensure trailing slash to avoid redirect chains
             # that strip Authorization headers (HTTPS->HTTP redirect security)
             [[ "$http_url" != */ ]] && http_url="${http_url}/"
@@ -341,7 +358,7 @@ configure_mcp_list() {
             local has_explicit_auth=false
             if [ -n "$http_headers_str" ]; then
                 # Check if Authorization was explicitly provided before injecting
-                if echo "$http_headers_str" | command grep -qiE '(^|[|])Authorization:'; then
+                if echo "$http_headers_str" | command grep -qiE '(^|[|])[[:space:]]*Authorization[[:space:]]*:'; then
                     has_explicit_auth=true
                 fi
                 inject_mcp_headers "$http_name" "$http_headers_str"

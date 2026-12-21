@@ -369,7 +369,7 @@ test_list_http_headers_keep_quotes() {
 
     # The mutant entry has no apostrophe, so xargs succeeds and the add happens.
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim "\$mcp_entry")/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
+    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY='api=https://h.example/mcp|X-Q: say "hi"' -- \
         'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
     _assert_mutant_added api
@@ -385,12 +385,56 @@ test_list_trims_entry_whitespace() {
     assert_equals "$want" "$(_adds)" "Entries trimmed of surrounding spaces and tabs"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim "\$mcp_entry")/:/' || return
+    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/:/' || return
     local out
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
         'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
     assert_contains "$out" "Skipping HTTP MCP with invalid name: '  a'" "Mutant ran and rejected the untrimmed name"
+}
+
+# One pair of quotes wrapping a whole entry is dropped (env files passed through
+# `docker run --env-file` keep them literally); xargs used to do this.
+test_list_unquotes_wrapped_entry() {
+    _in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Single- and double-quoted names resolve via the registry"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/"\$(_mcp_unquote "\$(_mcp_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
+    _in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
+}
+
+# `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
+# normalization, or it would become `url /`.
+test_list_http_url_trimmed_before_pipe() {
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
+    assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "URL trimmed before the pipe"
+    assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Header after a spaced pipe injected"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/http_url=\$(_mcp_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
+    _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
+    assert_equals "mcp add -s user -t http api https://h.example/mcp /" "$(_adds)" "Mutant (URL untrimmed) is caught"
+}
+
+# Keys are trimmed, so `| authorization : x` writes a real authorization
+# header; explicit-auth detection must see it too, or auto-auth would add a
+# second Authorization carrying the Anthropic token.
+test_list_http_spaced_explicit_auth_skips_auto_auth() {
+    local entry='api=https://h.example/mcp| authorization : Bearer mine'
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    assert_equals "Bearer mine" "$(_cfg '.mcpServers.api.headers.authorization')" "Spaced explicit header kept"
+    assert_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "No auto-auth header added"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/\[\[:space:]]\*Authorization\[\[:space:]]\*:/Authorization:/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN=tok ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    assert_equals "Bearer mine" "$(_cfg '.mcpServers.api.headers.authorization')" "Mutant run still injected the explicit header"
+    # shellcheck disable=SC2016  # literal reference is the expected value
+    assert_equals 'Bearer ${ANTHROPIC_AUTH_TOKEN}' "$(_cfg '.mcpServers.api.headers.Authorization')" \
+        "Mutant (spaced explicit auth missed) is caught"
 }
 
 # Only https:// anywhere, or http:// to a loopback/docker-host name.
@@ -605,6 +649,9 @@ run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: expli
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
 run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
 run_test test_list_trims_entry_whitespace "configure_mcp_list: entries trimmed of surrounding whitespace"
+run_test test_list_unquotes_wrapped_entry "configure_mcp_list: one pair of wrapping quotes is dropped"
+run_test test_list_http_url_trimmed_before_pipe "configure_mcp_list: URL trimmed before a spaced pipe"
+run_test test_list_http_spaced_explicit_auth_skips_auto_auth "configure_mcp_list: spaced explicit authorization skips auto-auth"
 run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
 run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"
 run_test test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
