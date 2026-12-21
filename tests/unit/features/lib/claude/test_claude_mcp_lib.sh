@@ -239,16 +239,18 @@ test_inject_headers_trims_key_before_colon() {
 
 # A value wrapped in one matching pair of quotes is still written literally
 # (#2007), but warns, naming the key and server and never the value, which may
-# be a secret (#2009). Inner, lone or mismatched quotes do not warn.
+# be a secret (#2009). Inner, lone or mismatched quotes do not warn; a bare
+# `""` is a wrapped empty value and does, a single `"` is too short to wrap.
 test_inject_headers_warns_on_quote_wrapped_value() {
-    local hdrs='Authorization: "Bearer s3cr3t" | X-S: '"'"'tok3n'"'"' | X-Q: say "hi" | X-L: "x | X-M: "y'"'"
-    local want='{"Authorization":"\"Bearer s3cr3t\"","X-S":"'"'"'tok3n'"'"'","X-Q":"say \"hi\"","X-L":"\"x","X-M":"\"y'"'"'"}'
+    local hdrs='Authorization: "Bearer s3cr3t" | X-S: '"'"'tok3n'"'"' | X-Q: say "hi" | X-L: "x | X-M: "y'"'"' | X-E: "" | X-1: "'
+    local want='{"Authorization":"\"Bearer s3cr3t\"","X-S":"'"'"'tok3n'"'"'","X-Q":"say \"hi\"","X-L":"\"x","X-M":"\"y'"'"'","X-E":"\"\"","X-1":"\""}'
     local out
     out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
     assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Quote-wrapped values still written literally"
     assert_equals "    ⚠ Header Authorization for srv is wrapped in quotes; they are sent literally
-    ⚠ Header X-S for srv is wrapped in quotes; they are sent literally" "$out" \
-        "Exactly the two wrapped values warn, by key and server"
+    ⚠ Header X-S for srv is wrapped in quotes; they are sent literally
+    ⚠ Header X-E for srv is wrapped in quotes; they are sent literally" "$out" \
+        "Exactly the three wrapped values warn, by key and server"
     assert_not_contains "$out" "s3cr3t" "Warning does not echo a double-quoted value"
     assert_not_contains "$out" "tok3n" "Warning does not echo a single-quoted value"
 
@@ -521,6 +523,27 @@ test_list_http_headers_keep_quotes() {
         'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
     _assert_mutant_added api
     assert_equals "say hi" "$(_cfg -r '.mcpServers.api.headers["X-Q"]')" "Mutant (xargs entry trim) is caught"
+}
+
+# Through the real CLAUDE_EXTRA_MCPS path, list- and entry-level unquoting run
+# before the header split (#2010); a quote-wrapped header value must still warn
+# exactly once, without the value, and be written literally (#2009). Covers a
+# bare entry, a single-quoted list, and a double-quoted list whose inner quotes
+# make the list unquote back off so the entry unquote strips the outer pair.
+test_list_http_quote_wrapped_header_warns_once() {
+    local entry out
+    for entry in 'api=https://h.example/mcp|Authorization: "Bearer s3cr3t"' \
+        "'api=https://h.example/mcp|Authorization: \"Bearer s3cr3t\"'" \
+        '"api=https://h.example/mcp|Authorization: "Bearer s3cr3t""'; do
+        : >"$TEST_TEMP_DIR/claude.calls"
+        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+        out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' 2>&1)
+        assert_equals "mcp add -s user -t http api https://h.example/mcp/" "$(_adds)" "Added: $entry"
+        assert_equals '"Bearer s3cr3t"' "$(_cfg -r '.mcpServers.api.headers.Authorization')" "Value literal: $entry"
+        assert_equals "    ⚠ Header Authorization for api is wrapped in quotes; they are sent literally" \
+            "$(command grep -F '⚠ Header' <<<"$out")" "Warns exactly once: $entry"
+        assert_not_contains "$out" "s3cr3t" "Value not echoed: $entry"
+    done
 }
 
 # Spaces and tabs around comma-separated entries are trimmed before the
@@ -1034,6 +1057,7 @@ run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP en
 run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
 run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
 run_test test_list_http_headers_keep_quotes "configure_mcp_list: header values keep quotes and backslashes"
+run_test test_list_http_quote_wrapped_header_warns_once "configure_mcp_list: quote-wrapped header value warns once, value not echoed"
 run_test test_list_trims_entry_whitespace "configure_mcp_list: entries trimmed of surrounding whitespace"
 run_test test_list_unquotes_wrapped_entry "configure_mcp_list: one pair of wrapping quotes is dropped"
 run_test test_list_unquotes_whole_list "configure_mcp_list: quotes wrapping the whole list are dropped"
