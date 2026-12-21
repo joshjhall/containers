@@ -573,19 +573,19 @@ test_edited_v3_header_not_warned() {
         "A rerun over the current v3 block warns about nothing"
 }
 
-# #1928: a lookalike stem that is not word-bounded is not a header.
+# #1928: a lookalike stem that is not word-bounded is not a header. A real
+# leftover header rides along so the run provably reaches the scan: exactly
+# one warning, for that header, means the lookalike was seen and skipped.
 test_lookalike_stem_not_warned() {
-    command printf 'before\n%sS_NOTE\n' "$FRC_HDR" >"$TEST_HOME/.bashrc"
+    command printf 'before\n%sS_NOTE\n%s # old\n' "$FRC_HDR" "$FRC_HDR" >"$TEST_HOME/.bashrc"
     local output
     output=$(_run_setup_authed) || true
-    assert_file_contains "$TEST_HOME/.bashrc" "${FRC_HDR}S_NOTE" \
-        "Precondition: the lookalike line is still in the rc"
-    # The v3 block is appended just before the leftover scan, so its presence
-    # proves the run got that far and the negative below is not vacuous.
-    assert_file_contains "$TEST_HOME/.bashrc" "$FRC_HDR (v3" \
-        "Precondition: setup reached the append (a lookalike is not a v3 header)"
-    assert_not_contains "$output" "still has an older token block" \
-        "A ${FRC_TOKEN_VAR}S lookalike is not warned about"
+    assert_contains "$output" "older token block ('$FRC_HDR # old' —" \
+        "Precondition: the scan ran and warned about the real leftover header"
+    assert_equals "1" "$(command grep -c "still has an older token block" <<<"$output")" \
+        "Only the leftover header is warned about, not the lookalike"
+    assert_not_contains "$output" "older token block ('${FRC_HDR}S_NOTE" \
+        "A ${FRC_TOKEN_VAR}S lookalike is not quoted in a warning"
 }
 
 # #1928: an over-long edited header is quoted capped at 120 chars, and a v3
