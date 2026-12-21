@@ -516,7 +516,7 @@ test_bg_term_mid_write_leaves_no_temp() {
         "$(_run_bg_writes "$m")" "Mutant (trap leaks into the probe shell) is caught: traps=set"
 }
 
-# #1957: TERM to the resolution subshell while git-identity resolution is
+# #1957: INT/TERM to the resolution subshell while git-identity resolution is
 # blocked on the `last name` read. The `full name` read (via _op_load_secrets)
 # returns nothing, so GIT_USER_NAME stays unset and the first/last fallback
 # runs; the `first name` read then signals its parent (bash execs op in the
@@ -541,11 +541,10 @@ _run_git_identity_term() {
     printf 'fast=%s gitdirs=%s' "$fast" "$gitdirs"
 }
 
-test_git_identity_term_removes_op_git_dir() {
-    _sandbox_bashrc >/dev/null || {
-        assert_equals "" "sandbox failed" "sandbox"
-        return
-    }
+# op stub for the git-identity case: `last name` blocks, `first name` waits
+# for it (capped at 1.5s, well inside the 3s window) and sends SIG$1 to the
+# resolution subshell.
+_stub_git_op() {
     command cat >"$TEST_TEMP_DIR/bin/op" <<STUB
 #!/bin/bash
 [ "\$1" = read ] || exit 0
@@ -555,15 +554,26 @@ case "\$2" in
     echo \$\$ >"$TEST_TEMP_DIR/op.pid"
     exec sleep 8 ;;
 */first\ name)
-    for i in \$(seq 50); do [ -s "$TEST_TEMP_DIR/op.pid" ] && break; sleep 0.1; done
-    kill -TERM \$PPID
+    for i in \$(seq 15); do [ -s "$TEST_TEMP_DIR/op.pid" ] && break; sleep 0.1; done
+    kill -$1 \$PPID
     exit 1 ;;
 esac
 exit 1
 STUB
     command chmod +x "$TEST_TEMP_DIR/bin/op"
-    assert_equals "fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
-        "TERM mid git-identity read: op-git dir removed promptly"
+}
+
+test_git_identity_term_removes_op_git_dir() {
+    _sandbox_bashrc >/dev/null || {
+        assert_equals "" "sandbox failed" "sandbox"
+        return
+    }
+    local sig
+    for sig in INT TERM; do
+        _stub_git_op "$sig"
+        assert_equals "fast=yes gitdirs=0" "$(_run_git_identity_term "$BASHRC")" \
+            "SIG$sig mid git-identity read: op-git dir removed promptly"
+    done
 
     # Mutation: the cleanup no longer removes the git-identity temp dir.
     local m="$TEST_TEMP_DIR/mutant.sh" err
@@ -571,6 +581,7 @@ STUB
         assert_equals "" "$err" "mutation applies"
         return
     }
+    _stub_git_op TERM
     assert_equals "fast=yes gitdirs=1" "$(_run_git_identity_term "$m")" \
         "Mutant (op-git dir not cleaned) is caught: the dir is stranded"
 }
@@ -586,6 +597,6 @@ run_test_with_setup test_signal_mid_write_leaves_no_temp "INT/TERM mid-write rem
 run_test_with_setup test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
 run_test_with_setup test_term_reaps_running_op_jobs "TERM mid op read reaps the running job promptly (#1917, mutation-checked)"
 run_test_with_setup test_bg_term_mid_write_leaves_no_temp "Non-interactive background TERM mid-write leaves no temp, no parent trap (#1957, mutation-checked)"
-run_test_with_setup test_git_identity_term_removes_op_git_dir "TERM mid git-identity resolution removes the op-git dir (#1957, mutation-checked)"
+run_test_with_setup test_git_identity_term_removes_op_git_dir "INT/TERM mid git-identity resolution removes the op-git dir (#1957, mutation-checked)"
 
 generate_report
