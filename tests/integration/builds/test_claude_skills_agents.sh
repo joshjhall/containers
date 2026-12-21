@@ -243,10 +243,12 @@ test_claude_setup_has_skills_section() {
 test_claude_setup_no_stamp_machinery() {
     local image="${IMAGE_TO_TEST:-test-skills-agents-$$}"
 
-    # grep returns 1 (no match) → invert to 'gone' so the assertion passes only
-    # when the stamp machinery is absent.
+    # Print 'gone' only when every file is readable AND grep exits exactly 1
+    # (no match). A bare `|| echo gone` would also fire on grep's exit 2
+    # (missing file), so a mis-installed lib would pass vacuously.
+    local files="/usr/local/bin/claude-setup /usr/local/lib/claude/claude-skills-lib.sh /usr/local/lib/claude/claude-mcp-lib.sh"
     assert_command_in_container "$image" \
-        "grep -q '_bundled_needs_sync\\|template-stamp\\|STAGED_STAMP' /usr/local/bin/claude-setup /usr/local/lib/claude/claude-skills-lib.sh || echo 'gone'" \
+        "for f in $files; do test -r \"\$f\" || exit 0; done; command grep -q '_bundled_needs_sync\\|template-stamp\\|STAGED_STAMP' $files; test \$? -eq 1 && echo 'gone'" \
         "gone"
 }
 
