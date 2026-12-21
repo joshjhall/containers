@@ -83,6 +83,8 @@ my-custom-server: python server.py - running'
 
 CLAUDE_SETUP="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
 CLAUDE_PLUGIN_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-plugin-lib.sh"
+# MCP helpers split out of claude-setup (#1894); defines functions only.
+CLAUDE_MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
 
 # Print one shell function's definition verbatim from a script.
 #
@@ -246,11 +248,10 @@ _mock_call_count() {
     echo "${n:-0}"
 }
 
-_match_mcp_server_in_list() {
-    local server_name="$1"
-    local list_output="$2"
-    command grep -qE "^${server_name}:" <<<"$list_output" 2>/dev/null
-}
+# The real MCP matcher (#1894): claude-mcp-lib.sh is function-only, so it is
+# sourced rather than mirrored.
+# shellcheck source=/dev/null
+source "$CLAUDE_MCP_LIB"
 
 _parse_git_remote_host() {
     local remote_url="$1"
@@ -2028,8 +2029,8 @@ _is_valid_npm_package_name() {
 }
 
 test_mcp_passthrough_validation_exists() {
-    # Static check: the claude-setup command must contain the npm package name regex guard
-    if command grep -q '\^[@a-zA-Z0-9\]' "$CLAUDE_SETUP_CMD_SRC"; then
+    # Static check: the MCP library must contain the npm package name regex guard
+    if command grep -q '\^[@a-zA-Z0-9\]' "$CLAUDE_MCP_LIB"; then
         pass_test "Source contains npm package name validation guard"
     else
         fail_test "Source is missing npm package name validation guard"
@@ -2125,7 +2126,7 @@ test_claude_env_unsets_token() {
 
 test_mcp_auto_auth_checks_file() {
     # MCP auto-auth MUST check the secure token file
-    if command grep -q '\-s /dev/shm/anthropic-auth-token' "$CLAUDE_SETUP_CMD_SRC"; then
+    if command grep -q '\-s /dev/shm/anthropic-auth-token' "$CLAUDE_MCP_LIB"; then
         pass_test "MCP auto-auth checks /dev/shm/anthropic-auth-token file"
     else
         fail_test "MCP auto-auth does not check /dev/shm/anthropic-auth-token file"
@@ -2409,10 +2410,10 @@ test_claude_setup_has_file_json_to_csv() {
 }
 
 test_claude_setup_has_configure_mcp_from_json_object() {
-    if command grep -q 'configure_mcp_from_json_object' "$CLAUDE_SETUP_CMD_SRC"; then
-        pass_test "claude-setup contains configure_mcp_from_json_object helper"
+    if command grep -q '^configure_mcp_from_json_object() {' "$CLAUDE_MCP_LIB"; then
+        pass_test "claude-mcp-lib defines configure_mcp_from_json_object"
     else
-        fail_test "claude-setup missing configure_mcp_from_json_object helper"
+        fail_test "claude-mcp-lib missing configure_mcp_from_json_object helper"
     fi
 }
 
@@ -2577,7 +2578,7 @@ run_test test_json_to_csv_objects_only "JSON to CSV: Object array"
 run_test test_json_to_csv_empty "JSON to CSV: Empty array"
 run_test test_claude_setup_has_resolve_override_or_file "Source: _resolve_override_list_or_file in claude-setup"
 run_test test_claude_setup_has_file_json_to_csv "Source: _file_json_to_csv in claude-setup"
-run_test test_claude_setup_has_configure_mcp_from_json_object "Source: configure_mcp_from_json_object in claude-setup"
+run_test test_claude_setup_has_configure_mcp_from_json_object "Source: configure_mcp_from_json_object in claude-mcp-lib"
 
 # ============================================================================
 # ACP agent launch wrapper (#519)

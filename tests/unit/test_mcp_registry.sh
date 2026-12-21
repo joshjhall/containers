@@ -376,15 +376,19 @@ test_local_binary_codegraph() {
     assert_equals "" "$docs" "codegraph requires no env vars"
 }
 
-# Test: Registry is referenced in claude-code-setup.sh and claude-setup
+# Test: Registry is referenced in claude-code-setup.sh, claude-setup, and the
+# MCP library claude-setup sources (#1894)
 test_registry_used_in_setup() {
     local setup_file="$PROJECT_ROOT/lib/features/claude-code-setup.sh"
     local claude_setup_cmd="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
+    local mcp_lib="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
     assert_file_exists "$setup_file"
     assert_file_exists "$claude_setup_cmd"
     assert_file_contains "$setup_file" "mcp-registry.sh" "claude-code-setup.sh references mcp-registry.sh"
     assert_file_contains "$setup_file" "mcp_registry_is_registered" "claude-code-setup.sh uses registry validation"
-    assert_file_contains "$claude_setup_cmd" "mcp_registry_get_add_args" "claude-setup uses registry add args"
+    assert_file_contains "$claude_setup_cmd" 'MCP_REGISTRY="/etc/container/config/mcp-registry.sh"' \
+        "claude-setup points the MCP library at the runtime registry"
+    assert_file_contains "$mcp_lib" "mcp_registry_get_add_args" "claude-mcp-lib uses registry add args"
 }
 
 # Run all tests
