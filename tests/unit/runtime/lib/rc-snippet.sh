@@ -30,12 +30,6 @@ teardown() {
     unset TEST_TEMP_DIR RC
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Run rc_remove_block in a subshell (fresh source each time) and print its rc.
 _remove() {
     local rc=0
@@ -100,14 +94,14 @@ test_no_temp_files_left() {
         "Only the rc file remains (temp file cleaned up)"
 }
 
-run_test_with_setup test_sourced_only_with_guard "Helper exists, is guarded and python-free"
-run_test_with_setup test_removes_exact_block_and_preceding_blank "Exact block + one preceding blank line removed"
-run_test_with_setup test_block_on_first_line "Block on line 1 is removed"
-run_test_with_setup test_only_one_blank_line_consumed "Only one preceding blank line consumed"
-run_test_with_setup test_hand_edited_block_left_alone "Hand-edited block left untouched"
-run_test_with_setup test_missing_file_returns_1 "Missing rc file returns 1"
-run_test_with_setup test_idempotent "Removal is idempotent"
-run_test_with_setup test_no_temp_files_left "Temp file is cleaned up"
+run_test test_sourced_only_with_guard "Helper exists, is guarded and python-free"
+run_test test_removes_exact_block_and_preceding_blank "Exact block + one preceding blank line removed"
+run_test test_block_on_first_line "Block on line 1 is removed"
+run_test test_only_one_blank_line_consumed "Only one preceding blank line consumed"
+run_test test_hand_edited_block_left_alone "Hand-edited block left untouched"
+run_test test_missing_file_returns_1 "Missing rc file returns 1"
+run_test test_idempotent "Removal is idempotent"
+run_test test_no_temp_files_left "Temp file is cleaned up"
 
 test_trailing_newline_in_text_ignored() {
     printf 'before\n%s\nafter\n' "$BLOCK" >"$RC"
@@ -148,10 +142,10 @@ test_failed_copy_back_keeps_full_copy() {
         "The kept file holds the complete edited content"
 }
 
-run_test_with_setup test_trailing_newline_in_text_ignored "Trailing newline on TEXT is ignored"
-run_test_with_setup test_empty_text_never_matches "Empty TEXT never matches"
-run_test_with_setup test_mode_preserved "rc file mode preserved by in-place rewrite"
-run_test_with_setup test_failed_copy_back_keeps_full_copy "Failed copy-back keeps the full copy and returns 2"
+run_test test_trailing_newline_in_text_ignored "Trailing newline on TEXT is ignored"
+run_test test_empty_text_never_matches "Empty TEXT never matches"
+run_test test_mode_preserved "rc file mode preserved by in-place rewrite"
+run_test test_failed_copy_back_keeps_full_copy "Failed copy-back keeps the full copy and returns 2"
 
 # A mktemp failure (e.g. the rc file's directory is not writable) must return 1
 # and leave FILE untouched. Stub mktemp on PATH rather than chmod the directory:
@@ -177,7 +171,7 @@ test_mktemp_failure_leaves_file_unchanged() {
         "No stray temp file is left beside the rc file"
 }
 
-run_test_with_setup test_mktemp_failure_leaves_file_unchanged "mktemp failure returns 1 and leaves the file unchanged"
+run_test test_mktemp_failure_leaves_file_unchanged "mktemp failure returns 1 and leaves the file unchanged"
 
 # The matcher must not read past EOF: an unset awk element is "", so a TEXT
 # ending in a blank line could otherwise "match" a block that ends the file.
@@ -195,8 +189,8 @@ test_truncated_block_at_eof_left_alone() {
     assert_equals "$orig" "$(command cat "$RC")" "Truncated block left untouched"
 }
 
-run_test_with_setup test_no_match_past_eof "Matcher never reads past EOF"
-run_test_with_setup test_truncated_block_at_eof_left_alone "Block truncated at EOF left untouched"
+run_test test_no_match_past_eof "Matcher never reads past EOF"
+run_test test_truncated_block_at_eof_left_alone "Block truncated at EOF left untouched"
 
 # ---------------------------------------------------------------------------
 # #1752: rc_remove_block_report — the shared status->message mapping used by
@@ -256,8 +250,8 @@ STUB
     assert_contains "$out" "rc=0" "A failed copy-back still returns 0"
 }
 
-run_test_with_setup test_report_removed_goes_to_info "#1752: report sends a removal to the info logger"
-run_test_with_setup test_report_no_match_is_silent "#1752: report is silent and returns 0 on no match"
-run_test_with_setup test_report_copy_back_failure_goes_to_warn "#1752: report sends a copy-back failure to the warn logger"
+run_test test_report_removed_goes_to_info "#1752: report sends a removal to the info logger"
+run_test test_report_no_match_is_silent "#1752: report is silent and returns 0 on no match"
+run_test test_report_copy_back_failure_goes_to_warn "#1752: report sends a copy-back failure to the warn logger"
 
 generate_report

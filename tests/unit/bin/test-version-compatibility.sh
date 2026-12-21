@@ -371,47 +371,38 @@ test_update_matrix_timestamp() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Build args tests
-run_test_with_setup test_minimal_variant_args "Minimal variant build args"
-run_test_with_setup test_python_dev_variant_args "Python-dev variant build args"
-run_test_with_setup test_rust_golang_variant_args "Rust-golang variant build args"
-run_test_with_setup test_polyglot_variant_args "Polyglot variant build args"
+run_test test_minimal_variant_args "Minimal variant build args"
+run_test test_python_dev_variant_args "Python-dev variant build args"
+run_test test_rust_golang_variant_args "Rust-golang variant build args"
+run_test test_polyglot_variant_args "Polyglot variant build args"
 
 # Version JSON generation tests
-run_test_with_setup test_version_json_generation_single_language "JSON generation: single language"
-run_test_with_setup test_version_json_generation_multiple_languages "JSON generation: multiple languages"
-run_test_with_setup test_version_json_generation_no_versions "JSON generation: no versions"
+run_test test_version_json_generation_single_language "JSON generation: single language"
+run_test test_version_json_generation_multiple_languages "JSON generation: multiple languages"
+run_test test_version_json_generation_no_versions "JSON generation: no versions"
 
 # Matrix entry tests
-run_test_with_setup test_matrix_entry_format "Matrix entry format"
-run_test_with_setup test_matrix_entry_with_notes "Matrix entry with notes"
+run_test test_matrix_entry_format "Matrix entry format"
+run_test test_matrix_entry_with_notes "Matrix entry with notes"
 
 # Schema validation tests
-run_test_with_setup test_compatibility_matrix_schema "Compatibility matrix schema"
-run_test_with_setup test_version_set_structure "Version set structure"
+run_test test_compatibility_matrix_schema "Compatibility matrix schema"
+run_test test_version_set_structure "Version set structure"
 
 # Counter tests
-run_test_with_setup test_test_counters "Test counter functionality"
+run_test test_test_counters "Test counter functionality"
 
 # Extraction tests
-run_test_with_setup test_sources_matrix_update "Sources matrix-update.sh library"
-run_test_with_setup test_matrix_update_has_function "Matrix update library defines update_matrix"
+run_test test_sources_matrix_update "Sources matrix-update.sh library"
+run_test test_matrix_update_has_function "Matrix update library defines update_matrix"
 
 # Update matrix tests
-run_test_with_setup test_update_matrix_jq_available "Update matrix jq availability"
-run_test_with_setup test_update_matrix_entry_replacement "Update matrix entry replacement"
-run_test_with_setup test_update_matrix_language_versions "Update matrix language versions"
-run_test_with_setup test_update_matrix_fallback "Update matrix fallback to JSONL"
-run_test_with_setup test_update_matrix_timestamp "Update matrix timestamp"
+run_test test_update_matrix_jq_available "Update matrix jq availability"
+run_test test_update_matrix_entry_replacement "Update matrix entry replacement"
+run_test test_update_matrix_language_versions "Update matrix language versions"
+run_test test_update_matrix_fallback "Update matrix fallback to JSONL"
+run_test test_update_matrix_timestamp "Update matrix timestamp"
 
 # Generate test report
 generate_report

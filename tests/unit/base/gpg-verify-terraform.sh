@@ -32,14 +32,6 @@ teardown() {
     fi
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -114,7 +106,7 @@ run_test test_uses_hashicorp_keyring "Uses 'hashicorp' keyring name"
 run_test test_url_pattern_sha256sums "URL pattern: SHA256SUMS"
 
 # Functional tests
-run_test_with_setup test_shasums_download_failure_returns_1 "SHA256SUMS download failure returns 1"
+run_test test_shasums_download_failure_returns_1 "SHA256SUMS download failure returns 1"
 
 # Generate test report
 generate_report

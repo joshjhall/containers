@@ -67,18 +67,10 @@ test_example_functionality() {
     assert_equals "expected" "actual" "Test description"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
-# Run all tests
-run_test_with_setup test_example_functionality "Example functionality works"
+# Run all tests — run_test calls setup before and teardown after each test,
+# so do not wrap it in another setup/teardown pair (that double-runs setup and
+# leaks the first scratch dir, #1998)
+run_test test_example_functionality "Example functionality works"
 
 # Generate test report
 generate_report

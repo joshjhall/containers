@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Unit tests for the "no setup/teardown wrapper around run_test" policy (#1998).
+#
+# The framework's run_test (tests/framework.sh) already calls setup before and
+# teardown after every test. Suites used to wrap it in a local helper
+# (`{ setup; run_test "$1" "$2"; teardown; }`, name in WRAPPER_NAME below),
+# which ran setup TWICE per test: the second call overwrote TEST_TEMP_DIR and
+# the first scratch dir (often holding stub binaries) was never removed — one
+# orphaned dir per test per run under TEST_SCRATCH_BASE.
+#
+# This gate (1) forbids the wrapper name anywhere under tests/ and docs/,
+# (2) forbids any renamed wrapper that calls setup immediately before
+# run_test, and (3) proves behaviorally that a single run_test leaves the
+# scratch base empty while the old wrapper shape leaks exactly one dir — so the
+# check discriminates rather than passing vacuously.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../framework.sh"
+
+init_test_framework
+
+test_suite "run_test wrapper policy tests"
+
+# Built from pieces so this file does not match its own scan.
+WRAPPER_NAME="run_test_with""_setup"
+
+# _scan_wrapper_name DIR... — print every line naming the banned wrapper.
+_scan_wrapper_name() {
+    command grep -rnF --include='*.sh' --include='*.md' "$WRAPPER_NAME" "$@" 2>/dev/null || true
+}
+
+# _scan_setup_then_run_test FILE... — print FILE:LINE for any `setup` line
+# immediately followed by a `run_test` line (a wrapper under another name).
+_scan_setup_then_run_test() {
+    command awk '
+        FNR == 1 { prev = "" }
+        prev ~ /^[[:space:]]*setup[[:space:]]*(;.*)?$/ && /^[[:space:]]*run_test[[:space:]]/ {
+            print FILENAME ":" FNR
+        }
+        { prev = $0 }
+    ' "$@"
+}
+
+test_no_wrapper_name_in_repo() {
+    local hits
+    hits=$(_scan_wrapper_name "$PROJECT_ROOT/tests" "$PROJECT_ROOT/docs")
+    assert_equals "" "$hits" \
+        "No suite or doc may define or call $WRAPPER_NAME (run_test already brackets setup/teardown)"
+}
+
+test_no_renamed_wrapper_in_tests() {
+    local files hits
+    # This file is excluded: its mutant fixture and leak demo contain the
+    # banned shape on purpose (the mutation test proves the scan still fires).
+    files=$(command find "$PROJECT_ROOT/tests" -name '*.sh' -type f \
+        ! -name "$(basename "${BASH_SOURCE[0]}")" | command sort)
+    # shellcheck disable=SC2086  # word-split the file list intentionally
+    hits=$(_scan_setup_then_run_test $files)
+    assert_equals "" "$hits" \
+        "No function may call setup immediately before run_test (double setup)"
+}
+
+test_scans_detect_reintroduced_wrapper() {
+    local scratch
+    scratch=$(mktemp -d "$TEST_SCRATCH_BASE/policy-mutant.XXXXXX")
+    command cat >"$scratch/suite.sh" <<EOF
+${WRAPPER_NAME}() {
+    setup
+    run_test "\$1" "\$2"
+    teardown
+}
+${WRAPPER_NAME} test_x "x"
+EOF
+    local name_hits renamed_hits
+    name_hits=$(_scan_wrapper_name "$scratch" | command wc -l)
+    renamed_hits=$(_scan_setup_then_run_test "$scratch/suite.sh")
+    command rm -rf "$scratch"
+
+    assert_equals "2" "${name_hits// /}" "Name scan flags the definition and the call"
+    assert_equals "$scratch/suite.sh:3" "$renamed_hits" \
+        "Shape scan flags the setup→run_test pair at its run_test line"
+}
+
+# _count_leftover_dirs MODE — run one passing test through run_test (MODE=plain)
+# or through the old wrapper shape (MODE=wrapper) against a private scratch
+# base whose setup mkdirs a per-test dir and whose teardown removes it; print
+# how many dirs remain afterwards. Runs in a subshell so the redefined
+# setup/teardown and the inner test's verdict never touch this suite.
+_count_leftover_dirs() {
+    local mode="$1" base
+    base=$(mktemp -d "$TEST_SCRATCH_BASE/leak-$mode.XXXXXX")
+    (
+        setup() { TEST_TEMP_DIR=$(mktemp -d "$base/t.XXXXXX"); }
+        teardown() { command rm -rf "${TEST_TEMP_DIR:-}"; }
+        _inner_test() { return 0; }
+        if [ "$mode" = wrapper ]; then
+            setup
+            run_test _inner_test "inner"
+            teardown
+        else
+            run_test _inner_test "inner"
+        fi
+    ) >/dev/null 2>&1
+    command find "$base" -mindepth 1 -maxdepth 1 -type d | command wc -l
+    command rm -rf "$base"
+}
+
+test_run_test_leaves_no_orphan_dir() {
+    local left
+    left=$(_count_leftover_dirs plain)
+    assert_equals "0" "${left// /}" "run_test alone leaves no scratch dir behind"
+}
+
+test_wrapper_shape_leaks_one_dir() {
+    local left
+    left=$(_count_leftover_dirs wrapper)
+    assert_equals "1" "${left// /}" \
+        "The old setup+run_test+teardown wrapper orphans exactly one dir (the leak this gate prevents)"
+}
+
+run_test test_no_wrapper_name_in_repo "Wrapper name absent from tests/ and docs/"
+run_test test_no_renamed_wrapper_in_tests "No renamed setup→run_test wrapper in tests/"
+run_test test_scans_detect_reintroduced_wrapper "Scans flag a reintroduced wrapper (mutation)"
+run_test test_run_test_leaves_no_orphan_dir "run_test leaves the scratch base empty"
+run_test test_wrapper_shape_leaks_one_dir "Old wrapper shape leaks one dir (discriminates)"
+
+generate_report

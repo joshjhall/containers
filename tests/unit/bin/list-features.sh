@@ -183,28 +183,21 @@ teardown() {
     : # No teardown needed
 }
 
-# Run test with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_script_exists "Script exists and is executable"
-run_test_with_setup test_help_output "Help output is correct"
-run_test_with_setup test_table_output "Table output works"
-run_test_with_setup test_json_output "JSON output works"
-run_test_with_setup test_filter_language "Filter by language category"
-run_test_with_setup test_filter_cloud "Filter by cloud category"
-run_test_with_setup test_json_with_filter "JSON with filter combination"
-run_test_with_setup test_invalid_category_filter "Invalid category filter handled"
-run_test_with_setup test_unknown_option "Unknown option shows error"
-run_test_with_setup test_detects_python_feature "Python feature is detected"
-run_test_with_setup test_detects_docker_feature "Docker feature is detected"
-run_test_with_setup test_category_assignment "Categories are properly assigned"
+run_test test_script_exists "Script exists and is executable"
+run_test test_help_output "Help output is correct"
+run_test test_table_output "Table output works"
+run_test test_json_output "JSON output works"
+run_test test_filter_language "Filter by language category"
+run_test test_filter_cloud "Filter by cloud category"
+run_test test_json_with_filter "JSON with filter combination"
+run_test test_invalid_category_filter "Invalid category filter handled"
+run_test test_unknown_option "Unknown option shows error"
+run_test test_detects_python_feature "Python feature is detected"
+run_test test_detects_docker_feature "Docker feature is detected"
+run_test test_category_assignment "Categories are properly assigned"
 
 # Generate test report
 generate_report

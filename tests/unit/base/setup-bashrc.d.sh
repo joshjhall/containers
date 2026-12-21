@@ -242,25 +242,17 @@ EOF
     assert_equals "$line_count_before" "$line_count_after" "Sourcing not duplicated"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_bashrc_d_directory_created "bashrc.d directory is created"
-run_test_with_setup test_bashrc_sourcing_added "Sourcing added to bash.bashrc"
-run_test_with_setup test_bash_env_created "bash_env file created for non-interactive shells"
-run_test_with_setup test_bash_env_executable "bash_env is executable"
-run_test_with_setup test_base_paths_script "Base paths script created"
-run_test_with_setup test_base_paths_executable "Base paths script is executable"
-run_test_with_setup test_script_numbering "Script uses proper numbering for order"
-run_test_with_setup test_idempotent_sourcing "Sourcing is idempotent"
+run_test test_bashrc_d_directory_created "bashrc.d directory is created"
+run_test test_bashrc_sourcing_added "Sourcing added to bash.bashrc"
+run_test test_bash_env_created "bash_env file created for non-interactive shells"
+run_test test_bash_env_executable "bash_env is executable"
+run_test test_base_paths_script "Base paths script created"
+run_test test_base_paths_executable "Base paths script is executable"
+run_test test_script_numbering "Script uses proper numbering for order"
+run_test test_idempotent_sourcing "Sourcing is idempotent"
 
 # Generate test report
 generate_report

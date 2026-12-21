@@ -196,26 +196,18 @@ test_full_header_then_bootstrap_is_noop() {
         "Bootstrap is no-op when already loaded via full header"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests (bootstrap tests first to avoid function leakage)
-run_test_with_setup test_bootstrap_defines_core_functions \
+run_test test_bootstrap_defines_core_functions \
     "Bootstrap defines core functions"
-run_test_with_setup test_bootstrap_does_not_define_optional_functions \
+run_test test_bootstrap_does_not_define_optional_functions \
     "Bootstrap does not define optional-module functions"
-run_test_with_setup test_full_header_defines_all_functions \
+run_test test_full_header_defines_all_functions \
     "Full header defines all expected functions"
-run_test_with_setup test_bootstrap_then_full_header_no_double_execution \
+run_test test_bootstrap_then_full_header_no_double_execution \
     "Bootstrap then full header composes without double execution"
-run_test_with_setup test_full_header_then_bootstrap_is_noop \
+run_test test_full_header_then_bootstrap_is_noop \
     "Full header then bootstrap is a no-op"
 
 # Generate test report

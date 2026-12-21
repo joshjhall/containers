@@ -34,14 +34,6 @@ teardown() {
         AZURE_CLIENT_ID AZURE_CLIENT_SECRET TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source file loaded
 _run_azure_subshell() {
     bash -c "
@@ -297,37 +289,37 @@ test_uppercase_conversion() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_load_secrets_from_azure "Defines load_secrets_from_azure function"
-run_test_with_setup test_defines_azure_check_authentication "Defines check authentication function"
-run_test_with_setup test_defines_azure_login_service_principal "Defines service principal login"
-run_test_with_setup test_defines_health_check "Defines health check function"
-run_test_with_setup test_defines_certificate_loader "Defines certificate loader function"
-run_test_with_setup test_vault_url_construction "Vault URL construction pattern"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_load_secrets_from_azure "Defines load_secrets_from_azure function"
+run_test test_defines_azure_check_authentication "Defines check authentication function"
+run_test test_defines_azure_login_service_principal "Defines service principal login"
+run_test test_defines_health_check "Defines health check function"
+run_test test_defines_certificate_loader "Defines certificate loader function"
+run_test test_vault_url_construction "Vault URL construction pattern"
 
 # Main function
-run_test_with_setup test_disabled_when_not_enabled "Disabled when not enabled"
-run_test_with_setup test_disabled_by_default "Disabled by default"
-run_test_with_setup test_returns_error_when_vault_name_missing "Error when vault name missing"
-run_test_with_setup test_returns_error_when_az_cli_missing "Error when az CLI missing"
-run_test_with_setup test_returns_error_when_jq_missing "Error when jq missing"
+run_test test_disabled_when_not_enabled "Disabled when not enabled"
+run_test test_disabled_by_default "Disabled by default"
+run_test test_returns_error_when_vault_name_missing "Error when vault name missing"
+run_test test_returns_error_when_az_cli_missing "Error when az CLI missing"
+run_test test_returns_error_when_jq_missing "Error when jq missing"
 
 # Authentication
-run_test_with_setup test_service_principal_requires_all_three "Service principal requires all creds"
-run_test_with_setup test_service_principal_with_all_creds "Service principal succeeds with creds"
+run_test test_service_principal_requires_all_three "Service principal requires all creds"
+run_test test_service_principal_with_all_creds "Service principal succeeds with creds"
 
 # Health check
-run_test_with_setup test_health_check_when_disabled "Health check passes when disabled"
-run_test_with_setup test_health_check_vault_name_missing "Health check fails when vault name missing"
-run_test_with_setup test_health_check_without_az_cli "Health check fails without az CLI"
+run_test test_health_check_when_disabled "Health check passes when disabled"
+run_test test_health_check_vault_name_missing "Health check fails when vault name missing"
+run_test test_health_check_without_az_cli "Health check fails without az CLI"
 
 # Certificate support
-run_test_with_setup test_certificate_requires_name_and_path "Certificate requires name and path"
-run_test_with_setup test_certificate_when_disabled "Certificate fails when disabled"
+run_test test_certificate_requires_name_and_path "Certificate requires name and path"
+run_test test_certificate_when_disabled "Certificate fails when disabled"
 
 # Name normalization
-run_test_with_setup test_hyphen_to_underscore_conversion "Hyphens to underscores"
-run_test_with_setup test_uppercase_conversion "Names to uppercase"
+run_test test_hyphen_to_underscore_conversion "Hyphens to underscores"
+run_test test_uppercase_conversion "Names to uppercase"
 
 # Generate test report
 generate_report

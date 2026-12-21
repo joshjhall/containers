@@ -38,12 +38,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Run launcher $1 in a clean env with the scratch cache; remaining args are
 # extra env assignments, then `--`, then the launcher's own args.
 _run() {

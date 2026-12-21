@@ -22,7 +22,7 @@ test_suite "Workspace FS Health Refusal Report Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_repo,
 # plant_git_pointer, run_fs_health_workspace, get_ignorecase_at,
-# seed_outside_repo, assert_utf8_locale_applies, run_test_with_setup. Sourced
+# seed_outside_repo, assert_utf8_locale_applies. Sourced
 # after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
@@ -596,26 +596,26 @@ test_registered_to_refusal_escapes_planted_name() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_log_prefix_matches_the_script_output "The derived log prefix is the one the script prints"
-run_test_with_setup test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
-run_test_with_setup test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
-run_test_with_setup test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
-run_test_with_setup test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
-run_test_with_setup test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
-run_test_with_setup test_unopenable_git_dir_report_caps_git_reason "The unopenable report caps git's reason"
-run_test_with_setup test_unopenable_git_dir_report_keeps_at_cap_reason_whole "The unopenable report keeps an at-cap reason whole"
-run_test_with_setup test_unopenable_git_dir_report_neutralizes_bidi_in_reason "The unopenable report relays only printable ASCII"
-run_test_with_setup test_unopenable_git_dir_report_caps_after_neutralizing "The unopenable report caps after neutralizing"
-run_test_with_setup test_unopenable_git_dir_report_escapes_bidi_in_the_name "The unopenable report escapes bidi in the name"
-run_test_with_setup test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
-run_test_with_setup test_unopenable_git_dir_report_falls_back_to_the_first_line "Without a fatal: line the report relays git's first line"
-run_test_with_setup test_unopenable_git_dir_report_names_empty_stderr "The unopenable report names silent git stderr"
-run_test_with_setup test_trust_gate_closes_its_scratch_descriptor_per_entry "The trust gate leaks no descriptor per repo"
-run_test_with_setup test_unopenable_git_dir_report_when_scratch_file_cannot_be_opened "The unopenable report names an unopenable scratch file"
-run_test_with_setup test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
-run_test_with_setup test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
-run_test_with_setup test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
-run_test_with_setup test_registered_to_refusal_escapes_planted_name "The registered-to refusal escapes a planted name"
+run_test test_log_prefix_matches_the_script_output "The derived log prefix is the one the script prints"
+run_test test_unopenable_git_dir_is_reported "A .git git cannot open is reported, not dropped"
+run_test test_unopenable_git_dir_at_workspace_root_is_reported "An unopenable .git at the workspace root is reported"
+run_test test_unopenable_git_dir_report_escapes_the_name "The unopenable-git-dir report escapes the name"
+run_test test_unopenable_git_dir_report_neutralizes_git_reason "The unopenable report neutralizes git's reason"
+run_test test_unopenable_git_dir_report_prefers_the_fatal_line "The unopenable report prefers git's fatal line"
+run_test test_unopenable_git_dir_report_caps_git_reason "The unopenable report caps git's reason"
+run_test test_unopenable_git_dir_report_keeps_at_cap_reason_whole "The unopenable report keeps an at-cap reason whole"
+run_test test_unopenable_git_dir_report_neutralizes_bidi_in_reason "The unopenable report relays only printable ASCII"
+run_test test_unopenable_git_dir_report_caps_after_neutralizing "The unopenable report caps after neutralizing"
+run_test test_unopenable_git_dir_report_escapes_bidi_in_the_name "The unopenable report escapes bidi in the name"
+run_test test_unopenable_git_dir_report_without_scratch_file "The unopenable report names a missing scratch file"
+run_test test_unopenable_git_dir_report_falls_back_to_the_first_line "Without a fatal: line the report relays git's first line"
+run_test test_unopenable_git_dir_report_names_empty_stderr "The unopenable report names silent git stderr"
+run_test test_trust_gate_closes_its_scratch_descriptor_per_entry "The trust gate leaks no descriptor per repo"
+run_test test_unopenable_git_dir_report_when_scratch_file_cannot_be_opened "The unopenable report names an unopenable scratch file"
+run_test test_killed_scan_leaves_no_scratch_file "Killing the scan mid-git leaves no scratch file"
+run_test test_trust_gate_refusals_escape_planted_names "Trust-gate refusals escape planted names"
+run_test test_trust_gate_refusal_escapes_planted_git_dir_path "A refusal escapes a planted git-dir path"
+run_test test_registered_to_refusal_escapes_planted_name "The registered-to refusal escapes a planted name"
 
 # Generate test report
 generate_report

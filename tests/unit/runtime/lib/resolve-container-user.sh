@@ -269,34 +269,21 @@ GETENT_FAIL_EOF
 }
 
 # Run tests
-#
-# run_test_with_setup is a local helper (the framework's run_test does not
-# bracket each case with setup/teardown), matching the sibling suite in
-# tests/unit/runtime/workspace-fs-health.sh.
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 run_test test_resolver_function_defined "Function is defined after sourcing"
-run_test_with_setup test_resolves_from_container_uid "Resolves from CONTAINER_UID"
-run_test_with_setup test_container_uid_wins_over_shape_match "CONTAINER_UID wins over shape match"
-run_test_with_setup test_container_uid_zero_does_not_resolve_root "CONTAINER_UID=0 does not resolve root"
-run_test_with_setup test_container_uid_nologin_account_rejected "CONTAINER_UID naming a nologin account is rejected"
-run_test_with_setup test_container_uid_root_rejected_with_no_fallback "CONTAINER_UID=0 fails when no regular user exists"
-run_test_with_setup test_falls_back_when_container_uid_unknown "Unmatched CONTAINER_UID falls through"
-run_test_with_setup test_resolves_by_shape_without_container_uid "Resolves by user shape"
-run_test_with_setup test_resolves_uid_below_1000 "Sub-1000 UID resolves (Zed remap regression)"
-run_test_with_setup test_skips_nologin_accounts "Skips nologin accounts"
-run_test_with_setup test_skips_false_shell_accounts "Skips /usr/bin/false accounts"
-run_test_with_setup test_skips_accounts_outside_home "Skips accounts outside /home"
-run_test_with_setup test_never_selects_root "Never selects root"
-run_test_with_setup test_returns_nonzero_when_unresolvable "Returns non-zero when unresolvable"
-run_test_with_setup test_survives_set_e_caller "Survives a set -e caller on a getent miss"
+run_test test_resolves_from_container_uid "Resolves from CONTAINER_UID"
+run_test test_container_uid_wins_over_shape_match "CONTAINER_UID wins over shape match"
+run_test test_container_uid_zero_does_not_resolve_root "CONTAINER_UID=0 does not resolve root"
+run_test test_container_uid_nologin_account_rejected "CONTAINER_UID naming a nologin account is rejected"
+run_test test_container_uid_root_rejected_with_no_fallback "CONTAINER_UID=0 fails when no regular user exists"
+run_test test_falls_back_when_container_uid_unknown "Unmatched CONTAINER_UID falls through"
+run_test test_resolves_by_shape_without_container_uid "Resolves by user shape"
+run_test test_resolves_uid_below_1000 "Sub-1000 UID resolves (Zed remap regression)"
+run_test test_skips_nologin_accounts "Skips nologin accounts"
+run_test test_skips_false_shell_accounts "Skips /usr/bin/false accounts"
+run_test test_skips_accounts_outside_home "Skips accounts outside /home"
+run_test test_never_selects_root "Never selects root"
+run_test test_returns_nonzero_when_unresolvable "Returns non-zero when unresolvable"
+run_test test_survives_set_e_caller "Survives a set -e caller on a getent miss"
 
 # Generate test report
 generate_report

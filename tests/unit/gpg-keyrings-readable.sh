@@ -37,15 +37,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # check_keyring <keyring_dir> <scratch_dir>
 # Copy the keyring to a private scratch GNUPGHOME (gpg must not write into the
 # repo) and list its keys. Returns 0 only when gpg exits 0 AND lists >=1 key.
@@ -103,8 +94,8 @@ test_check_rejects_appended_byte() {
     fi
 }
 
-run_test_with_setup test_committed_keyrings_readable "Every committed keyring is readable by gpg"
-run_test_with_setup test_check_rejects_appended_byte "Readability check rejects a byte-appended keyring"
+run_test test_committed_keyrings_readable "Every committed keyring is readable by gpg"
+run_test test_check_rejects_appended_byte "Readability check rejects a byte-appended keyring"
 
 # Generate test report
 generate_report

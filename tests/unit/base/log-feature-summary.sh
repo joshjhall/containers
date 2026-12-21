@@ -46,14 +46,6 @@ teardown() {
 # Helper Functions
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Tests
 # ============================================================================
@@ -209,16 +201,16 @@ test_summary_unknown_argument_warning() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_summary_with_all_fields "Summary with all fields populated"
-run_test_with_setup test_summary_with_minimal_fields "Summary with minimal fields"
-run_test_with_setup test_summary_with_version_only "Summary with version only"
-run_test_with_setup test_summary_with_env_vars "Summary with environment variables"
-run_test_with_setup test_summary_with_unset_env_var "Summary with unset environment variable"
-run_test_with_setup test_summary_writes_to_log_file "Summary writes to log file"
-run_test_with_setup test_summary_formats_paths_as_list "Summary formats paths as list"
-run_test_with_setup test_summary_includes_check_build_logs_command "Summary includes check-build-logs command"
-run_test_with_setup test_summary_masks_secret_env_vars "Summary masks secret environment variables"
-run_test_with_setup test_summary_unknown_argument_warning "Summary handles unknown arguments"
+run_test test_summary_with_all_fields "Summary with all fields populated"
+run_test test_summary_with_minimal_fields "Summary with minimal fields"
+run_test test_summary_with_version_only "Summary with version only"
+run_test test_summary_with_env_vars "Summary with environment variables"
+run_test test_summary_with_unset_env_var "Summary with unset environment variable"
+run_test test_summary_writes_to_log_file "Summary writes to log file"
+run_test test_summary_formats_paths_as_list "Summary formats paths as list"
+run_test test_summary_includes_check_build_logs_command "Summary includes check-build-logs command"
+run_test test_summary_masks_secret_env_vars "Summary masks secret environment variables"
+run_test test_summary_unknown_argument_warning "Summary handles unknown arguments"
 
 # Generate test report
 generate_report

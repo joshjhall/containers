@@ -39,12 +39,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # make_src <dir> [corrupt|no-trustdb] — a source keyring dir from the good one.
 # "corrupt" appends one newline to pubring.kbx (the #1410 damage).
 make_src() {
@@ -430,23 +424,23 @@ test_lib_syntax() {
 # ---------------------------------------------------------------------------
 # Run all tests
 # ---------------------------------------------------------------------------
-run_test_with_setup test_count_good_keyring "count_keyring_keys: counts a readable keyring without writing to it"
-run_test_with_setup test_count_corrupt_keyring_fails "count_keyring_keys: corrupt keyring fails"
-run_test_with_setup test_count_missing_pubring_fails "count_keyring_keys: missing pubring.kbx fails and leaves no scratch"
-run_test_with_setup test_count_empty_keyring_fails "count_keyring_keys: keyring with no keys fails"
-run_test_with_setup test_make_empty_keybox_overrides_use_keyboxd "make_empty_keybox: a planted use-keyboxd still yields a .kbx, no public-keys.d/"
-run_test_with_setup test_swap_replaces_existing "swap: replaces an existing keyring byte-exact"
-run_test_with_setup test_swap_first_install "swap: installs where no keyring exists yet"
-run_test_with_setup test_swap_mirrors_source_without_trustdb "swap: no stale trustdb.gpg when the source ships none"
-run_test_with_setup test_swap_unreadable_source_keeps_existing "swap: unreadable source keeps the existing keyring"
-run_test_with_setup test_swap_install_failure_restores "swap: install failure restores the existing keyring"
-run_test_with_setup test_swap_move_aside_failure_keeps_existing "swap: move-aside failure keeps the existing keyring"
-run_test_with_setup test_swap_staging_mktemp_failure "swap: staging mktemp failure fails closed"
-run_test_with_setup test_swap_holder_mktemp_failure "swap: move-aside holder mktemp failure fails closed"
-run_test_with_setup test_swap_scratch_mktemp_failure "swap: count scratch mktemp failure fails closed"
-run_test_with_setup test_swap_failed_restore_reports_stranded "swap: failed restore reports the stranded path"
-run_test_with_setup test_lib_sets_no_shell_options "keyring-swap.sh sets no shell options"
-run_test_with_setup test_lib_syntax "keyring-swap.sh has valid bash syntax"
+run_test test_count_good_keyring "count_keyring_keys: counts a readable keyring without writing to it"
+run_test test_count_corrupt_keyring_fails "count_keyring_keys: corrupt keyring fails"
+run_test test_count_missing_pubring_fails "count_keyring_keys: missing pubring.kbx fails and leaves no scratch"
+run_test test_count_empty_keyring_fails "count_keyring_keys: keyring with no keys fails"
+run_test test_make_empty_keybox_overrides_use_keyboxd "make_empty_keybox: a planted use-keyboxd still yields a .kbx, no public-keys.d/"
+run_test test_swap_replaces_existing "swap: replaces an existing keyring byte-exact"
+run_test test_swap_first_install "swap: installs where no keyring exists yet"
+run_test test_swap_mirrors_source_without_trustdb "swap: no stale trustdb.gpg when the source ships none"
+run_test test_swap_unreadable_source_keeps_existing "swap: unreadable source keeps the existing keyring"
+run_test test_swap_install_failure_restores "swap: install failure restores the existing keyring"
+run_test test_swap_move_aside_failure_keeps_existing "swap: move-aside failure keeps the existing keyring"
+run_test test_swap_staging_mktemp_failure "swap: staging mktemp failure fails closed"
+run_test test_swap_holder_mktemp_failure "swap: move-aside holder mktemp failure fails closed"
+run_test test_swap_scratch_mktemp_failure "swap: count scratch mktemp failure fails closed"
+run_test test_swap_failed_restore_reports_stranded "swap: failed restore reports the stranded path"
+run_test test_lib_sets_no_shell_options "keyring-swap.sh sets no shell options"
+run_test test_lib_syntax "keyring-swap.sh has valid bash syntax"
 
 # Generate test report
 generate_report

@@ -35,7 +35,7 @@ test_suite "Workspace FS Health Bidi Name Escaping Tests"
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_repo,
 # make_committed_repo, seed_outside_repo, seed_two_worktrees, plant_git_pointer,
 # swap_git_stub, unenterable_git_dir_stub, assert_utf8_locale_applies,
-# run_fs_health_workspace, run_fs_health_stderr, run_test_with_setup.
+# run_fs_health_workspace, run_fs_health_stderr.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # U+202E RIGHT-TO-LEFT OVERRIDE, as raw UTF-8 bytes and as C-locale %q prints them.
@@ -281,17 +281,17 @@ test_refuse_restores_the_callers_locale() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_symlink_refusal_escapes_bidi "The symlink refusal escapes bidi in the name"
-run_test_with_setup test_neither_own_refusal_escapes_bidi "The neither-own refusal escapes bidi in the name"
-run_test_with_setup test_registered_to_refusal_escapes_bidi "The registered-to refusal escapes bidi in the name"
-run_test_with_setup test_unenterable_git_dir_refusal_escapes_bidi "The unenterable-git-dir refusal escapes bidi in the name"
-run_test_with_setup test_worktree_unregistered_refusal_escapes_bidi "The worktree containment refusal escapes bidi"
-run_test_with_setup test_worktree_back_pointer_refusal_escapes_bidi "The worktree back-pointer refusal escapes bidi"
-run_test_with_setup test_submodule_path_refusal_escapes_bidi "The submodule path refusal escapes bidi"
-run_test_with_setup test_submodule_git_dir_refusal_escapes_bidi "The submodule git-dir refusal escapes bidi"
-run_test_with_setup test_git_dir_changed_warning_escapes_bidi "The changed-git-dir warning escapes bidi"
-run_test_with_setup test_stale_index_lock_report_escapes_bidi "The stale index.lock report escapes bidi"
-run_test_with_setup test_refuse_restores_the_callers_locale "fs_health_refuse restores the caller's locale"
+run_test test_symlink_refusal_escapes_bidi "The symlink refusal escapes bidi in the name"
+run_test test_neither_own_refusal_escapes_bidi "The neither-own refusal escapes bidi in the name"
+run_test test_registered_to_refusal_escapes_bidi "The registered-to refusal escapes bidi in the name"
+run_test test_unenterable_git_dir_refusal_escapes_bidi "The unenterable-git-dir refusal escapes bidi in the name"
+run_test test_worktree_unregistered_refusal_escapes_bidi "The worktree containment refusal escapes bidi"
+run_test test_worktree_back_pointer_refusal_escapes_bidi "The worktree back-pointer refusal escapes bidi"
+run_test test_submodule_path_refusal_escapes_bidi "The submodule path refusal escapes bidi"
+run_test test_submodule_git_dir_refusal_escapes_bidi "The submodule git-dir refusal escapes bidi"
+run_test test_git_dir_changed_warning_escapes_bidi "The changed-git-dir warning escapes bidi"
+run_test test_stale_index_lock_report_escapes_bidi "The stale index.lock report escapes bidi"
+run_test test_refuse_restores_the_callers_locale "fs_health_refuse restores the caller's locale"
 
 # Generate test report
 generate_report

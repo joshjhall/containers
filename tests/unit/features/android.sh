@@ -444,31 +444,23 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_api_level_validation "API level validation works"
-run_test_with_setup test_ndk_version_validation "NDK version validation works"
-run_test_with_setup test_cmdline_tools_version_validation "cmdline-tools version validation works"
-run_test_with_setup test_sdk_directory_structure "SDK directory structure is correct"
-run_test_with_setup test_build_tools "Build tools are installed correctly"
-run_test_with_setup test_ndk_installation "NDK installation is correct"
-run_test_with_setup test_license_acceptance "License acceptance is configured"
-run_test_with_setup test_android_environment_variables "Android environment variables are set"
-run_test_with_setup test_android_aliases "Android aliases are defined"
-run_test_with_setup test_cache_directories "Cache directories are configured"
-run_test_with_setup test_java_prerequisite "Java prerequisite check works"
-run_test_with_setup test_api_level_parsing "API level parsing works"
-run_test_with_setup test_android_verification "Android verification script works"
-run_test_with_setup test_android_helpers "Android helper functions work"
+run_test test_api_level_validation "API level validation works"
+run_test test_ndk_version_validation "NDK version validation works"
+run_test test_cmdline_tools_version_validation "cmdline-tools version validation works"
+run_test test_sdk_directory_structure "SDK directory structure is correct"
+run_test test_build_tools "Build tools are installed correctly"
+run_test test_ndk_installation "NDK installation is correct"
+run_test test_license_acceptance "License acceptance is configured"
+run_test test_android_environment_variables "Android environment variables are set"
+run_test test_android_aliases "Android aliases are defined"
+run_test test_cache_directories "Cache directories are configured"
+run_test test_java_prerequisite "Java prerequisite check works"
+run_test test_api_level_parsing "API level parsing works"
+run_test test_android_verification "Android verification script works"
+run_test test_android_helpers "Android helper functions work"
 
 # Generate test report
 generate_report

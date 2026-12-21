@@ -18,7 +18,7 @@ init_test_framework
 # Test suite
 test_suite "Setup-Git Identity Shadowing Tests (#1533)"
 
-# Shared fixtures: SETUP_GIT_SCRIPT, setup/teardown, run_test_with_setup,
+# Shared fixtures: SETUP_GIT_SCRIPT, setup/teardown,
 # _stub_ssh_tools, _run_setup_git, _gitcfg.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/setup-git.sh"
 
@@ -432,32 +432,32 @@ test_placeholder_rules_shared_not_duplicated() {
         "Dockerfile installs the helper next to setup-git"
 }
 
-run_test_with_setup test_local_placeholder_warns "#1533: local t@t.t → WARN names .git/config + unset remedy"
-run_test_with_setup test_local_real_differing_warns_not_placeholder "#1533: differing real local email warns, not a placeholder"
-run_test_with_setup test_no_local_identity_is_silent "#1533: no local identity → no new output"
-run_test_with_setup test_worktree_config_reported_once "#1533: worktree sharing repo config reported once"
-run_test_with_setup test_worktree_local_identity_detected "#1533: .worktrees/* repos are scanned"
-run_test_with_setup test_devcontainer_fallback_warns "#1533: devcontainer@localhost fallback warns of pre-commit refusal"
-run_test_with_setup test_control_chars_stripped_and_dir_quoted "#1533: repo-controlled strings sanitized; remedy %q-quoted"
-run_test_with_setup test_missing_helper_falls_back "#1533: missing helper → still exits 0, differs check runs"
-run_test_with_setup test_root_worktrees_and_non_repos "#1533: WORKSPACE_ROOT/.worktrees scanned; non-repo dirs skipped"
-run_test_with_setup test_missing_workspace_root_is_silent "#1533: absent WORKSPACE_ROOT → silent, exit 0"
-run_test_with_setup test_empty_global_email "#1533: no global email → no '<>' placeholder/differs message"
-run_test_with_setup test_worktree_scope_identity_detected "#1533: config.worktree identity detected; --worktree remedy"
-run_test_with_setup test_included_identity_detected "#1533: include.path identity detected; names the included file"
-run_test_with_setup test_symlinked_root_dedupes "#1533: symlinked WORKSPACE_ROOT + worktree reported once"
-run_test_with_setup test_reason_control_chars_stripped "#1533: placeholder reason sanitized (no ESC from domain)"
-run_test_with_setup test_non_ascii_path_dedupes_with_local_remedy "#1533: non-ASCII path — -z parse dedupes, --local remedy"
-run_test_with_setup test_root_repo_subdirs_not_scanned "#1533: root repo's plain subdirs not re-reported"
-run_test_with_setup test_shared_include_reports_each_repo "#1533: unrelated repos sharing an include are each reported"
-run_test_with_setup test_bare_repo_reported_with_local_remedy "#1533: bare repo reported once with --local remedy"
-run_test_with_setup test_submodule_gets_local_remedy "#1533: submodule config path + --local remedy"
-run_test_with_setup test_broken_worktree_skipped "#1533: broken worktree skipped, exit 0"
-run_test_with_setup test_ownership_rejected_repo_says_so "#1533: ownership-rejected repo → one skip line, exit 0"
-run_test_with_setup test_symlinked_dot_git_gets_local_remedy "#1533: symlinked .git → --local remedy"
-run_test_with_setup test_old_git_without_path_format "#1533: works on git without --path-format (< 2.31)"
-run_test_with_setup test_real_global_no_global_warning "#1533: real global email → no global warning"
-run_test_with_setup test_placeholder_rules_shared_not_duplicated "#1533: placeholder rules shared, not duplicated"
+run_test test_local_placeholder_warns "#1533: local t@t.t → WARN names .git/config + unset remedy"
+run_test test_local_real_differing_warns_not_placeholder "#1533: differing real local email warns, not a placeholder"
+run_test test_no_local_identity_is_silent "#1533: no local identity → no new output"
+run_test test_worktree_config_reported_once "#1533: worktree sharing repo config reported once"
+run_test test_worktree_local_identity_detected "#1533: .worktrees/* repos are scanned"
+run_test test_devcontainer_fallback_warns "#1533: devcontainer@localhost fallback warns of pre-commit refusal"
+run_test test_control_chars_stripped_and_dir_quoted "#1533: repo-controlled strings sanitized; remedy %q-quoted"
+run_test test_missing_helper_falls_back "#1533: missing helper → still exits 0, differs check runs"
+run_test test_root_worktrees_and_non_repos "#1533: WORKSPACE_ROOT/.worktrees scanned; non-repo dirs skipped"
+run_test test_missing_workspace_root_is_silent "#1533: absent WORKSPACE_ROOT → silent, exit 0"
+run_test test_empty_global_email "#1533: no global email → no '<>' placeholder/differs message"
+run_test test_worktree_scope_identity_detected "#1533: config.worktree identity detected; --worktree remedy"
+run_test test_included_identity_detected "#1533: include.path identity detected; names the included file"
+run_test test_symlinked_root_dedupes "#1533: symlinked WORKSPACE_ROOT + worktree reported once"
+run_test test_reason_control_chars_stripped "#1533: placeholder reason sanitized (no ESC from domain)"
+run_test test_non_ascii_path_dedupes_with_local_remedy "#1533: non-ASCII path — -z parse dedupes, --local remedy"
+run_test test_root_repo_subdirs_not_scanned "#1533: root repo's plain subdirs not re-reported"
+run_test test_shared_include_reports_each_repo "#1533: unrelated repos sharing an include are each reported"
+run_test test_bare_repo_reported_with_local_remedy "#1533: bare repo reported once with --local remedy"
+run_test test_submodule_gets_local_remedy "#1533: submodule config path + --local remedy"
+run_test test_broken_worktree_skipped "#1533: broken worktree skipped, exit 0"
+run_test test_ownership_rejected_repo_says_so "#1533: ownership-rejected repo → one skip line, exit 0"
+run_test test_symlinked_dot_git_gets_local_remedy "#1533: symlinked .git → --local remedy"
+run_test test_old_git_without_path_format "#1533: works on git without --path-format (< 2.31)"
+run_test test_real_global_no_global_warning "#1533: real global email → no global warning"
+run_test test_placeholder_rules_shared_not_duplicated "#1533: placeholder rules shared, not duplicated"
 
 # Generate test report
 generate_report

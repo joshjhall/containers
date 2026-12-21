@@ -199,15 +199,6 @@ BASHRC
 # Run tests
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Static analysis tests (no setup/teardown needed, but use it for consistency)
 run_test test_shebang_line "Script uses #!/bin/bash shebang"
 run_test test_defines_install_jdtls "Defines install_jdtls function"
@@ -228,7 +219,7 @@ run_test test_java_prerequisite_check "Java prerequisite check"
 run_test test_chown_build_user "Chown for BUILD_USER on data directory"
 
 # Functional tests (need setup/teardown)
-run_test_with_setup test_configure_jdtls_env_creates_bashrc \
+run_test test_configure_jdtls_env_creates_bashrc \
     "configure_jdtls_env creates bashrc file when JDTLS_HOME exists"
 
 # Generate test report

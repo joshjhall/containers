@@ -31,16 +31,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Wrapper for running tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ---------------------------------------------------------------------------
 # Static analysis tests: Script structure
 # ---------------------------------------------------------------------------
@@ -325,46 +315,46 @@ test_checksums_script_syntax() {
 # ---------------------------------------------------------------------------
 # Run all tests
 # ---------------------------------------------------------------------------
-run_test_with_setup test_checksums_strict_mode "Script uses set -euo pipefail"
-run_test_with_setup test_checksums_defines_update_checksum "Defines update_checksum function"
-run_test_with_setup test_checksums_sources_common "Sources bin/lib/common.sh"
-run_test_with_setup test_checksums_sources_checksum_fetch "Sources or references checksum-fetch.sh"
-run_test_with_setup test_checksums_file_path "CHECKSUMS_FILE references lib/checksums.json"
-run_test_with_setup test_checksums_dry_run_variable "DRY_RUN initialized to false"
-run_test_with_setup test_checksums_dry_run_flag "--dry-run flag sets DRY_RUN=true"
-run_test_with_setup test_checksums_help_flag "--help flag is handled"
-run_test_with_setup test_checksums_backup_file "Creates backup file with timestamp pattern"
-run_test_with_setup test_checksums_sha256_validation "SHA256 validation uses 64 hex char pattern"
-run_test_with_setup test_checksums_processes_nodejs "Processes nodejs language checksums"
-run_test_with_setup test_checksums_processes_golang "Processes golang language checksums"
-run_test_with_setup test_checksums_processes_ruby "Processes ruby language checksums"
-run_test_with_setup test_checksums_updates_metadata_timestamp "Updates metadata.generated timestamp"
-run_test_with_setup test_checksums_validates_json "Validates JSON with jq empty"
-run_test_with_setup test_checksums_updated_count "Tracks UPDATED_COUNT counter"
-run_test_with_setup test_checksums_failed_count "Tracks FAILED_COUNT counter"
-run_test_with_setup test_checksums_skips_valid "Skips already-valid checksums"
-run_test_with_setup test_checksums_tool_registry_noarch "Defines TOOL_CHECKSUM_REGISTRY_NOARCH array"
-run_test_with_setup test_checksums_tool_registry_arch "Defines TOOL_CHECKSUM_REGISTRY_ARCH array"
-run_test_with_setup test_checksums_tool_registry_has_entr "Noarch registry contains entr"
-run_test_with_setup test_checksums_tool_registry_has_kotlin "Noarch registry contains kotlin-compiler"
-run_test_with_setup test_checksums_tool_registry_has_spring "Noarch registry contains spring-boot-cli"
-run_test_with_setup test_checksums_tool_registry_has_jbang "Noarch registry contains jbang"
-run_test_with_setup test_checksums_tool_registry_has_direnv "Arch registry contains direnv"
-run_test_with_setup test_checksums_tool_registry_has_biome "Arch registry contains biome"
-run_test_with_setup test_checksums_tool_registry_has_cloudflared "Arch registry contains cloudflared"
-run_test_with_setup test_checksums_defines_extract_tool_version "Defines extract_tool_version function"
-run_test_with_setup test_checksums_defines_update_tool_checksum "Defines update_tool_checksum function"
-run_test_with_setup test_checksums_defines_update_tool_checksum_arch "Defines update_tool_checksum_arch function"
-run_test_with_setup test_checksums_tool_download_and_hash "Tool checksums use download-and-hash"
-run_test_with_setup test_checksums_tool_versions_path "Tool checksums write to versions path"
-run_test_with_setup test_checksums_arch_per_arch_checksums "Arch tools write per-arch checksums"
-run_test_with_setup test_checksums_url_template_placeholder "URL templates use VERSION placeholder"
-run_test_with_setup test_checksums_tool_registry_inline "Defines TOOL_CHECKSUM_REGISTRY_INLINE array"
-run_test_with_setup test_checksums_tool_registry_has_cosign "Inline registry contains cosign"
-run_test_with_setup test_checksums_tool_registry_has_zoxide "Inline registry contains zoxide"
-run_test_with_setup test_checksums_defines_update_inline_checksum "Defines update_inline_checksum function"
-run_test_with_setup test_checksums_inline_rewrites_constant "Inline updater rewrites constants in place"
-run_test_with_setup test_checksums_inline_targets_setup "Inline registry targets lib/base/setup.sh"
+run_test test_checksums_strict_mode "Script uses set -euo pipefail"
+run_test test_checksums_defines_update_checksum "Defines update_checksum function"
+run_test test_checksums_sources_common "Sources bin/lib/common.sh"
+run_test test_checksums_sources_checksum_fetch "Sources or references checksum-fetch.sh"
+run_test test_checksums_file_path "CHECKSUMS_FILE references lib/checksums.json"
+run_test test_checksums_dry_run_variable "DRY_RUN initialized to false"
+run_test test_checksums_dry_run_flag "--dry-run flag sets DRY_RUN=true"
+run_test test_checksums_help_flag "--help flag is handled"
+run_test test_checksums_backup_file "Creates backup file with timestamp pattern"
+run_test test_checksums_sha256_validation "SHA256 validation uses 64 hex char pattern"
+run_test test_checksums_processes_nodejs "Processes nodejs language checksums"
+run_test test_checksums_processes_golang "Processes golang language checksums"
+run_test test_checksums_processes_ruby "Processes ruby language checksums"
+run_test test_checksums_updates_metadata_timestamp "Updates metadata.generated timestamp"
+run_test test_checksums_validates_json "Validates JSON with jq empty"
+run_test test_checksums_updated_count "Tracks UPDATED_COUNT counter"
+run_test test_checksums_failed_count "Tracks FAILED_COUNT counter"
+run_test test_checksums_skips_valid "Skips already-valid checksums"
+run_test test_checksums_tool_registry_noarch "Defines TOOL_CHECKSUM_REGISTRY_NOARCH array"
+run_test test_checksums_tool_registry_arch "Defines TOOL_CHECKSUM_REGISTRY_ARCH array"
+run_test test_checksums_tool_registry_has_entr "Noarch registry contains entr"
+run_test test_checksums_tool_registry_has_kotlin "Noarch registry contains kotlin-compiler"
+run_test test_checksums_tool_registry_has_spring "Noarch registry contains spring-boot-cli"
+run_test test_checksums_tool_registry_has_jbang "Noarch registry contains jbang"
+run_test test_checksums_tool_registry_has_direnv "Arch registry contains direnv"
+run_test test_checksums_tool_registry_has_biome "Arch registry contains biome"
+run_test test_checksums_tool_registry_has_cloudflared "Arch registry contains cloudflared"
+run_test test_checksums_defines_extract_tool_version "Defines extract_tool_version function"
+run_test test_checksums_defines_update_tool_checksum "Defines update_tool_checksum function"
+run_test test_checksums_defines_update_tool_checksum_arch "Defines update_tool_checksum_arch function"
+run_test test_checksums_tool_download_and_hash "Tool checksums use download-and-hash"
+run_test test_checksums_tool_versions_path "Tool checksums write to versions path"
+run_test test_checksums_arch_per_arch_checksums "Arch tools write per-arch checksums"
+run_test test_checksums_url_template_placeholder "URL templates use VERSION placeholder"
+run_test test_checksums_tool_registry_inline "Defines TOOL_CHECKSUM_REGISTRY_INLINE array"
+run_test test_checksums_tool_registry_has_cosign "Inline registry contains cosign"
+run_test test_checksums_tool_registry_has_zoxide "Inline registry contains zoxide"
+run_test test_checksums_defines_update_inline_checksum "Defines update_inline_checksum function"
+run_test test_checksums_inline_rewrites_constant "Inline updater rewrites constants in place"
+run_test test_checksums_inline_targets_setup "Inline registry targets lib/base/setup.sh"
 # registry_entries ARRAY... — print each entry of the named registry arrays,
 # evaluating ONLY those array literals (in a clean shell), never the script's
 # update logic.
@@ -430,9 +420,9 @@ test_checksums_registry_vars_resolve() {
     assert_equals "" "$bad" "every NOARCH/ARCH registry var resolves in its script"
 }
 
-run_test_with_setup test_checksums_every_pinned_tool_registered "Every pinned tool has a refresh entry"
-run_test_with_setup test_checksums_registry_vars_resolve "Registry version vars resolve"
-run_test_with_setup test_checksums_script_syntax "Script has valid bash syntax"
+run_test test_checksums_every_pinned_tool_registered "Every pinned tool has a refresh entry"
+run_test test_checksums_registry_vars_resolve "Registry version vars resolve"
+run_test test_checksums_script_syntax "Script has valid bash syntax"
 
 # Generate test report
 generate_report

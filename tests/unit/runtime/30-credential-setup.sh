@@ -32,12 +32,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Run the hook runner sandboxed. Extra NAME=value args go into its env.
 _run() {
     command env -i BASH_ENV= HOME="$TEST_TEMP_DIR" PATH="/usr/bin:/bin" \
@@ -200,20 +194,20 @@ test_installed_before_secret_consumers() {
     done
 }
 
-run_test_with_setup test_noop_without_hooks "No hooks → no-op, no hand-off file"
-run_test_with_setup test_cmd_runs_before_hooks_in_order "CMD first, then hooks in sorted order"
-run_test_with_setup test_failing_hook_does_not_stop_next "Failing hook logged; next hook runs; exit 0"
-run_test_with_setup test_hanging_hook_is_bounded "Hanging hook bounded by CREDENTIAL_SETUP_TIMEOUT"
-run_test_with_setup test_symlinked_hook_ignored "Symlinked hooks ignored"
-run_test_with_setup test_writable_hook_refused_loudly "Group/world-writable hooks refused with a reason"
-run_test_with_setup test_stale_handoff_cleared_when_nothing_runs "Stale hand-off cleared even when no hook runs"
-run_test_with_setup test_hooks_are_opt_in "Workspace hooks are opt-in; skip is logged"
-run_test_with_setup test_setup_cmd_needs_no_opt_in "CONTAINER_CREDENTIAL_SETUP_CMD runs without the opt-in"
-run_test_with_setup test_term_ignoring_hook_reported_as_timeout "TERM-ignoring hook killed and logged as timeout"
-run_test_with_setup test_handoff_reaches_later_consumer "Hook PATH reaches a later process via the hand-off"
-run_test_with_setup test_stale_handoff_cleared_each_boot "Stale hand-off cleared each boot"
-run_test_with_setup test_missing_bash_env_file_is_harmless "BASH_ENV pointing at a missing file is harmless"
-run_test_with_setup test_installed_before_secret_consumers "Installed to run before 35/45/60"
+run_test test_noop_without_hooks "No hooks → no-op, no hand-off file"
+run_test test_cmd_runs_before_hooks_in_order "CMD first, then hooks in sorted order"
+run_test test_failing_hook_does_not_stop_next "Failing hook logged; next hook runs; exit 0"
+run_test test_hanging_hook_is_bounded "Hanging hook bounded by CREDENTIAL_SETUP_TIMEOUT"
+run_test test_symlinked_hook_ignored "Symlinked hooks ignored"
+run_test test_writable_hook_refused_loudly "Group/world-writable hooks refused with a reason"
+run_test test_stale_handoff_cleared_when_nothing_runs "Stale hand-off cleared even when no hook runs"
+run_test test_hooks_are_opt_in "Workspace hooks are opt-in; skip is logged"
+run_test test_setup_cmd_needs_no_opt_in "CONTAINER_CREDENTIAL_SETUP_CMD runs without the opt-in"
+run_test test_term_ignoring_hook_reported_as_timeout "TERM-ignoring hook killed and logged as timeout"
+run_test test_handoff_reaches_later_consumer "Hook PATH reaches a later process via the hand-off"
+run_test test_stale_handoff_cleared_each_boot "Stale hand-off cleared each boot"
+run_test test_missing_bash_env_file_is_harmless "BASH_ENV pointing at a missing file is harmless"
+run_test test_installed_before_secret_consumers "Installed to run before 35/45/60"
 
 # Generate test report
 generate_report

@@ -20,7 +20,7 @@ init_test_framework
 test_suite "Workspace FS Health PROJECT_ROOT Scope Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, seed_workspace,
-# get_ignorecase_at, run_fs_health_workspace, run_test_with_setup.
+# get_ignorecase_at, run_fs_health_workspace.
 # Sourced after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
@@ -344,21 +344,21 @@ test_every_cd_in_fs_health_ends_options() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_exported_empty_project_root_stays_single_scope "Exported-but-empty PROJECT_ROOT stays single-scope"
-run_test_with_setup test_exported_empty_project_root_is_reported "Exported-but-empty PROJECT_ROOT is reported (#917)"
-run_test_with_setup test_exported_empty_project_root_exits_zero "Exported-but-empty PROJECT_ROOT still exits 0 (#917)"
-run_test_with_setup test_unset_project_root_emits_no_empty_diagnostic "Unset PROJECT_ROOT does not trip the empty diagnostic (#917)"
-run_test_with_setup test_named_non_repo_emits_no_empty_diagnostic "Named non-repo root does not trip the empty diagnostic (#917)"
+run_test test_exported_empty_project_root_stays_single_scope "Exported-but-empty PROJECT_ROOT stays single-scope"
+run_test test_exported_empty_project_root_is_reported "Exported-but-empty PROJECT_ROOT is reported (#917)"
+run_test test_exported_empty_project_root_exits_zero "Exported-but-empty PROJECT_ROOT still exits 0 (#917)"
+run_test test_unset_project_root_emits_no_empty_diagnostic "Unset PROJECT_ROOT does not trip the empty diagnostic (#917)"
+run_test test_named_non_repo_emits_no_empty_diagnostic "Named non-repo root does not trip the empty diagnostic (#917)"
 
-run_test_with_setup test_relative_project_root_is_persisted_absolute "Relative PROJECT_ROOT='.' is persisted absolute (#1920)"
-run_test_with_setup test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
-run_test_with_setup test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
-run_test_with_setup test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
-run_test_with_setup test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
-run_test_with_setup test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
-run_test_with_setup test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
-run_test_with_setup test_unresolvable_relative_root_bails_out_and_clears_snapshot "Unresolvable relative root bails out and clears the snapshot (#1948)"
-run_test_with_setup test_every_cd_in_fs_health_ends_options "Every cd in fs-health ends option parsing with -- (#1948)"
+run_test test_relative_project_root_is_persisted_absolute "Relative PROJECT_ROOT='.' is persisted absolute (#1920)"
+run_test test_relative_subdir_project_root_is_persisted_absolute "Relative PROJECT_ROOT='./project' is persisted absolute (#1920)"
+run_test test_relative_root_under_symlinked_cwd_is_persisted_physical "Relative root under a symlinked cwd is persisted physical (#1920)"
+run_test test_relative_root_ignores_inherited_cdpath "Relative root ignores an inherited CDPATH (#1920)"
+run_test test_dash_leading_relative_root_is_persisted_absolute "Dash-leading relative root is persisted absolute (#1920)"
+run_test test_relative_root_resolving_to_system_dir_is_refused "Relative root resolving to a system dir is refused (#1920)"
+run_test test_absolute_project_root_is_persisted_verbatim "Absolute PROJECT_ROOT is persisted verbatim (#1920)"
+run_test test_unresolvable_relative_root_bails_out_and_clears_snapshot "Unresolvable relative root bails out and clears the snapshot (#1948)"
+run_test test_every_cd_in_fs_health_ends_options "Every cd in fs-health ends option parsing with -- (#1948)"
 
 # Generate test report
 generate_report

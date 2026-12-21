@@ -34,14 +34,7 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Helper: common mock preamble for subshell tests
 # Provides all the mock functions that install_github_release depends on.
@@ -649,48 +642,48 @@ install_github_release 'mytool' '1.0' 'http://example.com' \
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_static_strict_mode "Static: uses strict mode"
-run_test_with_setup test_static_defensive_guard "Static: defensive guard for log_message"
-run_test_with_setup test_static_function_definition "Static: defines install_github_release()"
-run_test_with_setup test_static_function_export "Static: exports install_github_release"
-run_test_with_setup test_static_install_type_binary "Static: handles binary install type"
-run_test_with_setup test_static_install_type_extract "Static: handles extract install type"
-run_test_with_setup test_static_install_type_extract_flat "Static: handles extract_flat install type"
-run_test_with_setup test_static_install_type_dpkg "Static: handles dpkg install type"
-run_test_with_setup test_static_install_type_zip_to "Static: handles zip_to install type"
-run_test_with_setup test_static_install_type_gunzip "Static: handles gunzip install type"
-run_test_with_setup test_static_checksum_type_checksums_txt "Static: handles checksums_txt checksum type"
-run_test_with_setup test_static_checksum_type_sha512 "Static: handles sha512 checksum type"
-run_test_with_setup test_static_checksum_type_calculate "Static: handles calculate checksum type"
+run_test test_static_strict_mode "Static: uses strict mode"
+run_test test_static_defensive_guard "Static: defensive guard for log_message"
+run_test test_static_function_definition "Static: defines install_github_release()"
+run_test test_static_function_export "Static: exports install_github_release"
+run_test test_static_install_type_binary "Static: handles binary install type"
+run_test test_static_install_type_extract "Static: handles extract install type"
+run_test test_static_install_type_extract_flat "Static: handles extract_flat install type"
+run_test test_static_install_type_dpkg "Static: handles dpkg install type"
+run_test test_static_install_type_zip_to "Static: handles zip_to install type"
+run_test test_static_install_type_gunzip "Static: handles gunzip install type"
+run_test test_static_checksum_type_checksums_txt "Static: handles checksums_txt checksum type"
+run_test test_static_checksum_type_sha512 "Static: handles sha512 checksum type"
+run_test test_static_checksum_type_calculate "Static: handles calculate checksum type"
 
 # Defensive guard
-run_test_with_setup test_guard_no_log_message "Guard: source without log_message fails"
+run_test test_guard_no_log_message "Guard: source without log_message fails"
 
 # Architecture detection
-run_test_with_setup test_arch_unsupported "Arch: unsupported architecture fails"
-run_test_with_setup test_arch_amd64_selects_correct_file "Arch: amd64 selects correct filename"
-run_test_with_setup test_arch_arm64_selects_correct_file "Arch: arm64 selects correct filename"
+run_test test_arch_unsupported "Arch: unsupported architecture fails"
+run_test test_arch_amd64_selects_correct_file "Arch: amd64 selects correct filename"
+run_test test_arch_arm64_selects_correct_file "Arch: arm64 selects correct filename"
 
 # Checksum types
-run_test_with_setup test_checksum_checksums_txt_success "Checksum: checksums_txt success"
-run_test_with_setup test_checksum_checksums_txt_fetch_failure "Checksum: checksums_txt fetch failure"
-run_test_with_setup test_checksum_sha512_success "Checksum: sha512 success"
-run_test_with_setup test_checksum_sha512_fetch_failure "Checksum: sha512 fetch failure"
-run_test_with_setup test_checksum_sha512_validation_failure "Checksum: sha512 validation failure"
-run_test_with_setup test_checksum_calculate_success "Checksum: calculate success"
-run_test_with_setup test_checksum_calculate_failure "Checksum: calculate failure"
-run_test_with_setup test_checksum_unknown_type "Checksum: unknown type fails"
+run_test test_checksum_checksums_txt_success "Checksum: checksums_txt success"
+run_test test_checksum_checksums_txt_fetch_failure "Checksum: checksums_txt fetch failure"
+run_test test_checksum_sha512_success "Checksum: sha512 success"
+run_test test_checksum_sha512_fetch_failure "Checksum: sha512 fetch failure"
+run_test test_checksum_sha512_validation_failure "Checksum: sha512 validation failure"
+run_test test_checksum_calculate_success "Checksum: calculate success"
+run_test test_checksum_calculate_failure "Checksum: calculate failure"
+run_test test_checksum_unknown_type "Checksum: unknown type fails"
 
 # Install types
-run_test_with_setup test_install_binary "Install: binary type succeeds"
-run_test_with_setup test_install_extract "Install: extract type succeeds"
-run_test_with_setup test_install_extract_flat "Install: extract_flat type succeeds"
-run_test_with_setup test_install_dpkg "Install: dpkg type succeeds"
-run_test_with_setup test_install_gunzip "Install: gunzip type succeeds"
-run_test_with_setup test_install_unknown_type "Install: unknown type fails"
+run_test test_install_binary "Install: binary type succeeds"
+run_test test_install_extract "Install: extract type succeeds"
+run_test test_install_extract_flat "Install: extract_flat type succeeds"
+run_test test_install_dpkg "Install: dpkg type succeeds"
+run_test test_install_gunzip "Install: gunzip type succeeds"
+run_test test_install_unknown_type "Install: unknown type fails"
 
 # Download failure
-run_test_with_setup test_download_failure "Download: failure propagates"
+run_test test_download_failure "Download: failure propagates"
 
 # Generate test report
 generate_report

@@ -249,27 +249,19 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_redis_cli_installation "Redis CLI installation"
-run_test_with_setup test_redis_tools "Redis tools installation"
-run_test_with_setup test_redis_config "Redis configuration"
-run_test_with_setup test_redis_aliases "Redis aliases"
-run_test_with_setup test_connection_scripts "Connection scripts"
-run_test_with_setup test_redis_history "Redis history file"
-run_test_with_setup test_redis_environment "Redis environment variables"
-run_test_with_setup test_dump_directory "Redis dump directory"
-run_test_with_setup test_redis_tls "Redis TLS certificates"
-run_test_with_setup test_redis_verification "Redis verification script"
+run_test test_redis_cli_installation "Redis CLI installation"
+run_test test_redis_tools "Redis tools installation"
+run_test test_redis_config "Redis configuration"
+run_test test_redis_aliases "Redis aliases"
+run_test test_connection_scripts "Connection scripts"
+run_test test_redis_history "Redis history file"
+run_test test_redis_environment "Redis environment variables"
+run_test test_dump_directory "Redis dump directory"
+run_test test_redis_tls "Redis TLS certificates"
+run_test test_redis_verification "Redis verification script"
 
 # Generate test report
 generate_report

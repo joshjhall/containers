@@ -59,12 +59,6 @@ test_mv_t_probe_fails_build_without_t() {
         "mv that reports success without renaming: the probe still fails"
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Path to script under test
 SOURCE_FILE="$PROJECT_ROOT/lib/features/op-cli.sh"
 
@@ -287,10 +281,10 @@ test_op_ref_bashrc_contains_generic_loop() {
         assert_true 0 "Old 45-op-mcp-tokens.sh removed"
 }
 
-run_test_with_setup test_op_ref_pattern_matching "OP_*_REF pattern matching test"
-run_test_with_setup test_op_ref_target_derivation "OP_*_REF target derivation test"
-run_test_with_setup test_op_ref_skip_when_set "OP_*_REF skip when target set test"
-run_test_with_setup test_op_ref_bashrc_contains_generic_loop "OP_*_REF bashrc generic loop test"
+run_test test_op_ref_pattern_matching "OP_*_REF pattern matching test"
+run_test test_op_ref_target_derivation "OP_*_REF target derivation test"
+run_test test_op_ref_skip_when_set "OP_*_REF skip when target set test"
+run_test test_op_ref_bashrc_contains_generic_loop "OP_*_REF bashrc generic loop test"
 
 # ============================================================================
 # Batch 6: Static Analysis Tests for op-cli.sh
@@ -540,10 +534,10 @@ test_op_ref_loop_excludes_file_ref_in_source() {
     assert_file_contains "$source_file" "grep -v '_FILE_REF" "45-op-secrets.sh _REF loop excludes _FILE_REF variables"
 }
 
-run_test_with_setup test_op_file_ref_pattern_matching "OP_*_FILE_REF pattern matching test"
-run_test_with_setup test_op_file_ref_target_derivation "OP_*_FILE_REF target derivation test"
-run_test_with_setup test_op_file_ref_extension_derivation "OP_*_FILE_REF extension derivation test"
-run_test_with_setup test_op_file_ref_excludes_from_ref_loop "OP_*_FILE_REF excluded from _REF loop test"
+run_test test_op_file_ref_pattern_matching "OP_*_FILE_REF pattern matching test"
+run_test test_op_file_ref_target_derivation "OP_*_FILE_REF target derivation test"
+run_test test_op_file_ref_extension_derivation "OP_*_FILE_REF extension derivation test"
+run_test test_op_file_ref_excludes_from_ref_loop "OP_*_FILE_REF excluded from _REF loop test"
 run_test test_op_file_ref_in_bashrc "OP_*_FILE_REF in bashrc content"
 run_test test_op_file_ref_in_startup_script "OP_*_FILE_REF in startup script"
 run_test test_op_ref_loop_excludes_file_ref_in_source "_REF loop excludes _FILE_REF in source"
@@ -696,7 +690,7 @@ run_test test_env_secrets_has_idempotency_guard "env-secrets: _ENV_SECRETS_LOADE
 run_test test_env_secrets_disables_xtrace "env-secrets: xtrace disabled during sourcing"
 run_test test_env_secrets_in_startup_before_op_check "env-secrets: startup script sources before OP token check"
 run_test test_env_secrets_uses_auto_export "env-secrets: uses set -a / set +a for auto-export"
-run_test_with_setup test_env_secrets_functional_sourcing "env-secrets: functional sourcing exports variables"
+run_test test_env_secrets_functional_sourcing "env-secrets: functional sourcing exports variables"
 
 # Static: 45-op-secrets.sh has /workspace fallback search
 test_env_secrets_startup_has_workspace_fallback() {
@@ -882,8 +876,8 @@ run_test test_cache_permissions_startup "Cache: startup creates cache 0600 via m
 run_test test_cache_ownership_check "Cache: bashrc checks ownership with -O"
 run_test test_cache_atomic_write_bashrc "Cache: bashrc atomic write (mktemp + mv -fT)"
 run_test test_cache_atomic_write_startup "Cache: startup atomic write (mktemp + mv -fT)"
-run_test_with_setup test_cache_printf_q_escaping "Cache: printf %q escapes special characters"
-run_test_with_setup test_cache_functional_sourcing "Cache: sourcing mock cache exports variables"
+run_test test_cache_printf_q_escaping "Cache: printf %q escapes special characters"
+run_test test_cache_functional_sourcing "Cache: sourcing mock cache exports variables"
 run_test test_cache_git_identity_early_return "Cache: git identity early return when cached"
 run_test test_cache_uses_dev_shm "Cache: uses /dev/shm (tmpfs)"
 
@@ -967,7 +961,7 @@ run_test test_op_secrets_cache_ownership_check "OP secrets cache: symlink/owner/
 run_test test_op_secrets_cache_disables_xtrace "OP secrets cache: disables xtrace"
 run_test test_op_secrets_cache_installed_by_op_cli "OP secrets cache: installed by op-cli.sh"
 run_test test_op_secrets_cache_correct_path "OP secrets cache: correct cache path"
-run_test_with_setup test_mv_t_probe_passes_with_gnu_mv "#1917: mv -T probe passes with GNU mv"
-run_test_with_setup test_mv_t_probe_fails_build_without_t "#1917: mv -T probe fails the build without -T"
+run_test test_mv_t_probe_passes_with_gnu_mv "#1917: mv -T probe passes with GNU mv"
+run_test test_mv_t_probe_fails_build_without_t "#1917: mv -T probe fails the build without -T"
 
 generate_report

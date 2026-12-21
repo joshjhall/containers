@@ -39,15 +39,6 @@ teardown() {
     unset GIT_USER_NAME GIT_USER_EMAIL GIT_AUTH_SSH_KEY GIT_SIGNING_SSH_KEY 2>/dev/null || true
 }
 
-# Wrapper for running tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
 # Record-only ssh-agent / ssh-add stubs on a private PATH (#1711).
 _stub_ssh_tools() {
     mkdir -p "$TEST_TEMP_DIR/bin"

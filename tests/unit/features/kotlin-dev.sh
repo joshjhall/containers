@@ -447,15 +447,7 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # ============================================================================
 # Static Analysis Tests — Verification Pipeline
@@ -493,24 +485,24 @@ test_kotlin_no_unverified_wget() {
 }
 
 # Run all tests
-run_test_with_setup test_kotlin_sources_verification "kotlin-dev.sh sources install-github-release.sh"
-run_test_with_setup test_kotlin_ktlint_verified "kotlin-dev.sh uses install_github_release for ktlint"
-run_test_with_setup test_kotlin_detekt_verified "kotlin-dev.sh uses install_github_release for detekt"
-run_test_with_setup test_kotlin_kls_verified "kotlin-dev.sh uses install_github_release for kotlin-language-server"
-run_test_with_setup test_kotlin_no_unverified_wget "kotlin-dev.sh has no unverified wget downloads"
-run_test_with_setup test_ktlint_version_validation "ktlint version validation works"
-run_test_with_setup test_detekt_version_validation "detekt version validation works"
-run_test_with_setup test_kls_version_validation "KLS version validation works"
-run_test_with_setup test_ktlint_installation "ktlint installation is correct"
-run_test_with_setup test_detekt_installation "detekt installation is correct"
-run_test_with_setup test_kls_installation "kotlin-language-server installation is correct"
-run_test_with_setup test_kotlin_dev_environment "Kotlin dev environment is configured"
-run_test_with_setup test_kotlin_dev_aliases "Kotlin dev aliases are defined"
-run_test_with_setup test_kotlin_dev_helpers "Kotlin dev helpers are defined"
-run_test_with_setup test_claude_lsp_integration "Claude Code LSP integration is configured"
-run_test_with_setup test_kotlin_prerequisite "Kotlin prerequisite check works"
-run_test_with_setup test_kotlin_dev_verification "Kotlin dev verification script works"
-run_test_with_setup test_project_init_helper "Project initialization helper works"
+run_test test_kotlin_sources_verification "kotlin-dev.sh sources install-github-release.sh"
+run_test test_kotlin_ktlint_verified "kotlin-dev.sh uses install_github_release for ktlint"
+run_test test_kotlin_detekt_verified "kotlin-dev.sh uses install_github_release for detekt"
+run_test test_kotlin_kls_verified "kotlin-dev.sh uses install_github_release for kotlin-language-server"
+run_test test_kotlin_no_unverified_wget "kotlin-dev.sh has no unverified wget downloads"
+run_test test_ktlint_version_validation "ktlint version validation works"
+run_test test_detekt_version_validation "detekt version validation works"
+run_test test_kls_version_validation "KLS version validation works"
+run_test test_ktlint_installation "ktlint installation is correct"
+run_test test_detekt_installation "detekt installation is correct"
+run_test test_kls_installation "kotlin-language-server installation is correct"
+run_test test_kotlin_dev_environment "Kotlin dev environment is configured"
+run_test test_kotlin_dev_aliases "Kotlin dev aliases are defined"
+run_test test_kotlin_dev_helpers "Kotlin dev helpers are defined"
+run_test test_claude_lsp_integration "Claude Code LSP integration is configured"
+run_test test_kotlin_prerequisite "Kotlin prerequisite check works"
+run_test test_kotlin_dev_verification "Kotlin dev verification script works"
+run_test test_project_init_helper "Project initialization helper works"
 
 # Generate test report
 generate_report

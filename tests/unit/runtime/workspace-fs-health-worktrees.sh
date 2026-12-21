@@ -23,7 +23,7 @@ init_test_framework
 test_suite "Workspace FS Health Linked Worktree Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, run_fs_health,
-# run_fs_health_stderr, get_ignorecase, seed_symlinks, run_test_with_setup.
+# run_fs_health_stderr, get_ignorecase, seed_symlinks.
 # Sourced after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
@@ -813,35 +813,35 @@ test_dash_leading_relative_root_reaches_worktrees() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_superproject_index_hides_worktree_links "Superproject index hides linked worktrees"
-run_test_with_setup test_worktree_symlink_repaired "Stale symlink inside a linked worktree is repaired"
-run_test_with_setup test_multiple_worktrees_all_reached "Every linked worktree is reached"
-run_test_with_setup test_superproject_still_repaired_alongside "Superproject still repaired alongside worktrees"
-run_test_with_setup test_healthy_worktree_leaves_tree_clean "Healthy worktree leaves tree clean"
-run_test_with_setup test_worktree_ignorecase_reported_once "Shared core.ignorecase reported once, not per worktree"
-run_test_with_setup test_worktree_path_with_spaces_is_reached "Worktree path containing spaces is reached"
-run_test_with_setup test_submodule_inside_worktree_reached "Submodule inside a linked worktree is walked"
-run_test_with_setup test_worktree_outside_project_root_uses_absolute_label "Worktree outside the project root uses an absolute label"
-run_test_with_setup test_outside_worktree_does_not_write_shared_config "Out-of-tree worktree does not claim a case verdict"
-run_test_with_setup test_outside_worktree_never_flips_shared_config "Out-of-tree worktree never writes shared core.ignorecase"
-run_test_with_setup test_run_from_worktree_does_not_enumerate_siblings "Running from a worktree does not enumerate siblings"
-run_test_with_setup test_git_dir_leak_does_not_defeat_the_gate "Leaked GIT_DIR/GIT_WORK_TREE does not defeat the main-worktree gate"
-run_test_with_setup test_git_common_dir_leak_does_not_defeat_the_gate "Leaked GIT_COMMON_DIR does not defeat the main-worktree gate"
-run_test_with_setup test_git_index_file_leak_does_not_hide_symlinks "Leaked GIT_INDEX_FILE does not hide tracked symlinks"
-run_test_with_setup test_git_dir_probe_failure_is_a_silent_noop "Failed --git-dir probe is a silent no-op"
-run_test_with_setup test_git_common_dir_probe_failure_is_a_silent_noop "Failed --git-common-dir probe is a silent no-op"
-run_test_with_setup test_show_toplevel_probe_failure_is_a_silent_noop "Failed --show-toplevel probe is a silent no-op"
-run_test_with_setup test_unsupported_flag_noops_without_killing_the_superproject_repair "Unsupported probe no-ops the pass but spares the superproject repair"
-run_test_with_setup test_worktree_list_failure_is_a_silent_noop "Failed worktree enumeration is a silent no-op"
-run_test_with_setup test_outside_worktree_is_announced "Out-of-tree worktree repair is announced"
-run_test_with_setup test_in_tree_worktree_is_not_announced "In-tree worktree is not announced as out-of-tree"
-run_test_with_setup test_outside_worktree_announced_under_skip_fix "SKIP_CASE_FIX still announces an out-of-tree worktree"
-run_test_with_setup test_deleted_worktree_dir_is_silent "Pruned-but-registered worktree is silent and non-fatal"
-run_test_with_setup test_deleted_worktree_dropped_without_disturbing_siblings "Deleted worktree dropped without disturbing siblings"
-run_test_with_setup test_no_worktrees_is_silent "Project with no linked worktrees is silent"
-run_test_with_setup test_skip_fix_reports_worktree_without_writing "SKIP_CASE_FIX reports worktree without writing"
-run_test_with_setup test_skip_check_does_nothing_with_worktree "SKIP_CASE_CHECK skips the worktree pass"
-run_test_with_setup test_dash_leading_relative_root_reaches_worktrees "Dash-leading relative root reaches linked worktrees (#1948)"
+run_test test_superproject_index_hides_worktree_links "Superproject index hides linked worktrees"
+run_test test_worktree_symlink_repaired "Stale symlink inside a linked worktree is repaired"
+run_test test_multiple_worktrees_all_reached "Every linked worktree is reached"
+run_test test_superproject_still_repaired_alongside "Superproject still repaired alongside worktrees"
+run_test test_healthy_worktree_leaves_tree_clean "Healthy worktree leaves tree clean"
+run_test test_worktree_ignorecase_reported_once "Shared core.ignorecase reported once, not per worktree"
+run_test test_worktree_path_with_spaces_is_reached "Worktree path containing spaces is reached"
+run_test test_submodule_inside_worktree_reached "Submodule inside a linked worktree is walked"
+run_test test_worktree_outside_project_root_uses_absolute_label "Worktree outside the project root uses an absolute label"
+run_test test_outside_worktree_does_not_write_shared_config "Out-of-tree worktree does not claim a case verdict"
+run_test test_outside_worktree_never_flips_shared_config "Out-of-tree worktree never writes shared core.ignorecase"
+run_test test_run_from_worktree_does_not_enumerate_siblings "Running from a worktree does not enumerate siblings"
+run_test test_git_dir_leak_does_not_defeat_the_gate "Leaked GIT_DIR/GIT_WORK_TREE does not defeat the main-worktree gate"
+run_test test_git_common_dir_leak_does_not_defeat_the_gate "Leaked GIT_COMMON_DIR does not defeat the main-worktree gate"
+run_test test_git_index_file_leak_does_not_hide_symlinks "Leaked GIT_INDEX_FILE does not hide tracked symlinks"
+run_test test_git_dir_probe_failure_is_a_silent_noop "Failed --git-dir probe is a silent no-op"
+run_test test_git_common_dir_probe_failure_is_a_silent_noop "Failed --git-common-dir probe is a silent no-op"
+run_test test_show_toplevel_probe_failure_is_a_silent_noop "Failed --show-toplevel probe is a silent no-op"
+run_test test_unsupported_flag_noops_without_killing_the_superproject_repair "Unsupported probe no-ops the pass but spares the superproject repair"
+run_test test_worktree_list_failure_is_a_silent_noop "Failed worktree enumeration is a silent no-op"
+run_test test_outside_worktree_is_announced "Out-of-tree worktree repair is announced"
+run_test test_in_tree_worktree_is_not_announced "In-tree worktree is not announced as out-of-tree"
+run_test test_outside_worktree_announced_under_skip_fix "SKIP_CASE_FIX still announces an out-of-tree worktree"
+run_test test_deleted_worktree_dir_is_silent "Pruned-but-registered worktree is silent and non-fatal"
+run_test test_deleted_worktree_dropped_without_disturbing_siblings "Deleted worktree dropped without disturbing siblings"
+run_test test_no_worktrees_is_silent "Project with no linked worktrees is silent"
+run_test test_skip_fix_reports_worktree_without_writing "SKIP_CASE_FIX reports worktree without writing"
+run_test test_skip_check_does_nothing_with_worktree "SKIP_CASE_CHECK skips the worktree pass"
+run_test test_dash_leading_relative_root_reaches_worktrees "Dash-leading relative root reaches linked worktrees (#1948)"
 
 # Generate test report
 generate_report

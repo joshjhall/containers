@@ -33,14 +33,6 @@ teardown() {
         TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source file loaded
 _run_loader_subshell() {
     bash -c "
@@ -432,59 +424,59 @@ test_check_all_providers_health_with_healthy_provider() {
 # ============================================================================
 
 # Static analysis - core functions
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_load_all_secrets "Defines load_all_secrets function"
-run_test_with_setup test_defines_source_provider "Defines source_provider function"
-run_test_with_setup test_defines_load_provider_secrets "Defines load_provider_secrets function"
-run_test_with_setup test_defines_get_secrets_dir "Defines get_secrets_dir function"
-run_test_with_setup test_defines_health_check "Defines health check function"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_load_all_secrets "Defines load_all_secrets function"
+run_test test_defines_source_provider "Defines source_provider function"
+run_test test_defines_load_provider_secrets "Defines load_provider_secrets function"
+run_test test_defines_get_secrets_dir "Defines get_secrets_dir function"
+run_test test_defines_health_check "Defines health check function"
 
 # Provider registry
-run_test_with_setup test_provider_mapping_1password "1Password provider mapping"
-run_test_with_setup test_provider_mapping_vault "Vault provider mapping"
-run_test_with_setup test_provider_mapping_aws "AWS provider mapping"
-run_test_with_setup test_provider_mapping_azure "Azure provider mapping"
-run_test_with_setup test_provider_mapping_gcp "GCP provider mapping"
-run_test_with_setup test_provider_mapping_docker "Docker provider mapping"
-run_test_with_setup test_default_priority_order "Default priority order"
+run_test test_provider_mapping_1password "1Password provider mapping"
+run_test test_provider_mapping_vault "Vault provider mapping"
+run_test test_provider_mapping_aws "AWS provider mapping"
+run_test test_provider_mapping_azure "Azure provider mapping"
+run_test test_provider_mapping_gcp "GCP provider mapping"
+run_test test_provider_mapping_docker "Docker provider mapping"
+run_test test_default_priority_order "Default priority order"
 
 # Main function
-run_test_with_setup test_disabled_when_not_enabled "Disabled when SECRET_LOADER_ENABLED=false"
-run_test_with_setup test_enabled_by_default "Succeeds with default config"
+run_test test_disabled_when_not_enabled "Disabled when SECRET_LOADER_ENABLED=false"
+run_test test_enabled_by_default "Succeeds with default config"
 
 # Source provider
-run_test_with_setup test_source_unknown_provider "Error for unknown provider"
-run_test_with_setup test_source_provider_aliases "Provider aliases are mapped"
+run_test test_source_unknown_provider "Error for unknown provider"
+run_test test_source_provider_aliases "Provider aliases are mapped"
 
 # Load provider secrets
-run_test_with_setup test_load_unknown_provider "Error for unknown provider in load"
-run_test_with_setup test_function_name_mapping "Function name mappings"
+run_test test_load_unknown_provider "Error for unknown provider in load"
+run_test test_function_name_mapping "Function name mappings"
 
 # Provider name validation
-run_test_with_setup test_defines_validate_provider_name "Defines validate_provider_name function"
-run_test_with_setup test_validate_valid_provider_names "Valid provider names pass validation"
-run_test_with_setup test_validate_rejects_empty_name "Empty provider name rejected"
-run_test_with_setup test_validate_rejects_whitespace_only "Whitespace-only provider name rejected"
-run_test_with_setup test_validate_rejects_leading_trailing_whitespace "Trimmed provider name passes"
-run_test_with_setup test_validate_rejects_semicolon "Semicolon in provider name rejected"
-run_test_with_setup test_validate_rejects_dollar_sign "Dollar sign in provider name rejected"
-run_test_with_setup test_validate_rejects_backtick "Backtick in provider name rejected"
-run_test_with_setup test_validate_rejects_pipe "Pipe in provider name rejected"
-run_test_with_setup test_validate_rejects_uppercase "Uppercase in provider name rejected"
-run_test_with_setup test_invalid_provider_fails_load_all_secrets "Invalid provider fails load_all_secrets with fail_on_error"
-run_test_with_setup test_invalid_provider_skipped_without_fail_on_error "Invalid provider skipped without fail_on_error"
+run_test test_defines_validate_provider_name "Defines validate_provider_name function"
+run_test test_validate_valid_provider_names "Valid provider names pass validation"
+run_test test_validate_rejects_empty_name "Empty provider name rejected"
+run_test test_validate_rejects_whitespace_only "Whitespace-only provider name rejected"
+run_test test_validate_rejects_leading_trailing_whitespace "Trimmed provider name passes"
+run_test test_validate_rejects_semicolon "Semicolon in provider name rejected"
+run_test test_validate_rejects_dollar_sign "Dollar sign in provider name rejected"
+run_test test_validate_rejects_backtick "Backtick in provider name rejected"
+run_test test_validate_rejects_pipe "Pipe in provider name rejected"
+run_test test_validate_rejects_uppercase "Uppercase in provider name rejected"
+run_test test_invalid_provider_fails_load_all_secrets "Invalid provider fails load_all_secrets with fail_on_error"
+run_test test_invalid_provider_skipped_without_fail_on_error "Invalid provider skipped without fail_on_error"
 
 # Fail on error
-run_test_with_setup test_fail_on_error_documented "FAIL_ON_ERROR is documented"
-run_test_with_setup test_fail_on_error_exit_code "FAIL_ON_ERROR returns exit code 2"
-run_test_with_setup test_fail_on_error_returns_exit_code_2 "FAIL_ON_ERROR actually returns exit code 2"
+run_test test_fail_on_error_documented "FAIL_ON_ERROR is documented"
+run_test test_fail_on_error_exit_code "FAIL_ON_ERROR returns exit code 2"
+run_test test_fail_on_error_returns_exit_code_2 "FAIL_ON_ERROR actually returns exit code 2"
 
 # Health checks
-run_test_with_setup test_check_all_providers_health_no_providers "check_all_providers_health with no providers"
-run_test_with_setup test_check_all_providers_health_with_healthy_provider "check_all_providers_health with healthy provider"
+run_test test_check_all_providers_health_no_providers "check_all_providers_health with no providers"
+run_test test_check_all_providers_health_with_healthy_provider "check_all_providers_health with healthy provider"
 
 # Second-loop validation
-run_test_with_setup test_invalid_provider_second_in_list_fails_load_all_secrets \
+run_test test_invalid_provider_second_in_list_fails_load_all_secrets \
     "Invalid provider second in list fails in second validation loop"
 
 # Generate test report

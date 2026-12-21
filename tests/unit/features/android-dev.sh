@@ -497,30 +497,22 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_android_sdk_prerequisite "Android SDK prerequisite check works"
-run_test_with_setup test_emulator_installation "Emulator installation is correct"
-run_test_with_setup test_system_images_installation "System images installation is correct"
-run_test_with_setup test_sources_installation "Sources installation is correct"
-run_test_with_setup test_avd_cache_configuration "AVD cache is configured correctly"
-run_test_with_setup test_android_dev_environment "Android dev environment is configured"
-run_test_with_setup test_emulator_aliases "Emulator aliases are defined"
-run_test_with_setup test_avd_helpers "AVD management helpers work"
-run_test_with_setup test_kvm_detection "KVM detection works"
-run_test_with_setup test_logcat_helpers "Logcat helpers work"
-run_test_with_setup test_architecture_support "Architecture support is correct"
-run_test_with_setup test_android_dev_verification "Android dev verification script works"
-run_test_with_setup test_cicd_configuration "CI/CD configuration works"
+run_test test_android_sdk_prerequisite "Android SDK prerequisite check works"
+run_test test_emulator_installation "Emulator installation is correct"
+run_test test_system_images_installation "System images installation is correct"
+run_test test_sources_installation "Sources installation is correct"
+run_test test_avd_cache_configuration "AVD cache is configured correctly"
+run_test test_android_dev_environment "Android dev environment is configured"
+run_test test_emulator_aliases "Emulator aliases are defined"
+run_test test_avd_helpers "AVD management helpers work"
+run_test test_kvm_detection "KVM detection works"
+run_test test_logcat_helpers "Logcat helpers work"
+run_test test_architecture_support "Architecture support is correct"
+run_test test_android_dev_verification "Android dev verification script works"
+run_test test_cicd_configuration "CI/CD configuration works"
 
 # Generate test report
 generate_report

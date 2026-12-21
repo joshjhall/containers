@@ -310,31 +310,22 @@ test_variant_validation() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper function tests
-run_test_with_setup test_bytes_to_human "Bytes to human-readable conversion"
-run_test_with_setup test_baseline_json_format "Baseline JSON format"
-run_test_with_setup test_get_build_args_minimal "Build args for minimal variant"
-run_test_with_setup test_get_build_args_python_dev "Build args for python-dev variant"
+run_test test_bytes_to_human "Bytes to human-readable conversion"
+run_test test_baseline_json_format "Baseline JSON format"
+run_test test_get_build_args_minimal "Build args for minimal variant"
+run_test test_get_build_args_python_dev "Build args for python-dev variant"
 
 # Regression detection tests
-run_test_with_setup test_regression_detection_size_increase "Regression: Size increase detection"
-run_test_with_setup test_regression_detection_size_acceptable "Regression: Acceptable size increase"
-run_test_with_setup test_regression_detection_time_increase "Regression: Time increase detection"
-run_test_with_setup test_regression_detection_time_acceptable "Regression: Acceptable time increase"
-run_test_with_setup test_regression_detection_improvement "Regression: Improvement detection"
+run_test test_regression_detection_size_increase "Regression: Size increase detection"
+run_test test_regression_detection_size_acceptable "Regression: Acceptable size increase"
+run_test test_regression_detection_time_increase "Regression: Time increase detection"
+run_test test_regression_detection_time_acceptable "Regression: Acceptable time increase"
+run_test test_regression_detection_improvement "Regression: Improvement detection"
 
 # Output format tests
-run_test_with_setup test_json_output_format "JSON output format"
-run_test_with_setup test_variant_validation "Variant validation"
+run_test test_json_output_format "JSON output format"
+run_test test_variant_validation "Variant validation"
 
 # Generate test report
 generate_report

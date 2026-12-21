@@ -23,12 +23,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Copy the bashrc to scratch with its absolute paths sandboxed. Fails (and
 # prints why) if either rewrite matched nothing — a renamed line must not
 # silently fall through to the live /dev/shm cache.

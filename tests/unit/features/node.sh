@@ -670,43 +670,35 @@ test_node_helper_functions() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_node_version_selection "Node version selection and override"
-run_test_with_setup test_node_major_version_extraction "Node major version extraction from various formats"
-run_test_with_setup test_node_specific_version_detection "Node specific version detection logic"
-run_test_with_setup test_node_installation_paths "Node installation directory structure"
-run_test_with_setup test_npm_cache_configuration "NPM cache configuration"
-run_test_with_setup test_node_bashrc_setup "Node bashrc configuration"
-run_test_with_setup test_node_permissions "Node permission handling"
-run_test_with_setup test_corepack_bundled_skips_npm "Bundled corepack is used as-is"
-run_test_with_setup test_corepack_missing_installs_verified "Missing corepack is audited, then installed from the audited dir"
-run_test_with_setup test_corepack_signature_mismatch_is_fatal "corepack signature mismatch fails the build"
-run_test_with_setup test_corepack_unverifiable_audit_is_fatal "Unverifiable corepack audit fails the build"
-run_test_with_setup test_corepack_unsigned_is_fatal "Unsigned corepack (missing[]) fails the build"
-run_test_with_setup test_corepack_noisy_clean_audit_installs "Clean audit wrapped in npm notices installs"
-run_test_with_setup test_corepack_scratch_dir_failure_is_fatal "Scratch-dir creation failure fails the build"
-run_test_with_setup test_corepack_fetch_failure_is_fatal "corepack scratch fetch failure fails the build"
-run_test_with_setup test_corepack_install_failure_is_fatal "corepack install failure fails the build"
-run_test_with_setup test_corepack_install_off_path_is_fatal "corepack not on PATH after install fails the build"
-run_test_with_setup test_corepack_version_query_failure_logs_pin "Failing corepack --version falls back to the pin in the log"
-run_test_with_setup test_corepack_missing_without_pin_is_fatal "Missing corepack with no pin fails without installing"
-run_test_with_setup test_corepack_non_exact_pin_is_fatal "Non-exact COREPACK_VERSION is rejected before npm runs"
-run_test_with_setup test_corepack_pinned "COREPACK_VERSION pinned with an override default"
-run_test_with_setup test_node_system_deps_include_libatomic "System deps include libatomic1 (behavioral)"
-run_test_with_setup test_node_sh_wires_deps_and_audit_before_corepack "node.sh installs deps and loads the audit verdict before ensure_corepack"
-run_test_with_setup test_node_version_verification "Node version verification script"
-run_test_with_setup test_node_path_configuration "Node PATH configuration"
-run_test_with_setup test_node_helper_functions "Node helper functions"
+run_test test_node_version_selection "Node version selection and override"
+run_test test_node_major_version_extraction "Node major version extraction from various formats"
+run_test test_node_specific_version_detection "Node specific version detection logic"
+run_test test_node_installation_paths "Node installation directory structure"
+run_test test_npm_cache_configuration "NPM cache configuration"
+run_test test_node_bashrc_setup "Node bashrc configuration"
+run_test test_node_permissions "Node permission handling"
+run_test test_corepack_bundled_skips_npm "Bundled corepack is used as-is"
+run_test test_corepack_missing_installs_verified "Missing corepack is audited, then installed from the audited dir"
+run_test test_corepack_signature_mismatch_is_fatal "corepack signature mismatch fails the build"
+run_test test_corepack_unverifiable_audit_is_fatal "Unverifiable corepack audit fails the build"
+run_test test_corepack_unsigned_is_fatal "Unsigned corepack (missing[]) fails the build"
+run_test test_corepack_noisy_clean_audit_installs "Clean audit wrapped in npm notices installs"
+run_test test_corepack_scratch_dir_failure_is_fatal "Scratch-dir creation failure fails the build"
+run_test test_corepack_fetch_failure_is_fatal "corepack scratch fetch failure fails the build"
+run_test test_corepack_install_failure_is_fatal "corepack install failure fails the build"
+run_test test_corepack_install_off_path_is_fatal "corepack not on PATH after install fails the build"
+run_test test_corepack_version_query_failure_logs_pin "Failing corepack --version falls back to the pin in the log"
+run_test test_corepack_missing_without_pin_is_fatal "Missing corepack with no pin fails without installing"
+run_test test_corepack_non_exact_pin_is_fatal "Non-exact COREPACK_VERSION is rejected before npm runs"
+run_test test_corepack_pinned "COREPACK_VERSION pinned with an override default"
+run_test test_node_system_deps_include_libatomic "System deps include libatomic1 (behavioral)"
+run_test test_node_sh_wires_deps_and_audit_before_corepack "node.sh installs deps and loads the audit verdict before ensure_corepack"
+run_test test_node_version_verification "Node version verification script"
+run_test test_node_path_configuration "Node PATH configuration"
+run_test test_node_helper_functions "Node helper functions"
 
 # ============================================================================
 # Security Verification Tests
@@ -1060,22 +1052,22 @@ test_extractor_escapes_luggage_path() {
 
 # Run security tests
 run_test test_no_curl_pipe_bash "node.sh does not use curl | bash pattern"
-run_test_with_setup test_node_sh_has_no_inline_install "node.sh has no inline download/verify/extract"
-run_test_with_setup test_major_version_resolves_via_luggage "Major-only NODE_VERSION resolves via luggage"
-run_test_with_setup test_partial_minor_resolves_via_luggage "Partial NODE_VERSION resolves via luggage"
-run_test_with_setup test_exact_version_skips_resolve "Exact NODE_VERSION skips luggage resolve"
-run_test_with_setup test_resolve_failure_surfaces_luggage_error "Failed resolve surfaces luggage's error"
-run_test_with_setup test_resolve_without_version_fails_closed "Resolve without a version fails closed"
-run_test_with_setup test_pre_floor_versions_refused "Node < 18 refused before luggage"
-run_test_with_setup test_invalid_version_rejected_by_validation "Malformed NODE_VERSION rejected first"
-run_test_with_setup test_luggage_install_failure_aborts "Failing luggage install aborts node.sh"
-run_test_with_setup test_luggage_install_argv "luggage install receives the exact argv"
-run_test_with_setup test_luggage_install_honors_containers_db "CONTAINERS_DB reaches luggage --catalog"
-run_test_with_setup test_resolve_honors_containers_db "CONTAINERS_DB reaches luggage resolve --catalog"
-run_test_with_setup test_extractor_refuses_missing_block "Version-block extractor refuses a script without one"
-run_test_with_setup test_extractor_refuses_unterminated_block "Version-block extractor refuses a block missing its closing fi"
-run_test_with_setup test_extractor_reports_unreadable_script "Version-block extractor reports an unreadable script as unreadable"
-run_test_with_setup test_extractor_escapes_luggage_path "Version-block extractor substitutes a sed-special luggage path verbatim"
+run_test test_node_sh_has_no_inline_install "node.sh has no inline download/verify/extract"
+run_test test_major_version_resolves_via_luggage "Major-only NODE_VERSION resolves via luggage"
+run_test test_partial_minor_resolves_via_luggage "Partial NODE_VERSION resolves via luggage"
+run_test test_exact_version_skips_resolve "Exact NODE_VERSION skips luggage resolve"
+run_test test_resolve_failure_surfaces_luggage_error "Failed resolve surfaces luggage's error"
+run_test test_resolve_without_version_fails_closed "Resolve without a version fails closed"
+run_test test_pre_floor_versions_refused "Node < 18 refused before luggage"
+run_test test_invalid_version_rejected_by_validation "Malformed NODE_VERSION rejected first"
+run_test test_luggage_install_failure_aborts "Failing luggage install aborts node.sh"
+run_test test_luggage_install_argv "luggage install receives the exact argv"
+run_test test_luggage_install_honors_containers_db "CONTAINERS_DB reaches luggage --catalog"
+run_test test_resolve_honors_containers_db "CONTAINERS_DB reaches luggage resolve --catalog"
+run_test test_extractor_refuses_missing_block "Version-block extractor refuses a script without one"
+run_test test_extractor_refuses_unterminated_block "Version-block extractor refuses a block missing its closing fi"
+run_test test_extractor_reports_unreadable_script "Version-block extractor reports an unreadable script as unreadable"
+run_test test_extractor_escapes_luggage_path "Version-block extractor substitutes a sed-special luggage path verbatim"
 
 # Generate test report
 generate_report

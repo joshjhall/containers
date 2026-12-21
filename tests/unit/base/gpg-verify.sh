@@ -31,14 +31,6 @@ teardown() {
     fi
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Functional Tests - import_gpg_keys with GPG_KEYRING_DIR override
 # ============================================================================
@@ -297,8 +289,8 @@ test_import_gpg_keys_keyring_dir_format_detected() {
 # Run tests
 # ============================================================================
 
-run_test_with_setup test_import_gpg_keys_missing_keyring_returns_1 "import_gpg_keys returns 1 for missing keyring"
-run_test_with_setup test_import_gpg_keys_with_empty_keys_dir "import_gpg_keys returns 1 for empty keys dir"
+run_test test_import_gpg_keys_missing_keyring_returns_1 "import_gpg_keys returns 1 for missing keyring"
+run_test test_import_gpg_keys_with_empty_keys_dir "import_gpg_keys returns 1 for empty keys dir"
 
 # Export verification
 run_test test_exports_import_gpg_keys "Exports import_gpg_keys"
@@ -307,20 +299,20 @@ run_test test_exports_download_and_verify_gpg "Exports download_and_verify_gpg"
 run_test test_exports_verify_file_against_shasums "Exports verify_file_against_shasums"
 
 # verify_gpg_signature rejection paths
-run_test_with_setup test_verify_gpg_signature_missing_target "verify_gpg_signature: target file missing"
-run_test_with_setup test_verify_gpg_signature_missing_sig "verify_gpg_signature: sig file missing"
+run_test test_verify_gpg_signature_missing_target "verify_gpg_signature: target file missing"
+run_test test_verify_gpg_signature_missing_sig "verify_gpg_signature: sig file missing"
 
 # download_and_verify_gpg rejection paths
-run_test_with_setup test_download_and_verify_gpg_no_url "download_and_verify_gpg: no URL provided"
-run_test_with_setup test_download_and_verify_gpg_curl_failure "download_and_verify_gpg: curl failure"
+run_test test_download_and_verify_gpg_no_url "download_and_verify_gpg: no URL provided"
+run_test test_download_and_verify_gpg_curl_failure "download_and_verify_gpg: curl failure"
 
 # verify_file_against_shasums tests
-run_test_with_setup test_verify_file_against_shasums_match "verify_file_against_shasums: matching checksum"
-run_test_with_setup test_verify_file_against_shasums_mismatch "verify_file_against_shasums: mismatched checksum"
-run_test_with_setup test_verify_file_against_shasums_missing_entry "verify_file_against_shasums: missing entry"
+run_test test_verify_file_against_shasums_match "verify_file_against_shasums: matching checksum"
+run_test test_verify_file_against_shasums_mismatch "verify_file_against_shasums: mismatched checksum"
+run_test test_verify_file_against_shasums_missing_entry "verify_file_against_shasums: missing entry"
 
 # import_gpg_keys keyring format
-run_test_with_setup test_import_gpg_keys_keyring_dir_format_detected "import_gpg_keys: keyring dir format detected"
+run_test test_import_gpg_keys_keyring_dir_format_detected "import_gpg_keys: keyring dir format detected"
 
 # Generate test report
 generate_report

@@ -343,15 +343,7 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # ============================================================================
 # test-rust verification script (#1001)
@@ -554,16 +546,16 @@ test_reconciler_missing_rustup_hint() {
 }
 
 # Run all tests
-run_test_with_setup test_rust_version_handling "Rust version handling works correctly"
-run_test_with_setup test_rustup_installation "Rustup installation process"
-run_test_with_setup test_cargo_directories "Cargo directory structure is correct"
-run_test_with_setup test_cargo_cache_configuration "Cargo cache is configured properly"
-run_test_with_setup test_rust_toolchain_components "Rust toolchain components installed"
-run_test_with_setup test_rust_environment_variables "Rust environment variables are set"
-run_test_with_setup test_rust_aliases_helpers "Rust aliases and helpers are defined"
-run_test_with_setup test_cargo_toml_detection "Cargo.toml detection works"
-run_test_with_setup test_rust_permissions "Rust directories have correct permissions"
-run_test_with_setup test_rust_verification "Rust verification script works"
+run_test test_rust_version_handling "Rust version handling works correctly"
+run_test test_rustup_installation "Rustup installation process"
+run_test test_cargo_directories "Cargo directory structure is correct"
+run_test test_cargo_cache_configuration "Cargo cache is configured properly"
+run_test test_rust_toolchain_components "Rust toolchain components installed"
+run_test test_rust_environment_variables "Rust environment variables are set"
+run_test test_rust_aliases_helpers "Rust aliases and helpers are defined"
+run_test test_cargo_toml_detection "Cargo.toml detection works"
+run_test test_rust_permissions "Rust directories have correct permissions"
+run_test test_rust_verification "Rust verification script works"
 
 # Luggage migration tests
 run_test test_luggage_invocation "rust.sh delegates toolchain install to luggage"
@@ -571,7 +563,7 @@ run_test test_toolchain_bin_fallback "rust.sh symlinks core toolchain via a CARG
 run_test test_no_inline_rustup_install "rust.sh strips inline rustup-init download/verify logic"
 run_test test_channel_routing "Channel names (stable/beta/nightly) route through --channel"
 run_test test_reconciler_profile_default "Pinned-toolchain reconciler installs with --profile default"
-run_test_with_setup test_reconciler_missing_rustup_hint "Reconciler prints a rebuild hint when rustup is missing (#1060)"
+run_test test_reconciler_missing_rustup_hint "Reconciler prints a rebuild hint when rustup is missing (#1060)"
 run_test test_rust_script_installed "test-rust is installed (#1001)"
 run_test test_rust_script_passes_when_all_tools_present "test-rust exits 0 with all tools"
 run_test test_rust_script_fails_on_missing_tool "test-rust exits 1 on a missing tool"

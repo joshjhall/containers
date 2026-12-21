@@ -485,37 +485,29 @@ test_python_dev_feature_maps_skip_lsp() {
         "The decision is what gets passed to install_feature_test_script"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_dev_tools_installation "Python dev tools installation"
-run_test_with_setup test_poetry_config "Poetry configuration"
-run_test_with_setup test_ruff_config "Ruff configuration"
-run_test_with_setup test_black_config "Black configuration"
-run_test_with_setup test_pytest_config "Pytest configuration"
-run_test_with_setup test_precommit_hooks "Pre-commit hooks"
-run_test_with_setup test_ipython_config "IPython configuration"
-run_test_with_setup test_dev_aliases "Development aliases"
-run_test_with_setup test_jupyter_installation "Jupyter installation"
-run_test_with_setup test_python_dev_verification "Python dev verification"
-run_test_with_setup test_node_implied_by_python_dev "Node implied by python-dev unless SKIP_LSP_INSTALL"
-run_test_with_setup test_node_condition_args_declared_before_use "Node RUN condition ARGs declared before use"
-run_test_with_setup test_arg_order_check_catches_moved_include_python_dev "ARG-order check catches moved INCLUDE_PYTHON_DEV"
-run_test_with_setup test_arg_order_check_catches_cross_stage_arg "ARG-order check catches an ARG from an earlier stage"
-run_test_with_setup test_python_dev_script_installed "Python dev: test-python-dev is installed (#1001)"
-run_test_with_setup test_python_dev_script_passes_when_all_tools_present "Python dev: test-python-dev exits 0 with all tools"
-run_test_with_setup test_python_dev_script_fails_on_missing_tool "Python dev: test-python-dev exits 1 on a missing tool"
-run_test_with_setup test_python_dev_script_skips_lsp_when_disabled "Python dev: test-python-dev skips LSP when disabled"
-run_test_with_setup test_python_dev_script_checks_lsp_by_default "Python dev: test-python-dev checks LSP by default"
-run_test_with_setup test_python_dev_feature_maps_skip_lsp "Python dev: SKIP_LSP_INSTALL maps to check_lsp (#1001)"
+run_test test_dev_tools_installation "Python dev tools installation"
+run_test test_poetry_config "Poetry configuration"
+run_test test_ruff_config "Ruff configuration"
+run_test test_black_config "Black configuration"
+run_test test_pytest_config "Pytest configuration"
+run_test test_precommit_hooks "Pre-commit hooks"
+run_test test_ipython_config "IPython configuration"
+run_test test_dev_aliases "Development aliases"
+run_test test_jupyter_installation "Jupyter installation"
+run_test test_python_dev_verification "Python dev verification"
+run_test test_node_implied_by_python_dev "Node implied by python-dev unless SKIP_LSP_INSTALL"
+run_test test_node_condition_args_declared_before_use "Node RUN condition ARGs declared before use"
+run_test test_arg_order_check_catches_moved_include_python_dev "ARG-order check catches moved INCLUDE_PYTHON_DEV"
+run_test test_arg_order_check_catches_cross_stage_arg "ARG-order check catches an ARG from an earlier stage"
+run_test test_python_dev_script_installed "Python dev: test-python-dev is installed (#1001)"
+run_test test_python_dev_script_passes_when_all_tools_present "Python dev: test-python-dev exits 0 with all tools"
+run_test test_python_dev_script_fails_on_missing_tool "Python dev: test-python-dev exits 1 on a missing tool"
+run_test test_python_dev_script_skips_lsp_when_disabled "Python dev: test-python-dev skips LSP when disabled"
+run_test test_python_dev_script_checks_lsp_by_default "Python dev: test-python-dev checks LSP by default"
+run_test test_python_dev_feature_maps_skip_lsp "Python dev: SKIP_LSP_INSTALL maps to check_lsp (#1001)"
 
 # Generate test report
 generate_report

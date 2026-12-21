@@ -32,14 +32,7 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Helper: run a subshell that sources the file with a mock log_error
 # The mock log_error echoes to stdout so we can capture output
@@ -337,47 +330,47 @@ test_permission_denied_output() {
 # ============================================================================
 
 # Static analysis - strict mode
-run_test_with_setup test_strict_mode "Script uses strict mode"
+run_test test_strict_mode "Script uses strict mode"
 
 # Static analysis - function definitions
-run_test_with_setup test_defines_error_package_not_found "Defines error_package_not_found function"
-run_test_with_setup test_defines_error_dependency_failed "Defines error_dependency_failed function"
-run_test_with_setup test_defines_error_command_not_found "Defines error_command_not_found function"
-run_test_with_setup test_defines_error_download_failed "Defines error_download_failed function"
-run_test_with_setup test_defines_error_connection_timeout "Defines error_connection_timeout function"
-run_test_with_setup test_defines_error_certificate_error "Defines error_certificate_error function"
-run_test_with_setup test_defines_error_checksum_mismatch "Defines error_checksum_mismatch function"
-run_test_with_setup test_defines_error_gpg_verification_failed "Defines error_gpg_verification_failed function"
-run_test_with_setup test_defines_error_gpg_key_not_found "Defines error_gpg_key_not_found function"
-run_test_with_setup test_defines_error_sigstore_verification_failed "Defines error_sigstore_verification_failed function"
-run_test_with_setup test_defines_error_version_not_found "Defines error_version_not_found function"
-run_test_with_setup test_defines_error_unsupported_version "Defines error_unsupported_version function"
-run_test_with_setup test_defines_error_architecture_not_supported "Defines error_architecture_not_supported function"
-run_test_with_setup test_defines_error_os_not_supported "Defines error_os_not_supported function"
-run_test_with_setup test_defines_error_file_not_found "Defines error_file_not_found function"
-run_test_with_setup test_defines_error_directory_not_found "Defines error_directory_not_found function"
-run_test_with_setup test_defines_error_permission_denied "Defines error_permission_denied function"
-run_test_with_setup test_defines_error_disk_space "Defines error_disk_space function"
-run_test_with_setup test_defines_error_invalid_config "Defines error_invalid_config function"
-run_test_with_setup test_defines_error_missing_env_var "Defines error_missing_env_var function"
-run_test_with_setup test_defines_error_invalid_env_var "Defines error_invalid_env_var function"
-run_test_with_setup test_defines_error_build_failed "Defines error_build_failed function"
-run_test_with_setup test_defines_error_installation_failed "Defines error_installation_failed function"
-run_test_with_setup test_defines_error_verification_failed "Defines error_verification_failed function"
+run_test test_defines_error_package_not_found "Defines error_package_not_found function"
+run_test test_defines_error_dependency_failed "Defines error_dependency_failed function"
+run_test test_defines_error_command_not_found "Defines error_command_not_found function"
+run_test test_defines_error_download_failed "Defines error_download_failed function"
+run_test test_defines_error_connection_timeout "Defines error_connection_timeout function"
+run_test test_defines_error_certificate_error "Defines error_certificate_error function"
+run_test test_defines_error_checksum_mismatch "Defines error_checksum_mismatch function"
+run_test test_defines_error_gpg_verification_failed "Defines error_gpg_verification_failed function"
+run_test test_defines_error_gpg_key_not_found "Defines error_gpg_key_not_found function"
+run_test test_defines_error_sigstore_verification_failed "Defines error_sigstore_verification_failed function"
+run_test test_defines_error_version_not_found "Defines error_version_not_found function"
+run_test test_defines_error_unsupported_version "Defines error_unsupported_version function"
+run_test test_defines_error_architecture_not_supported "Defines error_architecture_not_supported function"
+run_test test_defines_error_os_not_supported "Defines error_os_not_supported function"
+run_test test_defines_error_file_not_found "Defines error_file_not_found function"
+run_test test_defines_error_directory_not_found "Defines error_directory_not_found function"
+run_test test_defines_error_permission_denied "Defines error_permission_denied function"
+run_test test_defines_error_disk_space "Defines error_disk_space function"
+run_test test_defines_error_invalid_config "Defines error_invalid_config function"
+run_test test_defines_error_missing_env_var "Defines error_missing_env_var function"
+run_test test_defines_error_invalid_env_var "Defines error_invalid_env_var function"
+run_test test_defines_error_build_failed "Defines error_build_failed function"
+run_test test_defines_error_installation_failed "Defines error_installation_failed function"
+run_test test_defines_error_verification_failed "Defines error_verification_failed function"
 
 # Static analysis - exports
-run_test_with_setup test_exports_all_functions "All error functions are exported"
+run_test test_exports_all_functions "All error functions are exported"
 
 # Functional tests - error output validation
-run_test_with_setup test_checksum_mismatch_output "error_checksum_mismatch includes expected and actual values"
-run_test_with_setup test_download_failed_output "error_download_failed includes URL and HTTP status"
-run_test_with_setup test_missing_env_var_output "error_missing_env_var includes variable name and description"
-run_test_with_setup test_command_not_found_with_hint "error_command_not_found includes install hint when provided"
-run_test_with_setup test_command_not_found_without_hint "error_command_not_found omits install hint when not provided"
-run_test_with_setup test_connection_timeout_output "error_connection_timeout includes URL and timeout"
-run_test_with_setup test_version_not_found_output "error_version_not_found includes tool and version"
-run_test_with_setup test_unsupported_version_with_min_version "error_unsupported_version includes minimum version"
-run_test_with_setup test_permission_denied_output "error_permission_denied includes path and operation"
+run_test test_checksum_mismatch_output "error_checksum_mismatch includes expected and actual values"
+run_test test_download_failed_output "error_download_failed includes URL and HTTP status"
+run_test test_missing_env_var_output "error_missing_env_var includes variable name and description"
+run_test test_command_not_found_with_hint "error_command_not_found includes install hint when provided"
+run_test test_command_not_found_without_hint "error_command_not_found omits install hint when not provided"
+run_test test_connection_timeout_output "error_connection_timeout includes URL and timeout"
+run_test test_version_not_found_output "error_version_not_found includes tool and version"
+run_test test_unsupported_version_with_min_version "error_unsupported_version includes minimum version"
+run_test test_permission_denied_output "error_permission_denied includes path and operation"
 
 # Generate test report
 generate_report

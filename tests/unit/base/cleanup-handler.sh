@@ -349,39 +349,32 @@ test_multiple_sourcing_guard() {
 # ============================================================================
 # Run all tests
 # ============================================================================
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
 
 # register_cleanup
-run_test_with_setup test_register_adds_to_array "register_cleanup adds item to array"
-run_test_with_setup test_register_multiple_items "register_cleanup accumulates items"
-run_test_with_setup test_register_empty_arg "register_cleanup rejects empty arg with warning"
+run_test test_register_adds_to_array "register_cleanup adds item to array"
+run_test test_register_multiple_items "register_cleanup accumulates items"
+run_test test_register_empty_arg "register_cleanup rejects empty arg with warning"
 
 # unregister_cleanup
-run_test_with_setup test_unregister_removes_item "unregister_cleanup removes item from array"
-run_test_with_setup test_unregister_nonpresent_item "unregister non-present item — no error"
+run_test test_unregister_removes_item "unregister_cleanup removes item from array"
+run_test test_unregister_nonpresent_item "unregister non-present item — no error"
 
 # cleanup_on_interrupt
-run_test_with_setup test_cleanup_lifo_ordering "cleanup_on_interrupt LIFO ordering"
-run_test_with_setup test_cleanup_empty_array "cleanup_on_interrupt with empty array — no crash"
-run_test_with_setup test_cleanup_removes_files_and_dirs "cleanup_on_interrupt removes files and directories"
-run_test_with_setup test_cleanup_nonexistent_items "cleanup_on_interrupt skips non-existent items"
+run_test test_cleanup_lifo_ordering "cleanup_on_interrupt LIFO ordering"
+run_test test_cleanup_empty_array "cleanup_on_interrupt with empty array — no crash"
+run_test test_cleanup_removes_files_and_dirs "cleanup_on_interrupt removes files and directories"
+run_test test_cleanup_nonexistent_items "cleanup_on_interrupt skips non-existent items"
 
 # Build-failure annotation (#583)
-run_test_with_setup test_failure_emits_sentinel "Failure emits greppable sentinel"
-run_test_with_setup test_failure_writes_log_file "Failure sentinel persisted to build-failure.log"
-run_test_with_setup test_failure_emits_github_error_under_ci "Failure emits ::error under CI"
-run_test_with_setup test_failure_no_github_error_outside_ci "No ::error outside CI"
-run_test_with_setup test_no_failure_on_clean_exit "No failure annotation on clean exit"
-run_test_with_setup test_no_failure_without_active_feature "No failure annotation without active feature"
+run_test test_failure_emits_sentinel "Failure emits greppable sentinel"
+run_test test_failure_writes_log_file "Failure sentinel persisted to build-failure.log"
+run_test test_failure_emits_github_error_under_ci "Failure emits ::error under CI"
+run_test test_failure_no_github_error_outside_ci "No ::error outside CI"
+run_test test_no_failure_on_clean_exit "No failure annotation on clean exit"
+run_test test_no_failure_without_active_feature "No failure annotation without active feature"
 
 # Guard
-run_test_with_setup test_multiple_sourcing_guard "Guard prevents multiple sourcing"
+run_test test_multiple_sourcing_guard "Guard prevents multiple sourcing"
 
 # Generate test report
 generate_report

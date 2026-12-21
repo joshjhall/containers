@@ -104,24 +104,16 @@ test_multiple_sourcing_guard() {
     assert_equals "0" "$?" "re-sourcing export-utils.sh succeeds (guard works)"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_exports_defined_function "Exports defined function"
-run_test_with_setup test_skips_undefined_function "Silently skips undefined function"
-run_test_with_setup test_mixed_defined_and_undefined "Mixed defined/undefined exports"
-run_test_with_setup test_multiple_all_defined "Multiple all-defined exports"
-run_test_with_setup test_no_arguments "No arguments is a no-op"
-run_test_with_setup test_self_exported "protected_export itself is exported"
-run_test_with_setup test_multiple_sourcing_guard "Multiple sourcing guard works"
+run_test test_exports_defined_function "Exports defined function"
+run_test test_skips_undefined_function "Silently skips undefined function"
+run_test test_mixed_defined_and_undefined "Mixed defined/undefined exports"
+run_test test_multiple_all_defined "Multiple all-defined exports"
+run_test test_no_arguments "No arguments is a no-op"
+run_test test_self_exported "protected_export itself is exported"
+run_test test_multiple_sourcing_guard "Multiple sourcing guard works"
 
 # Generate test report
 generate_report

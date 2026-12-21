@@ -41,14 +41,7 @@ teardown() {
     unset PATCHED_SCRIPT 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # ---------------------------------------------------------------------------
 # Test: source script exists and is executable
@@ -157,31 +150,31 @@ test_idempotent_permissions_preserved() {
 # ---------------------------------------------------------------------------
 # Run all tests
 # ---------------------------------------------------------------------------
-run_test_with_setup test_source_script_is_executable \
+run_test test_source_script_is_executable \
     "Source script exists and is executable"
 
-run_test_with_setup test_creates_first_startup_directory \
+run_test test_creates_first_startup_directory \
     "Creates /etc/container/first-startup directory"
 
-run_test_with_setup test_creates_startup_directory \
+run_test test_creates_startup_directory \
     "Creates /etc/container/startup directory"
 
-run_test_with_setup test_creates_healthcheck_directory \
+run_test test_creates_healthcheck_directory \
     "Creates /etc/healthcheck.d directory"
 
-run_test_with_setup test_directories_have_755_permissions \
+run_test test_directories_have_755_permissions \
     "All directories have 755 permissions"
 
-run_test_with_setup test_outputs_setup_banner \
+run_test test_outputs_setup_banner \
     "Outputs setup banner"
 
-run_test_with_setup test_outputs_configured_banner \
+run_test test_outputs_configured_banner \
     "Outputs configured banner"
 
-run_test_with_setup test_idempotent_second_run_succeeds \
+run_test test_idempotent_second_run_succeeds \
     "Idempotent — second run exits 0"
 
-run_test_with_setup test_idempotent_permissions_preserved \
+run_test test_idempotent_permissions_preserved \
     "Idempotent — permissions restored on second run"
 
 # Generate test report

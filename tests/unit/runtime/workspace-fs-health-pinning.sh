@@ -30,7 +30,7 @@ test_suite "Workspace FS Health Git-Dir Pinning Tests"
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_committed_repo,
 # seed_victim, seed_two_worktrees, swap_git_stub, assert_swap_fired_on,
 # get_ignorecase_at, stale_stat_stub, run_fs_health_workspace,
-# run_fs_health_stderr, run_test_with_setup.
+# run_fs_health_stderr.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # ============================================================================
@@ -322,13 +322,13 @@ test_entry_swapped_for_symlink_inside_gate_is_refused() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_pointer_swapped_after_gate_cannot_redirect_write "Pointer swapped after the gate cannot redirect the write"
-run_test_with_setup test_pointer_swapped_in_single_scope_cannot_redirect_write "Single-scope pointer swap cannot redirect the write"
-run_test_with_setup test_git_dir_replaced_before_write_is_not_written "Git dir replaced before the write is not written through"
-run_test_with_setup test_pointer_swapped_before_ls_files_cannot_redirect_enumeration "Pointer swapped before ls-files cannot redirect the enumeration"
-run_test_with_setup test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect "Single-scope pointer swap before ls-files cannot redirect the enumeration"
-run_test_with_setup test_pointer_swapped_before_worktree_list_cannot_redirect_walk "Pointer swapped before worktree list cannot redirect the walk"
-run_test_with_setup test_entry_swapped_for_symlink_inside_gate_is_refused "Entry swapped for a symlink inside the gate is refused"
+run_test test_pointer_swapped_after_gate_cannot_redirect_write "Pointer swapped after the gate cannot redirect the write"
+run_test test_pointer_swapped_in_single_scope_cannot_redirect_write "Single-scope pointer swap cannot redirect the write"
+run_test test_git_dir_replaced_before_write_is_not_written "Git dir replaced before the write is not written through"
+run_test test_pointer_swapped_before_ls_files_cannot_redirect_enumeration "Pointer swapped before ls-files cannot redirect the enumeration"
+run_test test_pointer_swapped_before_ls_files_in_single_scope_cannot_redirect "Single-scope pointer swap before ls-files cannot redirect the enumeration"
+run_test test_pointer_swapped_before_worktree_list_cannot_redirect_walk "Pointer swapped before worktree list cannot redirect the walk"
+run_test test_entry_swapped_for_symlink_inside_gate_is_refused "Entry swapped for a symlink inside the gate is refused"
 
 # Generate test report
 generate_report

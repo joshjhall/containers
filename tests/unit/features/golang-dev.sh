@@ -341,32 +341,24 @@ test_golang_no_large_heredocs() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_go_dev_tools "Go development tools"
-run_test_with_setup test_gopls_config "Gopls configuration"
-run_test_with_setup test_golangci_config "Golangci-lint configuration"
-run_test_with_setup test_delve_debugger "Delve debugger"
-run_test_with_setup test_air_config "Air configuration"
-run_test_with_setup test_go_workspace "Go workspace"
-run_test_with_setup test_go_makefile "Makefile for Go"
-run_test_with_setup test_go_dev_aliases "Go dev aliases"
-run_test_with_setup test_protobuf_support "Protocol buffers support"
-run_test_with_setup test_golang_dev_verification "Golang dev verification"
-run_test_with_setup test_golang_startup_script_exists "Golang startup script extracted"
-run_test_with_setup test_golang_golangci_config_exists "Golang golangci config extracted"
-run_test_with_setup test_golang_air_config_exists "Golang air config extracted"
-run_test_with_setup test_golang_verification_script_exists "Golang verification script extracted"
-run_test_with_setup test_golang_no_large_heredocs "No large heredocs in golang-dev.sh"
+run_test test_go_dev_tools "Go development tools"
+run_test test_gopls_config "Gopls configuration"
+run_test test_golangci_config "Golangci-lint configuration"
+run_test test_delve_debugger "Delve debugger"
+run_test test_air_config "Air configuration"
+run_test test_go_workspace "Go workspace"
+run_test test_go_makefile "Makefile for Go"
+run_test test_go_dev_aliases "Go dev aliases"
+run_test test_protobuf_support "Protocol buffers support"
+run_test test_golang_dev_verification "Golang dev verification"
+run_test test_golang_startup_script_exists "Golang startup script extracted"
+run_test test_golang_golangci_config_exists "Golang golangci config extracted"
+run_test test_golang_air_config_exists "Golang air config extracted"
+run_test test_golang_verification_script_exists "Golang verification script extracted"
+run_test test_golang_no_large_heredocs "No large heredocs in golang-dev.sh"
 
 # Generate test report
 generate_report

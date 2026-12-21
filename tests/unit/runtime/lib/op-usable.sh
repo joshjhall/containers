@@ -34,12 +34,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Stub op: records each call; `whoami` exits $1 (or sleeps forever on "hang").
 _stub_op() {
     local mode="$1"
@@ -316,29 +310,29 @@ test_missing_bash_env_file_is_harmless() {
     assert_equals "yes" "$out" "BASH_ENV pointing at a missing file breaks nothing"
 }
 
-run_test_with_setup test_no_op_binary_not_usable "No op binary → not usable"
-run_test_with_setup test_token_fast_path_no_probe "Service account token → usable, no whoami subprocess"
-run_test_with_setup test_connect_no_probe "Connect host+token → usable, no whoami subprocess"
-run_test_with_setup test_whoami_success_usable "No token + op whoami ok → usable"
-run_test_with_setup test_whoami_failure_not_usable "No token + op whoami fails → not usable"
-run_test_with_setup test_probe_disabled "OP_NO_WHOAMI_PROBE=true disables the probe"
-run_test_with_setup test_hanging_whoami_is_bounded "A hanging op whoami is bounded by OP_WHOAMI_TIMEOUT"
-run_test_with_setup test_whoami_stdin_closed "op whoami never reads the caller's stdin"
-run_test_with_setup test_per_process_memo "Per-process memo: one probe per process"
-run_test_with_setup test_positive_cache_shared_across_processes "Positive verdict shared across processes"
-run_test_with_setup test_negative_cache_expires "Negative verdict reused within TTL, re-probed after"
-run_test_with_setup test_negative_cache_keyed_on_op_path "Negative verdict keyed on op path (shims not shadowed)"
-run_test_with_setup test_negative_memo_expires_in_long_lived_process "Negative memo expires in a long-lived process"
-run_test_with_setup test_handoff_absent_is_noop "credential_env_load: absent file is a no-op"
-run_test_with_setup test_handoff_loads_and_exports "credential_env_load: loads and exports"
-run_test_with_setup test_handoff_refuses_world_writable "credential_env_load: refuses world-writable file"
-run_test_with_setup test_handoff_refuses_group_writable "credential_env_load: refuses group-writable file"
-run_test_with_setup test_handoff_refuses_symlink "credential_env_load: refuses symlink"
-run_test_with_setup test_handoff_safe_under_strict_mode "credential_env_load: safe under set -euo pipefail"
-run_test_with_setup test_handoff_restores_allexport "credential_env_load: restores allexport"
-run_test_with_setup test_token_never_expanded_under_xtrace "xtrace: op_is_usable never prints the token"
-run_test_with_setup test_callers_never_expand_token_under_xtrace "xtrace: no touched gate expands the token value"
-run_test_with_setup test_missing_bash_env_file_is_harmless "BASH_ENV pointing at a missing file is harmless"
+run_test test_no_op_binary_not_usable "No op binary → not usable"
+run_test test_token_fast_path_no_probe "Service account token → usable, no whoami subprocess"
+run_test test_connect_no_probe "Connect host+token → usable, no whoami subprocess"
+run_test test_whoami_success_usable "No token + op whoami ok → usable"
+run_test test_whoami_failure_not_usable "No token + op whoami fails → not usable"
+run_test test_probe_disabled "OP_NO_WHOAMI_PROBE=true disables the probe"
+run_test test_hanging_whoami_is_bounded "A hanging op whoami is bounded by OP_WHOAMI_TIMEOUT"
+run_test test_whoami_stdin_closed "op whoami never reads the caller's stdin"
+run_test test_per_process_memo "Per-process memo: one probe per process"
+run_test test_positive_cache_shared_across_processes "Positive verdict shared across processes"
+run_test test_negative_cache_expires "Negative verdict reused within TTL, re-probed after"
+run_test test_negative_cache_keyed_on_op_path "Negative verdict keyed on op path (shims not shadowed)"
+run_test test_negative_memo_expires_in_long_lived_process "Negative memo expires in a long-lived process"
+run_test test_handoff_absent_is_noop "credential_env_load: absent file is a no-op"
+run_test test_handoff_loads_and_exports "credential_env_load: loads and exports"
+run_test test_handoff_refuses_world_writable "credential_env_load: refuses world-writable file"
+run_test test_handoff_refuses_group_writable "credential_env_load: refuses group-writable file"
+run_test test_handoff_refuses_symlink "credential_env_load: refuses symlink"
+run_test test_handoff_safe_under_strict_mode "credential_env_load: safe under set -euo pipefail"
+run_test test_handoff_restores_allexport "credential_env_load: restores allexport"
+run_test test_token_never_expanded_under_xtrace "xtrace: op_is_usable never prints the token"
+run_test test_callers_never_expand_token_under_xtrace "xtrace: no touched gate expands the token value"
+run_test test_missing_bash_env_file_is_harmless "BASH_ENV pointing at a missing file is harmless"
 
 # Generate test report
 generate_report

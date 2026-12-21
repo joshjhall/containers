@@ -372,32 +372,24 @@ test_sources_download_verify() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_kubectl_installation "kubectl installation"
-run_test_with_setup test_helm_installation "Helm installation"
-run_test_with_setup test_kubeconfig_setup "kubeconfig setup"
-run_test_with_setup test_k8s_tools "K8s tools installation"
-run_test_with_setup test_kubernetes_aliases "Kubernetes aliases"
-run_test_with_setup test_helm_repositories "Helm repositories"
-run_test_with_setup test_k8s_environment "K8s environment variables"
-run_test_with_setup test_kubectl_completion "kubectl completion"
-run_test_with_setup test_manifest_files "Manifest files"
-run_test_with_setup test_k8s_verification "K8s verification script"
-run_test_with_setup test_uses_add_apt_repository_key "Uses shared add_apt_repository_key"
-run_test_with_setup test_dynamic_checksum_fetching "Dynamic checksum fetching"
-run_test_with_setup test_download_verification "Download verification functions"
-run_test_with_setup test_cosign_requirement_reference "Cosign availability guard referenced"
-run_test_with_setup test_sources_download_verify "Sources download-verify.sh"
+run_test test_kubectl_installation "kubectl installation"
+run_test test_helm_installation "Helm installation"
+run_test test_kubeconfig_setup "kubeconfig setup"
+run_test test_k8s_tools "K8s tools installation"
+run_test test_kubernetes_aliases "Kubernetes aliases"
+run_test test_helm_repositories "Helm repositories"
+run_test test_k8s_environment "K8s environment variables"
+run_test test_kubectl_completion "kubectl completion"
+run_test test_manifest_files "Manifest files"
+run_test test_k8s_verification "K8s verification script"
+run_test test_uses_add_apt_repository_key "Uses shared add_apt_repository_key"
+run_test test_dynamic_checksum_fetching "Dynamic checksum fetching"
+run_test test_download_verification "Download verification functions"
+run_test test_cosign_requirement_reference "Cosign availability guard referenced"
+run_test test_sources_download_verify "Sources download-verify.sh"
 
 # ============================================================================
 # Cosign guard — runtime exit path (#941)

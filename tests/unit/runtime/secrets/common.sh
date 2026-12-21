@@ -32,14 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source file loaded
 _run_common_subshell() {
     bash -c "
@@ -384,53 +376,53 @@ test_inclusion_guard_prevents_double_load() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_defines_inclusion_guard "Defines inclusion guard"
-run_test_with_setup test_defines_normalize_env_var_name "Defines normalize_env_var_name function"
-run_test_with_setup test_defines_fallback_logging "Defines fallback logging functions"
-run_test_with_setup test_sources_logging_sh "Sources logging.sh"
+run_test test_defines_inclusion_guard "Defines inclusion guard"
+run_test test_defines_normalize_env_var_name "Defines normalize_env_var_name function"
+run_test test_defines_fallback_logging "Defines fallback logging functions"
+run_test test_sources_logging_sh "Sources logging.sh"
 
 # Fallback logging
-run_test_with_setup test_log_info_available_after_source "log_info available after sourcing"
-run_test_with_setup test_log_error_available_after_source "log_error available after sourcing"
-run_test_with_setup test_log_warning_available_after_source "log_warning available after sourcing"
+run_test test_log_info_available_after_source "log_info available after sourcing"
+run_test test_log_error_available_after_source "log_error available after sourcing"
+run_test test_log_warning_available_after_source "log_warning available after sourcing"
 
 # normalize_env_var_name
-run_test_with_setup test_normalize_simple_label "Simple label normalization"
-run_test_with_setup test_normalize_with_prefix "Prefix prepended to label"
-run_test_with_setup test_normalize_spaces_to_underscores "Spaces converted to underscores"
-run_test_with_setup test_normalize_strips_special_chars "Special characters stripped"
-run_test_with_setup test_normalize_hyphens_to_underscores "Hyphens converted to underscores"
-run_test_with_setup test_normalize_mixed_case_to_upper "Mixed case converted to upper"
-run_test_with_setup test_normalize_preserves_underscores "Existing underscores preserved"
-run_test_with_setup test_normalize_prefix_with_spaces_in_label "Prefix with spaces in label"
+run_test test_normalize_simple_label "Simple label normalization"
+run_test test_normalize_with_prefix "Prefix prepended to label"
+run_test test_normalize_spaces_to_underscores "Spaces converted to underscores"
+run_test test_normalize_strips_special_chars "Special characters stripped"
+run_test test_normalize_hyphens_to_underscores "Hyphens converted to underscores"
+run_test test_normalize_mixed_case_to_upper "Mixed case converted to upper"
+run_test test_normalize_preserves_underscores "Existing underscores preserved"
+run_test test_normalize_prefix_with_spaces_in_label "Prefix with spaces in label"
 
 # url_encode
-run_test_with_setup test_url_encode_spaces "url_encode encodes spaces"
-run_test_with_setup test_url_encode_special_chars "url_encode encodes special characters"
-run_test_with_setup test_url_encode_safe_chars "url_encode preserves safe characters"
+run_test test_url_encode_spaces "url_encode encodes spaces"
+run_test test_url_encode_special_chars "url_encode encodes special characters"
+run_test test_url_encode_safe_chars "url_encode preserves safe characters"
 
 # is_protected_env_var
-run_test_with_setup test_protected_path "PATH is protected"
-run_test_with_setup test_protected_ld_preload "LD_PRELOAD is protected"
-run_test_with_setup test_protected_ifs "IFS is protected"
-run_test_with_setup test_protected_bash_env "BASH_ENV is protected"
-run_test_with_setup test_protected_vault_token "VAULT_TOKEN is protected"
-run_test_with_setup test_protected_op_service_account_token "OP_SERVICE_ACCOUNT_TOKEN is protected"
-run_test_with_setup test_safe_database_url "DATABASE_URL is safe"
-run_test_with_setup test_safe_api_key "API_KEY is safe"
-run_test_with_setup test_safe_my_secret "MY_SECRET is safe"
-run_test_with_setup test_protected_digit_leading_name "Digit-leading names are protected"
+run_test test_protected_path "PATH is protected"
+run_test test_protected_ld_preload "LD_PRELOAD is protected"
+run_test test_protected_ifs "IFS is protected"
+run_test test_protected_bash_env "BASH_ENV is protected"
+run_test test_protected_vault_token "VAULT_TOKEN is protected"
+run_test test_protected_op_service_account_token "OP_SERVICE_ACCOUNT_TOKEN is protected"
+run_test test_safe_database_url "DATABASE_URL is safe"
+run_test test_safe_api_key "API_KEY is safe"
+run_test test_safe_my_secret "MY_SECRET is safe"
+run_test test_protected_digit_leading_name "Digit-leading names are protected"
 
 # safe_export_secret
-run_test_with_setup test_safe_export_normal_secret "safe_export_secret exports normal secret"
-run_test_with_setup test_safe_export_blocks_path "safe_export_secret blocks PATH"
-run_test_with_setup test_safe_export_blocks_normalized_ld_preload "safe_export_secret blocks normalized LD_PRELOAD"
-run_test_with_setup test_safe_export_returns_failure_for_protected "safe_export_secret returns 1 for protected"
-run_test_with_setup test_safe_export_returns_success_for_normal "safe_export_secret returns 0 for normal"
-run_test_with_setup test_safe_export_with_prefix "safe_export_secret with prefix"
+run_test test_safe_export_normal_secret "safe_export_secret exports normal secret"
+run_test test_safe_export_blocks_path "safe_export_secret blocks PATH"
+run_test test_safe_export_blocks_normalized_ld_preload "safe_export_secret blocks normalized LD_PRELOAD"
+run_test test_safe_export_returns_failure_for_protected "safe_export_secret returns 1 for protected"
+run_test test_safe_export_returns_success_for_normal "safe_export_secret returns 0 for normal"
+run_test test_safe_export_with_prefix "safe_export_secret with prefix"
 
 # Inclusion guard
-run_test_with_setup test_inclusion_guard_prevents_double_load "Double-sourcing is safe"
+run_test test_inclusion_guard_prevents_double_load "Double-sourcing is safe"
 
 # Generate test report
 generate_report

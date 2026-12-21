@@ -20,7 +20,7 @@ test_suite "Workspace FS Health Worktree and Submodule Pointer Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_committed_repo,
 # seed_victim, seed_two_worktrees, get_ignorecase_at, plant_git_pointer,
-# stale_stat_stub, run_fs_health_stderr, run_test_with_setup.
+# stale_stat_stub, run_fs_health_stderr.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # ============================================================================
@@ -421,21 +421,21 @@ test_worktree_relative_back_pointer_still_repaired() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_submodule_pointer_out_of_repo_is_refused "Submodule pointer out of its owning repo is refused"
-run_test_with_setup test_submodule_path_symlinked_to_other_repo_is_refused "Gitlink path symlinked to another repo is refused"
-run_test_with_setup test_submodule_path_with_symlinked_parent_is_refused "Gitlink path with a symlinked parent component is refused"
-run_test_with_setup test_refusal_escapes_hostile_path "Refusal prints a hostile path escaped"
-run_test_with_setup test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
-run_test_with_setup test_submodule_initialized_in_linked_worktree_still_repaired "Submodule initialized in a linked worktree still repaired"
-run_test_with_setup test_submodule_pointed_at_sibling_worktree_module_is_refused "Submodule pointed at a sibling worktree's module dir is refused"
-run_test_with_setup test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
-run_test_with_setup test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
-run_test_with_setup test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
-run_test_with_setup test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
-run_test_with_setup test_worktree_back_pointer_not_naming_dot_git_is_refused "Back-pointer not naming a .git is refused"
-run_test_with_setup test_worktree_back_pointer_to_missing_dir_is_refused "Back-pointer naming a missing directory is refused"
-run_test_with_setup test_worktree_back_pointer_refusal_escapes_hostile_path "Back-pointer refusal prints a hostile path escaped"
-run_test_with_setup test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
+run_test test_submodule_pointer_out_of_repo_is_refused "Submodule pointer out of its owning repo is refused"
+run_test test_submodule_path_symlinked_to_other_repo_is_refused "Gitlink path symlinked to another repo is refused"
+run_test test_submodule_path_with_symlinked_parent_is_refused "Gitlink path with a symlinked parent component is refused"
+run_test test_refusal_escapes_hostile_path "Refusal prints a hostile path escaped"
+run_test test_absorbed_submodule_still_repaired "Legitimate absorbed submodule still repaired"
+run_test test_submodule_initialized_in_linked_worktree_still_repaired "Submodule initialized in a linked worktree still repaired"
+run_test test_submodule_pointed_at_sibling_worktree_module_is_refused "Submodule pointed at a sibling worktree's module dir is refused"
+run_test test_worktree_pointer_out_of_repo_is_refused "Worktree pointer out of its owning repo is refused"
+run_test test_worktree_pointer_cross_pointed_is_refused "Worktree pointer at a sibling's admin dir is refused"
+run_test test_worktree_back_pointer_via_symlinked_path_still_repaired "Back-pointer spelled through a symlink is still accepted"
+run_test test_worktree_missing_back_pointer_is_refused "Worktree whose admin dir has no back-pointer is refused"
+run_test test_worktree_back_pointer_not_naming_dot_git_is_refused "Back-pointer not naming a .git is refused"
+run_test test_worktree_back_pointer_to_missing_dir_is_refused "Back-pointer naming a missing directory is refused"
+run_test test_worktree_back_pointer_refusal_escapes_hostile_path "Back-pointer refusal prints a hostile path escaped"
+run_test test_worktree_relative_back_pointer_still_repaired "Relative back-pointer is still accepted"
 
 # Generate test report
 generate_report

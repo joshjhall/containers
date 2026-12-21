@@ -32,14 +32,6 @@ teardown() {
     fi
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -188,9 +180,9 @@ run_test test_url_pattern_shasums "URL pattern: SHASUMS256.txt"
 run_test test_tries_sig_then_asc "Tries .sig first then .asc"
 
 # Functional tests
-run_test_with_setup test_shasums_download_failure_returns_1 "SHASUMS download failure returns 1"
-run_test_with_setup test_bare_filename_verifies "Bare filename (as node.sh passes it) verifies"
-run_test_with_setup test_bare_filename_mismatch_returns_1 "Bare filename with wrong hash returns 1"
+run_test test_shasums_download_failure_returns_1 "SHASUMS download failure returns 1"
+run_test test_bare_filename_verifies "Bare filename (as node.sh passes it) verifies"
+run_test test_bare_filename_mismatch_returns_1 "Bare filename with wrong hash returns 1"
 
 # Generate test report
 generate_report

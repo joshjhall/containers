@@ -39,12 +39,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Copy $1 (default: the real loader) to $2 with paths sandboxed.
 _sandbox() {
     local src="${1:-$LOADER_SRC}" out="${2:-$LOADER}"
@@ -182,11 +176,11 @@ test_ref_file_ref_collision_not_promoted() {
         "Mutant (no /dev/shm guard) is caught: colliding secret promoted"
 }
 
-run_test_with_setup test_sandbox_applies "Sandbox rewrites live paths"
-run_test_with_setup test_probe_shells_carry_no_secret "Emulated editor probe carries no secret (mutation-checked)"
-run_test_with_setup test_opt_in_legacy_export "OP_SECRETS_EXPORT=true restores legacy export"
-run_test_with_setup test_direct_env_wins "Direct env wins over the cache"
-run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored"
-run_test_with_setup test_ref_file_ref_collision_not_promoted "REF/FILE_REF name collision never promotes the secret (mutation-checked)"
+run_test test_sandbox_applies "Sandbox rewrites live paths"
+run_test test_probe_shells_carry_no_secret "Emulated editor probe carries no secret (mutation-checked)"
+run_test test_opt_in_legacy_export "OP_SECRETS_EXPORT=true restores legacy export"
+run_test test_direct_env_wins "Direct env wins over the cache"
+run_test test_foreign_cache_ignored "Foreign-owned cache ignored"
+run_test test_ref_file_ref_collision_not_promoted "REF/FILE_REF name collision never promotes the secret (mutation-checked)"
 
 generate_report

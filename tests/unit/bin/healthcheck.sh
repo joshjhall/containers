@@ -32,16 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Wrapper for running tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static analysis tests
 # ============================================================================
@@ -471,40 +461,40 @@ EOF
 # ============================================================================
 # Run all tests
 # ============================================================================
-run_test_with_setup test_script_exists "Script exists and is executable"
-run_test_with_setup test_syntax_valid "Script syntax is valid"
-run_test_with_setup test_strict_mode "Script uses set -euo pipefail"
-run_test_with_setup test_defines_check_core "Defines check_core function"
-run_test_with_setup test_defines_check_python "Defines check_python function"
-run_test_with_setup test_defines_check_node "Defines check_node function"
-run_test_with_setup test_defines_check_rust "Defines check_rust function"
-run_test_with_setup test_defines_check_golang "Defines check_golang function"
-run_test_with_setup test_defines_check_ruby "Defines check_ruby function"
-run_test_with_setup test_defines_check_r "Defines check_r function"
-run_test_with_setup test_defines_check_java "Defines check_java function"
-run_test_with_setup test_defines_check_docker "Defines check_docker function"
-run_test_with_setup test_defines_check_kubernetes "Defines check_kubernetes function"
-run_test_with_setup test_defines_run_custom_checks "Defines run_custom_checks function"
-run_test_with_setup test_defines_auto_detect_features "Defines auto_detect_features function"
-run_test_with_setup test_defines_log_check "Defines log_check function"
-run_test_with_setup test_defines_log_pass "Defines log_pass function"
-run_test_with_setup test_defines_log_fail "Defines log_fail function"
-run_test_with_setup test_defines_log_warn "Defines log_warn function"
-run_test_with_setup test_quick_mode_parsing "Supports --quick mode parsing"
-run_test_with_setup test_verbose_mode_parsing "Supports --verbose mode parsing"
-run_test_with_setup test_feature_mode_parsing "Supports --feature mode parsing"
-run_test_with_setup test_custom_checks_dir_defined "CUSTOM_CHECKS_DIR is defined"
-run_test_with_setup test_exit_code_variable "EXIT_CODE variable tracks failures"
-run_test_with_setup test_help_flag_output "Help flag outputs usage information"
-run_test_with_setup test_help_flag_exit_code "Help flag exits with code 0"
-run_test_with_setup test_unknown_option_exits_1 "Unknown option returns exit 1"
-run_test_with_setup test_unknown_feature_exits_1 "Unknown feature returns exit 1"
-run_test_with_setup test_core_resolves_uid501_as_root "Root: resolves UID-501 user via shared resolver (#995)"
-run_test_with_setup test_core_resolves_uid501_as_user "Non-root: uses the running user (#995)"
-run_test_with_setup test_core_no_lib_honors_container_uid "No resolver lib: honors CONTAINER_UID"
-run_test_with_setup test_core_no_lib_no_uid_fails "No resolver lib, no CONTAINER_UID: fails, no 1000 default (#995)"
-run_test_with_setup test_select_runtime_lib_by_euid "select_runtime_lib: EUID 0 ignores the override (#998)"
-run_test_with_setup test_core_real_root_ignores_runtime_lib_override "Real root ignores HEALTHCHECK_RUNTIME_LIB (#998)"
+run_test test_script_exists "Script exists and is executable"
+run_test test_syntax_valid "Script syntax is valid"
+run_test test_strict_mode "Script uses set -euo pipefail"
+run_test test_defines_check_core "Defines check_core function"
+run_test test_defines_check_python "Defines check_python function"
+run_test test_defines_check_node "Defines check_node function"
+run_test test_defines_check_rust "Defines check_rust function"
+run_test test_defines_check_golang "Defines check_golang function"
+run_test test_defines_check_ruby "Defines check_ruby function"
+run_test test_defines_check_r "Defines check_r function"
+run_test test_defines_check_java "Defines check_java function"
+run_test test_defines_check_docker "Defines check_docker function"
+run_test test_defines_check_kubernetes "Defines check_kubernetes function"
+run_test test_defines_run_custom_checks "Defines run_custom_checks function"
+run_test test_defines_auto_detect_features "Defines auto_detect_features function"
+run_test test_defines_log_check "Defines log_check function"
+run_test test_defines_log_pass "Defines log_pass function"
+run_test test_defines_log_fail "Defines log_fail function"
+run_test test_defines_log_warn "Defines log_warn function"
+run_test test_quick_mode_parsing "Supports --quick mode parsing"
+run_test test_verbose_mode_parsing "Supports --verbose mode parsing"
+run_test test_feature_mode_parsing "Supports --feature mode parsing"
+run_test test_custom_checks_dir_defined "CUSTOM_CHECKS_DIR is defined"
+run_test test_exit_code_variable "EXIT_CODE variable tracks failures"
+run_test test_help_flag_output "Help flag outputs usage information"
+run_test test_help_flag_exit_code "Help flag exits with code 0"
+run_test test_unknown_option_exits_1 "Unknown option returns exit 1"
+run_test test_unknown_feature_exits_1 "Unknown feature returns exit 1"
+run_test test_core_resolves_uid501_as_root "Root: resolves UID-501 user via shared resolver (#995)"
+run_test test_core_resolves_uid501_as_user "Non-root: uses the running user (#995)"
+run_test test_core_no_lib_honors_container_uid "No resolver lib: honors CONTAINER_UID"
+run_test test_core_no_lib_no_uid_fails "No resolver lib, no CONTAINER_UID: fails, no 1000 default (#995)"
+run_test test_select_runtime_lib_by_euid "select_runtime_lib: EUID 0 ignores the override (#998)"
+run_test test_core_real_root_ignores_runtime_lib_override "Real root ignores HEALTHCHECK_RUNTIME_LIB (#998)"
 
 # Generate test report
 generate_report

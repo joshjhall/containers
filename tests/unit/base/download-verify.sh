@@ -334,30 +334,22 @@ MOCK
     assert_file_exists "$output_file" "Output file should exist after successful download"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
 run_test test_script_exists "Download-verify script exists and is sourceable"
-run_test_with_setup test_sha256_validation "SHA256 checksum validation works correctly"
-run_test_with_setup test_sha512_validation "SHA512 checksum validation works correctly"
-run_test_with_setup test_checksum_length_detection "Checksum length detection is accurate"
-run_test_with_setup test_mixed_case_checksums "Mixed case checksums are handled"
+run_test test_sha256_validation "SHA256 checksum validation works correctly"
+run_test test_sha512_validation "SHA512 checksum validation works correctly"
+run_test test_checksum_length_detection "Checksum length detection is accurate"
+run_test test_mixed_case_checksums "Mixed case checksums are handled"
 run_test test_functions_exported "Required functions are exported"
 run_test test_required_commands_check "Script checks for required commands"
-run_test_with_setup test_verify_checksum_sha256_logic "Verify checksum SHA256 logic is correct"
-run_test_with_setup test_verify_checksum_sha512_logic "Verify checksum SHA512 logic is correct"
-run_test_with_setup test_sha1_rejected "SHA-1 checksums are rejected with helpful error"
+run_test test_verify_checksum_sha256_logic "Verify checksum SHA256 logic is correct"
+run_test test_verify_checksum_sha512_logic "Verify checksum SHA512 logic is correct"
+run_test test_sha1_rejected "SHA-1 checksums are rejected with helpful error"
 run_test test_script_documentation "Script documentation is comprehensive"
-run_test_with_setup test_verify_checksum_rejects_sha1_length "verify_checksum rejects SHA-1 length hash"
-run_test_with_setup test_download_and_verify_succeeds_with_valid_sha256 "download_and_verify succeeds with valid SHA256"
+run_test test_verify_checksum_rejects_sha1_length "verify_checksum rejects SHA-1 length hash"
+run_test test_download_and_verify_succeeds_with_valid_sha256 "download_and_verify succeeds with valid SHA256"
 
 # Generate test report
 generate_report

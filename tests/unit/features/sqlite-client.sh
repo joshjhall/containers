@@ -227,27 +227,19 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_sqlite3_installation "SQLite3 installation"
-run_test_with_setup test_sqlite_config "SQLite configuration"
-run_test_with_setup test_sqlite_aliases "SQLite aliases"
-run_test_with_setup test_database_directory "Database directory"
-run_test_with_setup test_sample_database "Sample database creation"
-run_test_with_setup test_sqlite_history "SQLite history file"
-run_test_with_setup test_sqlite_environment "SQLite environment variables"
-run_test_with_setup test_extensions_directory "Extensions directory"
-run_test_with_setup test_backup_scripts "Backup scripts"
-run_test_with_setup test_sqlite_verification "SQLite verification script"
+run_test test_sqlite3_installation "SQLite3 installation"
+run_test test_sqlite_config "SQLite configuration"
+run_test test_sqlite_aliases "SQLite aliases"
+run_test test_database_directory "Database directory"
+run_test test_sample_database "Sample database creation"
+run_test test_sqlite_history "SQLite history file"
+run_test test_sqlite_environment "SQLite environment variables"
+run_test test_extensions_directory "Extensions directory"
+run_test test_backup_scripts "Backup scripts"
+run_test test_sqlite_verification "SQLite verification script"
 
 # Generate test report
 generate_report

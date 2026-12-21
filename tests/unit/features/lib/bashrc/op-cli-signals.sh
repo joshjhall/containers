@@ -345,11 +345,11 @@ test_bg_git_identity_term_removes_op_git_dir() {
         "Mutant (no trap in the background job) is caught: the op-git dir is stranded"
 }
 
-run_test_with_setup test_signal_mid_write_leaves_no_temp "INT/TERM mid-write removes the in-flight secret temp (#1917, mutation-checked)"
-run_test_with_setup test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
-run_test_with_setup test_term_reaps_running_op_jobs "TERM mid op read reaps the running job promptly (#1917, mutation-checked)"
-run_test_with_setup test_bg_term_mid_write_leaves_no_temp "Non-interactive background TERM mid-write leaves no temp, no parent trap (#1957, mutation-checked)"
-run_test_with_setup test_git_identity_term_removes_op_git_dir "INT/TERM mid git-identity resolution removes the op-git dir (#1957, mutation-checked)"
-run_test_with_setup test_bg_git_identity_term_removes_op_git_dir "Non-interactive background TERM mid git-identity resolution removes the op-git dir (#1983, mutation-checked)"
+run_test test_signal_mid_write_leaves_no_temp "INT/TERM mid-write removes the in-flight secret temp (#1917, mutation-checked)"
+run_test test_signal_mid_cache_write_leaves_no_temp "INT mid cache write removes the in-flight cache temp (#1917, mutation-checked)"
+run_test test_term_reaps_running_op_jobs "TERM mid op read reaps the running job promptly (#1917, mutation-checked)"
+run_test test_bg_term_mid_write_leaves_no_temp "Non-interactive background TERM mid-write leaves no temp, no parent trap (#1957, mutation-checked)"
+run_test test_git_identity_term_removes_op_git_dir "INT/TERM mid git-identity resolution removes the op-git dir (#1957, mutation-checked)"
+run_test test_bg_git_identity_term_removes_op_git_dir "Non-interactive background TERM mid git-identity resolution removes the op-git dir (#1983, mutation-checked)"
 
 generate_report

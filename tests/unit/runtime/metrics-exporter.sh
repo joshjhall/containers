@@ -198,15 +198,6 @@ test_collect_build_metrics_handles_missing_log_dir() {
 # Run tests
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Static analysis tests
 run_test test_strict_mode "Script has set -euo pipefail"
 run_test test_defines_collect_build_metrics "Defines collect_build_metrics function"
@@ -228,8 +219,8 @@ run_test test_help_flag_handling "--help flag handling"
 run_test test_http_server_options "socat and nc as HTTP server options"
 
 # Functional tests
-run_test_with_setup test_collect_build_metrics_parses_summary_log "collect_build_metrics parses summary log"
-run_test_with_setup test_collect_build_metrics_handles_missing_log_dir "collect_build_metrics handles missing log dir"
+run_test test_collect_build_metrics_parses_summary_log "collect_build_metrics parses summary log"
+run_test test_collect_build_metrics_handles_missing_log_dir "collect_build_metrics handles missing log dir"
 
 # Generate test report
 generate_report

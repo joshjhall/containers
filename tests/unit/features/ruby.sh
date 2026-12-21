@@ -327,26 +327,18 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_ruby_version_validation "Ruby version validation works"
-run_test_with_setup test_ruby_direct_installation "Ruby direct installation structure is correct"
-run_test_with_setup test_gem_configuration "Gem configuration is correct"
-run_test_with_setup test_bundle_cache_configuration "Bundle cache is configured properly"
-run_test_with_setup test_ruby_environment_variables "Ruby environment variables are set (no rbenv)"
-run_test_with_setup test_ruby_aliases_helpers "Ruby aliases and helpers are defined"
-run_test_with_setup test_gemfile_detection "Gemfile detection works"
-run_test_with_setup test_ruby_permissions "Ruby directories have correct permissions"
-run_test_with_setup test_ruby_verification "Ruby verification script works"
+run_test test_ruby_version_validation "Ruby version validation works"
+run_test test_ruby_direct_installation "Ruby direct installation structure is correct"
+run_test test_gem_configuration "Gem configuration is correct"
+run_test test_bundle_cache_configuration "Bundle cache is configured properly"
+run_test test_ruby_environment_variables "Ruby environment variables are set (no rbenv)"
+run_test test_ruby_aliases_helpers "Ruby aliases and helpers are defined"
+run_test test_gemfile_detection "Gemfile detection works"
+run_test test_ruby_permissions "Ruby directories have correct permissions"
+run_test test_ruby_verification "Ruby verification script works"
 
 # ============================================================================
 # Checksum Verification Tests

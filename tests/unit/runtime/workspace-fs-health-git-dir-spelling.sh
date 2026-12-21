@@ -20,7 +20,7 @@ test_suite "Workspace FS Health Git-Dir Spelling Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, make_committed_repo,
 # get_ignorecase_at, stale_stat_stub, run_fs_health_workspace,
-# run_fs_health_stderr, unenterable_git_dir_stub, run_test_with_setup.
+# run_fs_health_stderr, unenterable_git_dir_stub.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # ============================================================================
@@ -271,13 +271,13 @@ test_unenterable_submodule_git_dir_is_skipped_root_still_repaired() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_respelled_git_dir_still_written_in_single_scope "Second spelling of a pinned git dir is still written (single scope)"
-run_test_with_setup test_respelled_git_dir_still_trusted_at_depth_1 "Second spelling of a depth-1 git dir is still trusted"
-run_test_with_setup test_unenterable_git_dir_is_refused_at_depth_1 "Unenterable depth-1 git dir is refused"
-run_test_with_setup test_unenterable_git_dir_is_not_pinned_in_single_scope "Unenterable single-scope git dir is not pinned"
-run_test_with_setup test_respelled_linked_worktree_trusted_at_depth_1 "Second spelling of a depth-1 linked worktree's git dir is still trusted"
-run_test_with_setup test_respelled_linked_worktree_repaired_in_single_scope "Second spelling of a linked worktree's git dir is still repaired (single scope)"
-run_test_with_setup test_unenterable_submodule_git_dir_is_skipped_root_still_repaired "Unenterable submodule git dir is skipped, root still repaired"
+run_test test_respelled_git_dir_still_written_in_single_scope "Second spelling of a pinned git dir is still written (single scope)"
+run_test test_respelled_git_dir_still_trusted_at_depth_1 "Second spelling of a depth-1 git dir is still trusted"
+run_test test_unenterable_git_dir_is_refused_at_depth_1 "Unenterable depth-1 git dir is refused"
+run_test test_unenterable_git_dir_is_not_pinned_in_single_scope "Unenterable single-scope git dir is not pinned"
+run_test test_respelled_linked_worktree_trusted_at_depth_1 "Second spelling of a depth-1 linked worktree's git dir is still trusted"
+run_test test_respelled_linked_worktree_repaired_in_single_scope "Second spelling of a linked worktree's git dir is still repaired (single scope)"
+run_test test_unenterable_submodule_git_dir_is_skipped_root_still_repaired "Unenterable submodule git dir is skipped, root still repaired"
 
 # Generate test report
 generate_report

@@ -245,15 +245,7 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # ============================================================================
 # safe_eval blocklist tests
@@ -306,16 +298,16 @@ test_safe_eval_blocks_wget() {
 }
 
 # Run all tests
-run_test_with_setup test_standard_paths "Standard paths in PATH"
-run_test_with_setup test_user_bin_directories "User bin directories"
-run_test_with_setup test_language_paths "Language-specific paths"
-run_test_with_setup test_path_deduplication "PATH deduplication"
-run_test_with_setup test_cache_paths "Cache directories in PATH"
-run_test_with_setup test_system_tools_paths "System tools paths"
-run_test_with_setup test_path_priority "Path order priority"
-run_test_with_setup test_export_path "PATH export configuration"
-run_test_with_setup test_path_validation "PATH validation"
-run_test_with_setup test_path_verification "Path verification script"
+run_test test_standard_paths "Standard paths in PATH"
+run_test test_user_bin_directories "User bin directories"
+run_test test_language_paths "Language-specific paths"
+run_test test_path_deduplication "PATH deduplication"
+run_test test_cache_paths "Cache directories in PATH"
+run_test test_system_tools_paths "System tools paths"
+run_test test_path_priority "Path order priority"
+run_test test_export_path "PATH export configuration"
+run_test test_path_validation "PATH validation"
+run_test test_path_verification "Path verification script"
 
 # safe_eval blocklist tests
 run_test test_safe_eval_blocklist_defined "safe_eval defines _SAFE_EVAL_BLOCKLIST variable"

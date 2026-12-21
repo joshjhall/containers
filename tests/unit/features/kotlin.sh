@@ -355,27 +355,19 @@ test_kotlin_permissions() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_kotlin_version_validation "Kotlin version validation works"
-run_test_with_setup test_kotlin_installation_structure "Kotlin installation structure is correct"
-run_test_with_setup test_kotlin_native_installation "kotlin-native installation is correct"
-run_test_with_setup test_kotlin_home_configuration "KOTLIN_HOME configuration is proper"
-run_test_with_setup test_kotlin_cache_configuration "Kotlin cache is configured correctly"
-run_test_with_setup test_kotlin_environment_variables "Kotlin environment variables are set"
-run_test_with_setup test_kotlin_aliases_helpers "Kotlin aliases and helpers are defined"
-run_test_with_setup test_java_prerequisite "Java prerequisite check works"
-run_test_with_setup test_kotlin_permissions "Kotlin directories have correct permissions"
-run_test_with_setup test_kotlin_verification "Kotlin verification script works"
+run_test test_kotlin_version_validation "Kotlin version validation works"
+run_test test_kotlin_installation_structure "Kotlin installation structure is correct"
+run_test test_kotlin_native_installation "kotlin-native installation is correct"
+run_test test_kotlin_home_configuration "KOTLIN_HOME configuration is proper"
+run_test test_kotlin_cache_configuration "Kotlin cache is configured correctly"
+run_test test_kotlin_environment_variables "Kotlin environment variables are set"
+run_test test_kotlin_aliases_helpers "Kotlin aliases and helpers are defined"
+run_test test_java_prerequisite "Java prerequisite check works"
+run_test test_kotlin_permissions "Kotlin directories have correct permissions"
+run_test test_kotlin_verification "Kotlin verification script works"
 
 # Generate test report
 generate_report

@@ -44,14 +44,7 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Test: Script exists
 test_script_exists() {
@@ -253,24 +246,24 @@ test_retry_respects_max_attempts() {
 run_test test_script_exists "Script exists"
 
 # Functional tests - sourcing and configuration
-run_test_with_setup test_functions_available_after_source "Functions available after source"
-run_test_with_setup test_configuration_defaults "Configuration defaults"
-run_test_with_setup test_include_guard_prevents_double_source "Include guard prevents double source"
+run_test test_functions_available_after_source "Functions available after source"
+run_test test_configuration_defaults "Configuration defaults"
+run_test test_include_guard_prevents_double_source "Include guard prevents double source"
 
 # Functional tests - retry_command
-run_test_with_setup test_retry_command_succeeds "retry_command succeeds"
-run_test_with_setup test_retry_command_fails "retry_command fails"
+run_test test_retry_command_succeeds "retry_command succeeds"
+run_test test_retry_command_fails "retry_command fails"
 
 # Functional tests - retry_github_api
-run_test_with_setup test_retry_github_api_succeeds "retry_github_api succeeds"
-run_test_with_setup test_retry_github_api_uses_token "retry_github_api uses GITHUB_TOKEN"
+run_test test_retry_github_api_succeeds "retry_github_api succeeds"
+run_test test_retry_github_api_uses_token "retry_github_api uses GITHUB_TOKEN"
 
 # Functional tests - retry_with_backoff
-run_test_with_setup test_retry_with_backoff_succeeds_immediately "retry_with_backoff succeeds immediately"
-run_test_with_setup test_retry_with_backoff_fails_then_succeeds "retry_with_backoff fails then succeeds"
-run_test_with_setup test_retry_with_backoff_all_attempts_fail "retry_with_backoff all attempts fail"
-run_test_with_setup test_retry_with_backoff_exit_code_propagation "retry_with_backoff exit code propagation"
-run_test_with_setup test_retry_respects_max_attempts "retry_with_backoff respects max attempts"
+run_test test_retry_with_backoff_succeeds_immediately "retry_with_backoff succeeds immediately"
+run_test test_retry_with_backoff_fails_then_succeeds "retry_with_backoff fails then succeeds"
+run_test test_retry_with_backoff_all_attempts_fail "retry_with_backoff all attempts fail"
+run_test test_retry_with_backoff_exit_code_propagation "retry_with_backoff exit code propagation"
+run_test test_retry_respects_max_attempts "retry_with_backoff respects max attempts"
 
 # Generate test report
 generate_report

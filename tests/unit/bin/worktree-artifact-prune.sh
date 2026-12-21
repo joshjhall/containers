@@ -49,12 +49,6 @@ teardown() {
     unset S ARTIFACT_CACHE_ROOT
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Seed the two orphaned dirs issue-7 leaves behind.
 seed_issue7() {
     command mkdir -p "$S/cache/cargo/myproj--issue-7/debug" "$S/cache/node/myproj--issue-7"
@@ -286,18 +280,18 @@ test_recipe_survives_failing_prune() {
 
 # ---------------------------------------------------------------------------
 
-run_test_with_setup test_notty_lists_and_deletes_nothing "Non-TTY lists dirs + prune hint, deletes nothing"
-run_test_with_setup test_no_hits_prints_nothing "No matching dirs prints nothing, exits 0"
-run_test_with_setup test_other_names_not_listed "Other project / issue-70 dirs are not listed or touched"
-run_test_with_setup test_outside_project_exits_zero "Outside a project exits 0 silently"
-run_test_with_setup test_missing_artifact_dir_exits_zero "Unresolvable artifact-dir exits 0 silently"
-run_test_with_setup test_invalid_n_exits_two "Invalid N exits 2"
-run_test_with_setup test_tty_yes_prunes "TTY 'y' prunes the dirs"
-run_test_with_setup test_tty_no_keeps "TTY 'n' keeps the dirs and prints the hint"
-run_test_with_setup test_tty_empty_answer_keeps "TTY empty answer keeps the dirs (default N)"
-run_test_with_setup test_half_tty_stdout_piped_deletes_nothing "Half-TTY (stdout piped) never prompts or deletes"
-run_test_with_setup test_tty_yes_failed_prune_exits_zero "TTY 'y' with a failing prune still exits 0"
-run_test_with_setup test_fallback_resolves_in_repo_artifact_dir "No override + no PATH copy falls back to in-repo artifact-dir"
-run_test_with_setup test_recipe_survives_failing_prune "worktree-rm recipe stays green when the prune script fails"
+run_test test_notty_lists_and_deletes_nothing "Non-TTY lists dirs + prune hint, deletes nothing"
+run_test test_no_hits_prints_nothing "No matching dirs prints nothing, exits 0"
+run_test test_other_names_not_listed "Other project / issue-70 dirs are not listed or touched"
+run_test test_outside_project_exits_zero "Outside a project exits 0 silently"
+run_test test_missing_artifact_dir_exits_zero "Unresolvable artifact-dir exits 0 silently"
+run_test test_invalid_n_exits_two "Invalid N exits 2"
+run_test test_tty_yes_prunes "TTY 'y' prunes the dirs"
+run_test test_tty_no_keeps "TTY 'n' keeps the dirs and prints the hint"
+run_test test_tty_empty_answer_keeps "TTY empty answer keeps the dirs (default N)"
+run_test test_half_tty_stdout_piped_deletes_nothing "Half-TTY (stdout piped) never prompts or deletes"
+run_test test_tty_yes_failed_prune_exits_zero "TTY 'y' with a failing prune still exits 0"
+run_test test_fallback_resolves_in_repo_artifact_dir "No override + no PATH copy falls back to in-repo artifact-dir"
+run_test test_recipe_survives_failing_prune "worktree-rm recipe stays green when the prune script fails"
 
 generate_report

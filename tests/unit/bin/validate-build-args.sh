@@ -37,16 +37,6 @@ teardown() {
     unset PYTHON_VERSION NODE_VERSION RUST_VERSION GO_VERSION 2>/dev/null || true
 }
 
-# Wrapper for running tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static analysis tests
 # ============================================================================
@@ -317,39 +307,39 @@ test_multiple_valid_booleans() {
 # ============================================================================
 # Run all tests
 # ============================================================================
-run_test_with_setup test_script_exists "Script exists and is executable"
-run_test_with_setup test_syntax_valid "Script syntax is valid"
-run_test_with_setup test_strict_mode "Script uses set -euo pipefail"
-run_test_with_setup test_defines_validate_boolean "Defines validate_boolean function"
-run_test_with_setup test_defines_validate_username "Defines validate_username function"
-run_test_with_setup test_defines_validate_uid_gid "Defines validate_uid_gid function"
-run_test_with_setup test_defines_check_dependencies "Defines check_dependencies function"
-run_test_with_setup test_defines_validate_build_args "Defines validate_build_args function"
-run_test_with_setup test_defines_check_cloudflare_dependency "Defines check_cloudflare_dependency function"
-run_test_with_setup test_defines_validate_version "Defines validate_version function"
-run_test_with_setup test_defines_output_functions "Defines error, warn, success, info functions"
-run_test_with_setup test_error_warning_counters "ERRORS and WARNINGS counters initialized"
-run_test_with_setup test_script_returns_0_with_defaults "Script returns 0 with default env"
-run_test_with_setup test_script_returns_1_with_invalid_boolean "Script returns 1 with invalid boolean"
-run_test_with_setup test_help_flag_exits_0 "Help flag exits with code 0"
-run_test_with_setup test_help_flag_output "Help flag outputs usage information"
-run_test_with_setup test_validate_boolean_accepts_true "validate_boolean accepts true"
-run_test_with_setup test_validate_boolean_accepts_false "validate_boolean accepts false"
-run_test_with_setup test_validate_boolean_rejects_yes "validate_boolean rejects yes"
-run_test_with_setup test_validate_boolean_rejects_1 "validate_boolean rejects 1"
-run_test_with_setup test_validate_boolean_rejects_uppercase "validate_boolean rejects TRUE"
-run_test_with_setup test_validate_boolean_accepts_empty "validate_boolean accepts empty"
-run_test_with_setup test_validate_username_rejects_uppercase "validate_username rejects uppercase"
-run_test_with_setup test_validate_username_accepts_valid "validate_username accepts valid name"
-run_test_with_setup test_validate_username_rejects_digit_start "validate_username rejects digit start"
-run_test_with_setup test_validate_uid_gid_accepts_1000 "validate_uid_gid accepts 1000"
-run_test_with_setup test_validate_uid_gid_rejects_999 "validate_uid_gid rejects 999"
-run_test_with_setup test_validate_uid_gid_rejects_60001 "validate_uid_gid rejects 60001"
-run_test_with_setup test_validate_uid_gid_rejects_non_numeric "validate_uid_gid rejects non-numeric"
-run_test_with_setup test_python_dev_requires_python "PYTHON_DEV requires PYTHON"
-run_test_with_setup test_python_dev_with_python_succeeds "PYTHON_DEV with PYTHON succeeds"
-run_test_with_setup test_cloudflare_requires_node "CLOUDFLARE requires NODE"
-run_test_with_setup test_multiple_valid_booleans "Multiple valid booleans pass"
+run_test test_script_exists "Script exists and is executable"
+run_test test_syntax_valid "Script syntax is valid"
+run_test test_strict_mode "Script uses set -euo pipefail"
+run_test test_defines_validate_boolean "Defines validate_boolean function"
+run_test test_defines_validate_username "Defines validate_username function"
+run_test test_defines_validate_uid_gid "Defines validate_uid_gid function"
+run_test test_defines_check_dependencies "Defines check_dependencies function"
+run_test test_defines_validate_build_args "Defines validate_build_args function"
+run_test test_defines_check_cloudflare_dependency "Defines check_cloudflare_dependency function"
+run_test test_defines_validate_version "Defines validate_version function"
+run_test test_defines_output_functions "Defines error, warn, success, info functions"
+run_test test_error_warning_counters "ERRORS and WARNINGS counters initialized"
+run_test test_script_returns_0_with_defaults "Script returns 0 with default env"
+run_test test_script_returns_1_with_invalid_boolean "Script returns 1 with invalid boolean"
+run_test test_help_flag_exits_0 "Help flag exits with code 0"
+run_test test_help_flag_output "Help flag outputs usage information"
+run_test test_validate_boolean_accepts_true "validate_boolean accepts true"
+run_test test_validate_boolean_accepts_false "validate_boolean accepts false"
+run_test test_validate_boolean_rejects_yes "validate_boolean rejects yes"
+run_test test_validate_boolean_rejects_1 "validate_boolean rejects 1"
+run_test test_validate_boolean_rejects_uppercase "validate_boolean rejects TRUE"
+run_test test_validate_boolean_accepts_empty "validate_boolean accepts empty"
+run_test test_validate_username_rejects_uppercase "validate_username rejects uppercase"
+run_test test_validate_username_accepts_valid "validate_username accepts valid name"
+run_test test_validate_username_rejects_digit_start "validate_username rejects digit start"
+run_test test_validate_uid_gid_accepts_1000 "validate_uid_gid accepts 1000"
+run_test test_validate_uid_gid_rejects_999 "validate_uid_gid rejects 999"
+run_test test_validate_uid_gid_rejects_60001 "validate_uid_gid rejects 60001"
+run_test test_validate_uid_gid_rejects_non_numeric "validate_uid_gid rejects non-numeric"
+run_test test_python_dev_requires_python "PYTHON_DEV requires PYTHON"
+run_test test_python_dev_with_python_succeeds "PYTHON_DEV with PYTHON succeeds"
+run_test test_cloudflare_requires_node "CLOUDFLARE requires NODE"
+run_test test_multiple_valid_booleans "Multiple valid booleans pass"
 
 # Generate test report
 generate_report

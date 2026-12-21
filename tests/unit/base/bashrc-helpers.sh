@@ -177,23 +177,15 @@ test_source_bashrc_d_error_handling() {
     unset BEFORE_ERROR AFTER_ERROR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_source_bashrc_d "source_bashrc_d sources files correctly"
-run_test_with_setup test_source_bashrc_d_skip_nonexecutable "source_bashrc_d skips non-executable files"
-run_test_with_setup test_source_bashrc_d_missing_directory "source_bashrc_d handles missing directory"
-run_test_with_setup test_source_bashrc_d_order "source_bashrc_d sources files in order"
-run_test_with_setup test_source_bashrc_d_extension_filter "source_bashrc_d only sources .sh files"
-run_test_with_setup test_source_bashrc_d_error_handling "source_bashrc_d continues after errors"
+run_test test_source_bashrc_d "source_bashrc_d sources files correctly"
+run_test test_source_bashrc_d_skip_nonexecutable "source_bashrc_d skips non-executable files"
+run_test test_source_bashrc_d_missing_directory "source_bashrc_d handles missing directory"
+run_test test_source_bashrc_d_order "source_bashrc_d sources files in order"
+run_test test_source_bashrc_d_extension_filter "source_bashrc_d only sources .sh files"
+run_test test_source_bashrc_d_error_handling "source_bashrc_d continues after errors"
 
 # Generate test report
 generate_report

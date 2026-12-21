@@ -291,27 +291,19 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
+# Run tests
 
 # Run all tests
-run_test_with_setup test_global_npm_packages "Global npm packages"
-run_test_with_setup test_typescript_config "TypeScript configuration"
-run_test_with_setup test_eslint_config "ESLint configuration"
-run_test_with_setup test_prettier_config "Prettier configuration"
-run_test_with_setup test_jest_config "Jest configuration"
-run_test_with_setup test_nodemon_config "Nodemon configuration"
-run_test_with_setup test_npm_scripts "NPM scripts"
-run_test_with_setup test_node_dev_aliases "Node dev aliases"
-run_test_with_setup test_package_managers "Yarn/PNPM support"
-run_test_with_setup test_node_dev_verification "Node dev verification"
+run_test test_global_npm_packages "Global npm packages"
+run_test test_typescript_config "TypeScript configuration"
+run_test test_eslint_config "ESLint configuration"
+run_test test_prettier_config "Prettier configuration"
+run_test test_jest_config "Jest configuration"
+run_test test_nodemon_config "Nodemon configuration"
+run_test test_npm_scripts "NPM scripts"
+run_test test_node_dev_aliases "Node dev aliases"
+run_test test_package_managers "Yarn/PNPM support"
+run_test test_node_dev_verification "Node dev verification"
 
 # Generate test report
 generate_report
