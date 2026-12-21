@@ -112,10 +112,37 @@ commented() {
     run_test "$1" "$2"
 }
 EOF
-    local name_hits renamed_hits variant_hits
+    # Near-misses the shape scan must NOT flag: a setup-prefixed name or a
+    # setup call with arguments above run_test, a code line between setup and
+    # run_test, and one-liners whose `setup` is only a name suffix/prefix.
+    command cat >"$scratch/negatives.sh" <<'EOF'
+named() {
+    setup_env
+    run_test "$1" "$2"
+}
+args() {
+    setup foo
+    run_test "$1" "$2"
+}
+interrupted() {
+    setup
+    echo hi
+    run_test "$1" "$2"
+}
+prefixed_oneliner() { setup_env; run_test "$1" "$2"; }
+suffixed_oneliner() { my_setup; run_test "$1" "$2"; }
+EOF
+    # A setup on the last line of one file and run_test on the first line of
+    # the next are unrelated: scanned together in ONE awk call, the per-file
+    # `FNR == 1` reset is the only thing keeping this pair clean.
+    command printf 'prep() {\n    :\n}\nsetup\n' >"$scratch/ends-setup.sh"
+    command printf 'run_test "$1" "$2"\n' >"$scratch/starts-run.sh"
+    local name_hits renamed_hits variant_hits neg_hits fnr_hits
     name_hits=$(_scan_wrapper_name "$scratch" | command wc -l)
     renamed_hits=$(_scan_setup_then_run_test "$scratch/suite.sh")
     variant_hits=$(_scan_setup_then_run_test "$scratch/variants.sh")
+    neg_hits=$(_scan_setup_then_run_test "$scratch/negatives.sh")
+    fnr_hits=$(_scan_setup_then_run_test "$scratch/ends-setup.sh" "$scratch/starts-run.sh")
     command rm -rf "$scratch"
 
     assert_equals "2" "${name_hits// /}" "Name scan flags the definition and the call"
@@ -140,6 +167,10 @@ $scratch/variants.sh:8
 $scratch/variants.sh:11
 $scratch/variants.sh:15" "$variant_hits" \
         "Shape scan flags gapped (blank/comment) and one-line setup→run_test wrappers"
+    assert_equals "" "$neg_hits" \
+        "Shape scan ignores setup_env/setup foo/my_setup and a code line between setup and run_test"
+    assert_equals "" "$fnr_hits" \
+        "Shape scan never pairs a setup ending one file with a run_test opening the next"
 }
 
 # _count_leftover_dirs MODE — run one passing test through run_test (MODE=plain)
