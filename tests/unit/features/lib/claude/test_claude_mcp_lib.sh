@@ -437,12 +437,31 @@ test_list_unquotes_whole_list() {
     _in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Per-entry quoting with matching ends still resolves"
 
+    # Outer quotes of the other kind wrap per-entry quoting: both layers go.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="\"'codegraph','codegraph'\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Double quotes around per-entry single quotes resolve"
+
+    # An empty wrapped value is an empty list: no output, nothing added.
     local out
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$out" "Empty wrapped list is a silent no-op"
+    assert_equals "" "$(_adds)" "Empty wrapped list adds nothing"
+
+    # A lone leading quote has no pair to strip and reaches the name check.
+    : >"$TEST_TEMP_DIR/claude.calls"
+    out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
+    assert_contains "$out" "invalid package name: ''codegraph'" "Lone leading quote reaches the name check intact"
+
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
     _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (whole-list quotes kept): no entry resolves"
     assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and rejected the half-quoted entry"
+    out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "Configuring T..." "Mutant (quotes kept): empty wrapped list is no longer a no-op"
 
     # Without the inner-quote guard, `'a','b'` loses its outer pair and both
     # halves are left with a lone quote.
