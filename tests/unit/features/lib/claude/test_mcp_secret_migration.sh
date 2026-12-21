@@ -38,12 +38,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # $1 = canned `claude mcp list` output, $2 = funcs file; rest = add_mcp_server
 # args. Prints the non-list claude calls, `;`-joined.
 _run_add() {
@@ -151,11 +145,11 @@ test_missing_entry_added() {
         "Unconfigured server: plain add"
 }
 
-run_test_with_setup test_extraction_applies "add_mcp_server sourced from claude-mcp-lib"
-run_test_with_setup test_stale_entry_is_readded "Stale credentialed entry is re-added (mutation-checked)"
-run_test_with_setup test_current_entry_untouched "Current / custom entries untouched"
-run_test_with_setup test_missing_entry_added "Missing entry is added"
-run_test_with_setup test_failed_readd_warns "Failed migration re-add warns loudly"
-run_test_with_setup test_forge_autodetect_gate "Forge MCP auto-detect honours OP_*_TOKEN_REF"
+run_test test_extraction_applies "add_mcp_server sourced from claude-mcp-lib"
+run_test test_stale_entry_is_readded "Stale credentialed entry is re-added (mutation-checked)"
+run_test test_current_entry_untouched "Current / custom entries untouched"
+run_test test_missing_entry_added "Missing entry is added"
+run_test test_failed_readd_warns "Failed migration re-add warns loudly"
+run_test test_forge_autodetect_gate "Forge MCP auto-detect honours OP_*_TOKEN_REF"
 
 generate_report

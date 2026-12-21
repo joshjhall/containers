@@ -23,7 +23,7 @@ init_test_framework
 test_suite "Workspace FS Health Symlink xattr ELOOP Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, run_fs_health_stderr,
-# seed_symlinks, xattr_probe_stub, run_test_with_setup.
+# seed_symlinks, xattr_probe_stub.
 # Sourced after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
@@ -374,19 +374,19 @@ test_xattr_probe_skipped_without_tracked_symlinks() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_xattr_eloop_is_reported "ELOOP probe result names the condition (#977)"
-run_test_with_setup test_xattr_eloop_report_carries_workaround "ELOOP report carries restart + workaround (#977)"
-run_test_with_setup test_xattr_report_workaround_survives_a_path_with_spaces "The emitted workaround handles a spaced path (#977)"
-run_test_with_setup test_xattr_docs_workaround_survives_a_path_with_spaces "The documented workaround handles a spaced path (#981)"
-run_test_with_setup test_xattr_docs_and_emitted_workaround_agree "Documented and emitted workarounds agree (#981)"
-run_test_with_setup test_xattr_healthy_is_silent "Healthy xattr probe stays silent (#977)"
-run_test_with_setup test_xattr_indeterminate_is_silent "Indeterminate xattr probe stays silent (#977)"
-run_test_with_setup test_xattr_probe_does_not_repair "ELOOP diagnostic repairs nothing (#977)"
-run_test_with_setup test_xattr_eloop_does_not_fail_startup "ELOOP diagnostic never fails startup (#977)"
-run_test_with_setup test_xattr_default_probe_runs_and_is_silent_on_healthy_fs "The shipped python3 probe runs and stays quiet (#977)"
-run_test_with_setup test_xattr_probe_skips_dead_entry_and_finds_live_one "A dead index entry does not silence the probe (#977)"
-run_test_with_setup test_xattr_probe_silent_when_every_entry_is_dead "No live tracked symlink, no ELOOP report (#977)"
-run_test_with_setup test_xattr_probe_skipped_without_tracked_symlinks "No tracked symlinks, no ELOOP report (#977)"
+run_test test_xattr_eloop_is_reported "ELOOP probe result names the condition (#977)"
+run_test test_xattr_eloop_report_carries_workaround "ELOOP report carries restart + workaround (#977)"
+run_test test_xattr_report_workaround_survives_a_path_with_spaces "The emitted workaround handles a spaced path (#977)"
+run_test test_xattr_docs_workaround_survives_a_path_with_spaces "The documented workaround handles a spaced path (#981)"
+run_test test_xattr_docs_and_emitted_workaround_agree "Documented and emitted workarounds agree (#981)"
+run_test test_xattr_healthy_is_silent "Healthy xattr probe stays silent (#977)"
+run_test test_xattr_indeterminate_is_silent "Indeterminate xattr probe stays silent (#977)"
+run_test test_xattr_probe_does_not_repair "ELOOP diagnostic repairs nothing (#977)"
+run_test test_xattr_eloop_does_not_fail_startup "ELOOP diagnostic never fails startup (#977)"
+run_test test_xattr_default_probe_runs_and_is_silent_on_healthy_fs "The shipped python3 probe runs and stays quiet (#977)"
+run_test test_xattr_probe_skips_dead_entry_and_finds_live_one "A dead index entry does not silence the probe (#977)"
+run_test test_xattr_probe_silent_when_every_entry_is_dead "No live tracked symlink, no ELOOP report (#977)"
+run_test test_xattr_probe_skipped_without_tracked_symlinks "No tracked symlinks, no ELOOP report (#977)"
 
 # Generate test report
 generate_report

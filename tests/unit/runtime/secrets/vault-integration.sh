@@ -35,15 +35,6 @@ teardown() {
         VAULT_SECRET_PREFIX TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source and suppress all log output
 _run_vault_subshell() {
     bash -c "
@@ -435,44 +426,44 @@ test_health_check_returns_1_when_addr_not_set() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_safe_vault_error "Defines _safe_vault_error helper"
-run_test_with_setup test_no_raw_response_in_log_error "No raw \$response in log_error calls"
-run_test_with_setup test_no_raw_secrets_json_in_log_error "No raw \$secrets_json in log_error calls"
-run_test_with_setup test_entrypoint_no_raw_command_in_audit "Entrypoint does not log raw \$1 in audit"
-run_test_with_setup test_defines_vault_auth_token "Defines vault_auth_token function"
-run_test_with_setup test_defines_vault_auth_approle "Defines vault_auth_approle function"
-run_test_with_setup test_defines_vault_auth_kubernetes "Defines vault_auth_kubernetes function"
-run_test_with_setup test_defines_load_secrets_from_vault "Defines load_secrets_from_vault function"
-run_test_with_setup test_uses_normalize_env_var_name "Uses normalize_env_var_name for key validation"
-run_test_with_setup test_uses_null_delimited_jq_output "Uses null-delimited jq output"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_safe_vault_error "Defines _safe_vault_error helper"
+run_test test_no_raw_response_in_log_error "No raw \$response in log_error calls"
+run_test test_no_raw_secrets_json_in_log_error "No raw \$secrets_json in log_error calls"
+run_test test_entrypoint_no_raw_command_in_audit "Entrypoint does not log raw \$1 in audit"
+run_test test_defines_vault_auth_token "Defines vault_auth_token function"
+run_test test_defines_vault_auth_approle "Defines vault_auth_approle function"
+run_test test_defines_vault_auth_kubernetes "Defines vault_auth_kubernetes function"
+run_test test_defines_load_secrets_from_vault "Defines load_secrets_from_vault function"
+run_test test_uses_normalize_env_var_name "Uses normalize_env_var_name for key validation"
+run_test test_uses_null_delimited_jq_output "Uses null-delimited jq output"
 
 # load_secrets_from_vault
-run_test_with_setup test_load_returns_0_when_disabled "Returns 0 when VAULT_ENABLED not true"
-run_test_with_setup test_load_returns_1_when_vault_addr_not_set "Returns 1 when VAULT_ADDR not set"
-run_test_with_setup test_load_returns_1_when_secret_path_not_set "Returns 1 when VAULT_SECRET_PATH not set"
-run_test_with_setup test_load_returns_1_when_vault_cli_not_found "Returns 1 when vault CLI not found"
-run_test_with_setup test_load_returns_1_when_jq_not_found "Returns 1 when jq not found"
-run_test_with_setup test_load_returns_1_for_unknown_auth_method "Returns 1 for unknown auth method"
-run_test_with_setup test_load_dispatches_to_token_auth "Dispatches to token auth and succeeds"
+run_test test_load_returns_0_when_disabled "Returns 0 when VAULT_ENABLED not true"
+run_test test_load_returns_1_when_vault_addr_not_set "Returns 1 when VAULT_ADDR not set"
+run_test test_load_returns_1_when_secret_path_not_set "Returns 1 when VAULT_SECRET_PATH not set"
+run_test test_load_returns_1_when_vault_cli_not_found "Returns 1 when vault CLI not found"
+run_test test_load_returns_1_when_jq_not_found "Returns 1 when jq not found"
+run_test test_load_returns_1_for_unknown_auth_method "Returns 1 for unknown auth method"
+run_test test_load_dispatches_to_token_auth "Dispatches to token auth and succeeds"
 
 # vault_auth_token
-run_test_with_setup test_auth_token_returns_2_when_token_not_set "Token auth returns 2 when VAULT_TOKEN not set"
-run_test_with_setup test_auth_token_returns_2_when_lookup_fails "Token auth returns 2 when lookup fails"
-run_test_with_setup test_auth_token_returns_0_when_lookup_succeeds "Token auth returns 0 when lookup succeeds"
+run_test test_auth_token_returns_2_when_token_not_set "Token auth returns 2 when VAULT_TOKEN not set"
+run_test test_auth_token_returns_2_when_lookup_fails "Token auth returns 2 when lookup fails"
+run_test test_auth_token_returns_0_when_lookup_succeeds "Token auth returns 0 when lookup succeeds"
 
 # vault_auth_approle
-run_test_with_setup test_auth_approle_returns_2_when_role_id_missing "AppRole auth returns 2 when VAULT_ROLE_ID missing"
-run_test_with_setup test_auth_approle_returns_2_when_vault_write_fails "AppRole auth returns 2 when vault write fails"
-run_test_with_setup test_auth_approle_returns_0_with_valid_response "AppRole auth returns 0 with valid response"
+run_test test_auth_approle_returns_2_when_role_id_missing "AppRole auth returns 2 when VAULT_ROLE_ID missing"
+run_test test_auth_approle_returns_2_when_vault_write_fails "AppRole auth returns 2 when vault write fails"
+run_test test_auth_approle_returns_0_with_valid_response "AppRole auth returns 0 with valid response"
 
 # vault_auth_kubernetes
-run_test_with_setup test_auth_kubernetes_returns_2_when_role_missing "K8s auth returns 2 when VAULT_K8S_ROLE missing"
-run_test_with_setup test_auth_kubernetes_returns_2_when_jwt_file_not_found "K8s auth returns 2 when JWT file not found"
+run_test test_auth_kubernetes_returns_2_when_role_missing "K8s auth returns 2 when VAULT_K8S_ROLE missing"
+run_test test_auth_kubernetes_returns_2_when_jwt_file_not_found "K8s auth returns 2 when JWT file not found"
 
 # vault_health_check
-run_test_with_setup test_health_check_returns_0_when_disabled "Health check returns 0 when disabled"
-run_test_with_setup test_health_check_returns_1_when_addr_not_set "Health check returns 1 when VAULT_ADDR not set"
+run_test test_health_check_returns_0_when_disabled "Health check returns 0 when disabled"
+run_test test_health_check_returns_1_when_addr_not_set "Health check returns 1 when VAULT_ADDR not set"
 
 # Generate test report
 generate_report

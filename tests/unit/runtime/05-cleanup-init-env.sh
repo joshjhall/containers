@@ -32,14 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR SKIP_INIT_ENV_CLEANUP WORKSPACE_ROOT 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -178,10 +170,10 @@ run_test test_checks_devcontainer_env "Checks .devcontainer/.env"
 run_test test_checks_workspace_root "Uses WORKSPACE_ROOT"
 
 # Behavioral tests
-run_test_with_setup test_no_file_clean_exit "No file → clean exit"
-run_test_with_setup test_file_deleted "File exists → deleted"
-run_test_with_setup test_skip_gate_works "Skip gate works"
-run_test_with_setup test_idempotent "Idempotent (run twice, no error)"
+run_test test_no_file_clean_exit "No file → clean exit"
+run_test test_file_deleted "File exists → deleted"
+run_test test_skip_gate_works "Skip gate works"
+run_test test_idempotent "Idempotent (run twice, no error)"
 
 # Generate test report
 generate_report

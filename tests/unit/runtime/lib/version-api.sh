@@ -33,15 +33,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources version-api.sh and executes commands
 # version-api.sh is self-contained (no source dependencies), so we can source it directly
 _run_vapi_subshell() {
@@ -282,38 +273,38 @@ test_crates_version_normal() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_script_exists "Script exists"
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_compare_version "Defines compare_version function"
-run_test_with_setup test_defines_get_github_release "Defines get_github_release function"
-run_test_with_setup test_defines_get_pypi_version "Defines get_pypi_version function"
-run_test_with_setup test_defines_get_crates_version "Defines get_crates_version function"
-run_test_with_setup test_defines_get_rubygems_version "Defines get_rubygems_version function"
-run_test_with_setup test_defines_get_cran_version "Defines get_cran_version function"
-run_test_with_setup test_defines_extract_version "Defines extract_version function"
-run_test_with_setup test_defines_vapi_grep_helper "Defines _vapi_grep helper"
+run_test test_script_exists "Script exists"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_compare_version "Defines compare_version function"
+run_test test_defines_get_github_release "Defines get_github_release function"
+run_test test_defines_get_pypi_version "Defines get_pypi_version function"
+run_test test_defines_get_crates_version "Defines get_crates_version function"
+run_test test_defines_get_rubygems_version "Defines get_rubygems_version function"
+run_test test_defines_get_cran_version "Defines get_cran_version function"
+run_test test_defines_extract_version "Defines extract_version function"
+run_test test_defines_vapi_grep_helper "Defines _vapi_grep helper"
 
 # compare_version
-run_test_with_setup test_compare_version_up_to_date "compare_version: equal versions are up-to-date"
-run_test_with_setup test_compare_version_unknown_literal "compare_version: 'unknown' latest returns unknown"
-run_test_with_setup test_compare_version_rate_limited "compare_version: 'rate-limited' latest returns unknown"
-run_test_with_setup test_compare_version_not_found "compare_version: 'not found' latest returns unknown"
-run_test_with_setup test_compare_version_newer "compare_version: current > latest returns newer"
-run_test_with_setup test_compare_version_outdated "compare_version: current < latest returns outdated"
-run_test_with_setup test_compare_version_v_prefix_latest "compare_version: 2.38.2 vs v2.38.2 is up-to-date"
-run_test_with_setup test_compare_version_v_prefix_current "compare_version: v2.38.2 vs 2.38.2 is up-to-date"
-run_test_with_setup test_compare_version_v_prefix_ordering "compare_version: v prefix keeps newer/outdated ordering"
-run_test_with_setup test_compare_version_v_prefix_current_sentinels "compare_version: v-prefixed current vs sentinels returns unknown"
-run_test_with_setup test_compare_version_v_leading_sentinel_latest "compare_version: vunknown latest is not a version"
-run_test_with_setup test_compare_version_v_leading_non_version_latest "compare_version: v-leading non-version latest returns unknown"
-run_test_with_setup test_compare_version_v_prefix_both "compare_version: v prefix on both sides keeps ordering"
-run_test_with_setup test_compare_version_empty_current "compare_version: empty current is outdated or unknown"
+run_test test_compare_version_up_to_date "compare_version: equal versions are up-to-date"
+run_test test_compare_version_unknown_literal "compare_version: 'unknown' latest returns unknown"
+run_test test_compare_version_rate_limited "compare_version: 'rate-limited' latest returns unknown"
+run_test test_compare_version_not_found "compare_version: 'not found' latest returns unknown"
+run_test test_compare_version_newer "compare_version: current > latest returns newer"
+run_test test_compare_version_outdated "compare_version: current < latest returns outdated"
+run_test test_compare_version_v_prefix_latest "compare_version: 2.38.2 vs v2.38.2 is up-to-date"
+run_test test_compare_version_v_prefix_current "compare_version: v2.38.2 vs 2.38.2 is up-to-date"
+run_test test_compare_version_v_prefix_ordering "compare_version: v prefix keeps newer/outdated ordering"
+run_test test_compare_version_v_prefix_current_sentinels "compare_version: v-prefixed current vs sentinels returns unknown"
+run_test test_compare_version_v_leading_sentinel_latest "compare_version: vunknown latest is not a version"
+run_test test_compare_version_v_leading_non_version_latest "compare_version: v-leading non-version latest returns unknown"
+run_test test_compare_version_v_prefix_both "compare_version: v prefix on both sides keeps ordering"
+run_test test_compare_version_empty_current "compare_version: empty current is outdated or unknown"
 
 # Registry functions with mock curl
-run_test_with_setup test_github_release_normal "get_github_release: extracts tag from JSON"
-run_test_with_setup test_github_release_rate_limited "get_github_release: detects rate limiting"
-run_test_with_setup test_pypi_version_normal "get_pypi_version: extracts version from JSON"
-run_test_with_setup test_crates_version_normal "get_crates_version: extracts version from JSON"
+run_test test_github_release_normal "get_github_release: extracts tag from JSON"
+run_test test_github_release_rate_limited "get_github_release: detects rate limiting"
+run_test test_pypi_version_normal "get_pypi_version: extracts version from JSON"
+run_test test_crates_version_normal "get_crates_version: extracts version from JSON"
 
 # Generate test report
 generate_report

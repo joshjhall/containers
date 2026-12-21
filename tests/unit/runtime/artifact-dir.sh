@@ -44,12 +44,6 @@ teardown() {
     unset S ARTIFACT_CACHE_ROOT
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Runs the command, capturing stdout into OUT and the exit status into RC.
 run_cmd() {
     RC=0
@@ -318,31 +312,31 @@ test_prune_refuses_bad_names() {
     done
 }
 
-run_test_with_setup test_main_checkout_name "main checkout → <project>"
-run_test_with_setup test_linked_worktree_name "linked worktree → <project>--<dir>"
-run_test_with_setup test_worktree_subdir_same_name "subdir of worktree keeps the checkout name"
-run_test_with_setup test_kind_creates_and_prints_path "<kind> creates and prints the path"
-run_test_with_setup test_no_create_does_not_create "--no-create prints without creating"
-run_test_with_setup test_invalid_kind_rejected "invalid kinds are usage errors"
-run_test_with_setup test_not_a_git_checkout "outside a git checkout exits 1"
-run_test_with_setup test_no_args_is_usage_error "no args is a usage error"
-run_test_with_setup test_prune_removes_only_matching "prune removes only /cache/*/<name>"
-run_test_with_setup test_prune_skips_symlink "prune skips a symlinked entry"
-run_test_with_setup test_prune_nothing_found "prune with no matches reports and exits 0"
-run_test_with_setup test_prune_real_run_output "prune reports each removed dir"
-run_test_with_setup test_prune_unknown_flag_fails_closed "prune fails closed on an unknown flag"
-run_test_with_setup test_project_from_worktree "--project from a worktree → <project>"
-run_test_with_setup test_project_name_with_double_dash "project names containing -- are kept intact"
-run_test_with_setup test_prune_refuses_double_dash_main_checkout "prune refuses a --named main checkout from inside it"
-run_test_with_setup test_prune_continues_past_a_failed_remove "prune continues past a failed remove and reports it"
-run_test_with_setup test_prune_skips_symlinked_kind_dir "prune skips a symlinked <kind> dir"
-run_test_with_setup test_prune_refuses_outside_a_repo "prune refuses outside a checkout (fail closed)"
-run_test_with_setup test_prune_refuses_other_projects "prune refuses other projects' dirs"
-run_test_with_setup test_prune_from_linked_worktree "prune from a linked worktree scopes to the main project"
-run_test_with_setup test_bare_repo_names "bare repo worktree naming"
-run_test_with_setup test_arg_parsing_errors "malformed arguments are usage errors"
-run_test_with_setup test_prune_dry_run_deletes_nothing "prune --dry-run deletes nothing"
-run_test_with_setup test_prune_refuses_main_checkout_name "prune refuses a main-checkout name"
-run_test_with_setup test_prune_refuses_bad_names "prune refuses empty/dot/slash/dash names"
+run_test test_main_checkout_name "main checkout → <project>"
+run_test test_linked_worktree_name "linked worktree → <project>--<dir>"
+run_test test_worktree_subdir_same_name "subdir of worktree keeps the checkout name"
+run_test test_kind_creates_and_prints_path "<kind> creates and prints the path"
+run_test test_no_create_does_not_create "--no-create prints without creating"
+run_test test_invalid_kind_rejected "invalid kinds are usage errors"
+run_test test_not_a_git_checkout "outside a git checkout exits 1"
+run_test test_no_args_is_usage_error "no args is a usage error"
+run_test test_prune_removes_only_matching "prune removes only /cache/*/<name>"
+run_test test_prune_skips_symlink "prune skips a symlinked entry"
+run_test test_prune_nothing_found "prune with no matches reports and exits 0"
+run_test test_prune_real_run_output "prune reports each removed dir"
+run_test test_prune_unknown_flag_fails_closed "prune fails closed on an unknown flag"
+run_test test_project_from_worktree "--project from a worktree → <project>"
+run_test test_project_name_with_double_dash "project names containing -- are kept intact"
+run_test test_prune_refuses_double_dash_main_checkout "prune refuses a --named main checkout from inside it"
+run_test test_prune_continues_past_a_failed_remove "prune continues past a failed remove and reports it"
+run_test test_prune_skips_symlinked_kind_dir "prune skips a symlinked <kind> dir"
+run_test test_prune_refuses_outside_a_repo "prune refuses outside a checkout (fail closed)"
+run_test test_prune_refuses_other_projects "prune refuses other projects' dirs"
+run_test test_prune_from_linked_worktree "prune from a linked worktree scopes to the main project"
+run_test test_bare_repo_names "bare repo worktree naming"
+run_test test_arg_parsing_errors "malformed arguments are usage errors"
+run_test test_prune_dry_run_deletes_nothing "prune --dry-run deletes nothing"
+run_test test_prune_refuses_main_checkout_name "prune refuses a main-checkout name"
+run_test test_prune_refuses_bad_names "prune refuses empty/dot/slash/dash names"
 
 generate_report

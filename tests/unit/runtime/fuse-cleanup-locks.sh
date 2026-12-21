@@ -20,7 +20,7 @@ init_test_framework
 test_suite "FUSE Hidden File Cleanup Lock and Holder Tests"
 
 # Shared fixtures: SOURCE_FILE, setup/teardown, reap_holder,
-# reap_holder_if_same, process_identity, run_test_with_setup, run_cleanup,
+# reap_holder_if_same, process_identity, run_cleanup,
 # stub_findmnt, assert_fallback_root_swept. Sourced after init_test_framework —
 # setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/fuse-cleanup.sh"
@@ -671,22 +671,22 @@ test_skips_file_held_open() {
 # ============================================================================
 
 # Overlap guard (#950)
-run_test_with_setup test_skips_when_lock_is_held "Skips the walk while the lock is held (#950)"
-run_test_with_setup test_sweeps_after_lock_released "Sweeps once the lock is released"
-run_test_with_setup test_symlinked_lock_path_still_sweeps "Symlinked lock path degrades to unlocked"
-run_test_with_setup test_unopenable_lock_path_still_sweeps "Unopenable lock path degrades to unlocked"
-run_test_with_setup test_lock_is_non_blocking "Lock is non-blocking, not queueing"
-run_test_with_setup test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
-run_test_with_setup test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
-run_test_with_setup test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
-run_test_with_setup test_release_lock_reports_timeout "release_lock returns non-zero on timeout (#1832)"
-run_test_with_setup test_process_identity_reports_dead_as_gone "process_identity reports zombie and missing PIDs as gone (#1832)"
-run_test_with_setup test_teardown_spares_recycled_holder_pid "Teardown spares a recycled holder PID (#1832)"
-run_test_with_setup test_teardown_reaps_unreleased_lock_holder "Teardown reaps an unreleased lock holder (#1815)"
-run_test_with_setup test_teardown_reaps_unreleased_open_holder "Teardown reaps an unreleased open-file holder (#1815)"
+run_test test_skips_when_lock_is_held "Skips the walk while the lock is held (#950)"
+run_test test_sweeps_after_lock_released "Sweeps once the lock is released"
+run_test test_symlinked_lock_path_still_sweeps "Symlinked lock path degrades to unlocked"
+run_test test_unopenable_lock_path_still_sweeps "Unopenable lock path degrades to unlocked"
+run_test test_lock_is_non_blocking "Lock is non-blocking, not queueing"
+run_test test_setup_uses_per_test_lock "Setup gives each case a per-test lock (#1806)"
+run_test test_fallback_sweeps_while_default_lock_held "Fallback sweep ignores a held default lock (#1806)"
+run_test test_fallback_sweeps_with_special_chars_in_path "Default-lock rewrite survives #, & and \\ in the path (#1815)"
+run_test test_release_lock_reports_timeout "release_lock returns non-zero on timeout (#1832)"
+run_test test_process_identity_reports_dead_as_gone "process_identity reports zombie and missing PIDs as gone (#1832)"
+run_test test_teardown_spares_recycled_holder_pid "Teardown spares a recycled holder PID (#1832)"
+run_test test_teardown_reaps_unreleased_lock_holder "Teardown reaps an unreleased lock holder (#1815)"
+run_test test_teardown_reaps_unreleased_open_holder "Teardown reaps an unreleased open-file holder (#1815)"
 
 # Held-open skip and findmnt discovery (#976)
-run_test_with_setup test_skips_file_held_open "Skips a file a live process holds open (#976)"
+run_test test_skips_file_held_open "Skips a file a live process holds open (#976)"
 
 # Generate test report
 generate_report

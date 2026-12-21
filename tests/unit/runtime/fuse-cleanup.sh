@@ -26,7 +26,7 @@ init_test_framework
 # Test suite
 test_suite "FUSE Hidden File Cleanup Tests"
 
-# Shared fixtures: SOURCE_FILE, setup/teardown, run_test_with_setup,
+# Shared fixtures: SOURCE_FILE, setup/teardown,
 # run_cleanup, stub_findmnt, assert_fallback_root_swept. Sourced after
 # init_test_framework — setup() reads TEST_SCRATCH_BASE. The overlap lock, the
 # held-open skip and the background-holder reap live in fuse-cleanup-locks.sh.
@@ -411,28 +411,28 @@ run_test test_default_lock_path_is_documented_one "Default lock path is the docu
 run_test test_lock_not_in_tmp "Lock path is not under /tmp"
 
 # Behavioral tests
-run_test_with_setup test_removes_nested_file "Removes file nested 4 deep (#948)"
-run_test_with_setup test_removes_deeply_nested_file "Removes file nested 8 deep"
-run_test_with_setup test_removes_top_level_file "Removes top-level file"
-run_test_with_setup test_prunes_git_directory "Prunes .git"
-run_test_with_setup test_prunes_node_modules "Prunes node_modules"
-run_test_with_setup test_leaves_unrelated_files "Leaves unrelated files"
-run_test_with_setup test_reports_cleaned_count "Reports cleaned count"
-run_test_with_setup test_reports_zero_when_clean "Reports 0 when clean"
-run_test_with_setup test_disable_gate_removes_nothing "Disable gate removes nothing"
-run_test_with_setup test_fallback_root_is_used "Fallback root is swept"
-run_test_with_setup test_missing_root_exits_clean "Missing root exits clean"
-run_test_with_setup test_no_root_configured_exits_clean "No root configured exits clean"
-run_test_with_setup test_idempotent "Idempotent"
-run_test_with_setup test_handles_spaces_in_path "Handles spaces in paths"
+run_test test_removes_nested_file "Removes file nested 4 deep (#948)"
+run_test test_removes_deeply_nested_file "Removes file nested 8 deep"
+run_test test_removes_top_level_file "Removes top-level file"
+run_test test_prunes_git_directory "Prunes .git"
+run_test test_prunes_node_modules "Prunes node_modules"
+run_test test_leaves_unrelated_files "Leaves unrelated files"
+run_test test_reports_cleaned_count "Reports cleaned count"
+run_test test_reports_zero_when_clean "Reports 0 when clean"
+run_test test_disable_gate_removes_nothing "Disable gate removes nothing"
+run_test test_fallback_root_is_used "Fallback root is swept"
+run_test test_missing_root_exits_clean "Missing root exits clean"
+run_test test_no_root_configured_exits_clean "No root configured exits clean"
+run_test test_idempotent "Idempotent"
+run_test test_handles_spaces_in_path "Handles spaces in paths"
 
 # Multi-root sweep and -type f (#952)
-run_test_with_setup test_sweeps_every_root "Sweeps every root in FUSE_CLEANUP_ROOTS (#952)"
-run_test_with_setup test_skips_hidden_named_symlink "Skips a .fuse_hidden* symlink (-type f)"
-run_test_with_setup test_descends_hidden_named_directory "Descends into a .fuse_hidden* directory"
+run_test test_sweeps_every_root "Sweeps every root in FUSE_CLEANUP_ROOTS (#952)"
+run_test test_skips_hidden_named_symlink "Skips a .fuse_hidden* symlink (-type f)"
+run_test test_descends_hidden_named_directory "Descends into a .fuse_hidden* directory"
 
 # findmnt discovery (#976)
-run_test_with_setup test_sweeps_findmnt_discovered_root "Sweeps a findmnt-discovered root (#976)"
+run_test test_sweeps_findmnt_discovered_root "Sweeps a findmnt-discovered root (#976)"
 
 # Generate test report
 generate_report

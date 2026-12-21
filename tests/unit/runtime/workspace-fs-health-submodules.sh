@@ -21,7 +21,7 @@ init_test_framework
 test_suite "Workspace FS Health Submodule Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, run_fs_health,
-# run_fs_health_stderr, get_ignorecase, seed_symlinks, run_test_with_setup.
+# run_fs_health_stderr, get_ignorecase, seed_symlinks.
 # Sourced after init_test_framework — setup() reads TEST_SCRATCH_BASE.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
@@ -378,21 +378,21 @@ test_skip_check_does_nothing_with_submodule() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_predicate_nlink_zero_repairs "Predicate: nlink=0 arm repairs"
-run_test_with_setup test_predicate_size_zero_repairs "Predicate: st_size=0 arm repairs"
-run_test_with_setup test_predicate_healthy_stat_untouched "Predicate: healthy stat untouched"
-run_test_with_setup test_predicate_ignores_missing_link "Predicate: missing link never recreated"
-run_test_with_setup test_superproject_index_hides_submodule_links "Superproject index hides submodule links"
-run_test_with_setup test_submodule_symlink_repaired "Stale symlink inside a submodule is repaired"
-run_test_with_setup test_submodule_ignorecase_aligned "Submodule core.ignorecase aligned"
-run_test_with_setup test_nested_submodule_reached "Nested submodule reached recursively"
-run_test_with_setup test_depth_cap_stops_recursion "Depth cap stops recursion"
-run_test_with_setup test_depth_cap_zero_skips_all_submodules "Depth cap of 0 skips all submodules"
-run_test_with_setup test_depth_cap_rejects_non_numeric "Non-numeric depth cap falls back to default"
-run_test_with_setup test_uninitialized_submodule_is_silent "Uninitialized submodule is silent and non-fatal"
-run_test_with_setup test_healthy_submodule_leaves_tree_clean "Healthy submodule leaves tree clean"
-run_test_with_setup test_skip_fix_reports_submodule_without_writing "SKIP_CASE_FIX reports submodule without writing"
-run_test_with_setup test_skip_check_does_nothing_with_submodule "SKIP_CASE_CHECK skips the submodule pass"
+run_test test_predicate_nlink_zero_repairs "Predicate: nlink=0 arm repairs"
+run_test test_predicate_size_zero_repairs "Predicate: st_size=0 arm repairs"
+run_test test_predicate_healthy_stat_untouched "Predicate: healthy stat untouched"
+run_test test_predicate_ignores_missing_link "Predicate: missing link never recreated"
+run_test test_superproject_index_hides_submodule_links "Superproject index hides submodule links"
+run_test test_submodule_symlink_repaired "Stale symlink inside a submodule is repaired"
+run_test test_submodule_ignorecase_aligned "Submodule core.ignorecase aligned"
+run_test test_nested_submodule_reached "Nested submodule reached recursively"
+run_test test_depth_cap_stops_recursion "Depth cap stops recursion"
+run_test test_depth_cap_zero_skips_all_submodules "Depth cap of 0 skips all submodules"
+run_test test_depth_cap_rejects_non_numeric "Non-numeric depth cap falls back to default"
+run_test test_uninitialized_submodule_is_silent "Uninitialized submodule is silent and non-fatal"
+run_test test_healthy_submodule_leaves_tree_clean "Healthy submodule leaves tree clean"
+run_test test_skip_fix_reports_submodule_without_writing "SKIP_CASE_FIX reports submodule without writing"
+run_test test_skip_check_does_nothing_with_submodule "SKIP_CASE_CHECK skips the submodule pass"
 
 # Generate test report
 generate_report

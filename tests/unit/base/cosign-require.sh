@@ -43,15 +43,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # run_require_cosign - Source the helper in a clean subshell and call it
 #
 # Stubs only the logging functions the helper genuinely uses, so a future
@@ -406,30 +397,30 @@ test_absent_does_not_create_cosign() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_script_exists "Script exists"
-run_test_with_setup test_has_include_guard "Has include guard"
-run_test_with_setup test_defines_require_cosign "Defines require_cosign function"
-run_test_with_setup test_sources_export_utils "Sources export-utils.sh"
+run_test test_script_exists "Script exists"
+run_test test_has_include_guard "Has include guard"
+run_test test_defines_require_cosign "Defines require_cosign function"
+run_test test_sources_export_utils "Sources export-utils.sh"
 
 # Negative assertions (#935)
-run_test_with_setup test_does_not_install_via_dpkg "Does not dpkg-install cosign"
-run_test_with_setup test_does_not_download "Does not download cosign"
-run_test_with_setup test_has_no_second_version_pin "Has no second version pin"
-run_test_with_setup test_does_not_reference_sigstore_releases "No sigstore release URL"
+run_test test_does_not_install_via_dpkg "Does not dpkg-install cosign"
+run_test test_does_not_download "Does not download cosign"
+run_test test_has_no_second_version_pin "Has no second version pin"
+run_test test_does_not_reference_sigstore_releases "No sigstore release URL"
 
 # Functional
-run_test_with_setup test_present_returns_zero "Present: returns 0 and reports base install"
-run_test_with_setup test_present_outside_base_returns_one "Present outside base: returns 1 (#940)"
-run_test_with_setup test_env_cannot_widen_pin "Env cannot widen the path pin (#940)"
-run_test_with_setup test_path_order_shadow_returns_one "PATH-order shadow: returns 1 (#1029)"
-run_test_with_setup test_path_order_base_first_returns_zero "PATH order, base first: returns 0, exports COSIGN_BIN"
-run_test_with_setup test_shell_function_cosign_returns_one "Shell-function cosign: returns 1 (#1029)"
-run_test_with_setup test_symlink_at_pin_returns_one "Symlink at pin: returns 1 (#1029)"
-run_test_with_setup test_non_regular_file_at_pin_returns_one "Non-regular file at pin: returns 1 (#1029)"
-run_test_with_setup test_failure_clears_stale_cosign_bin "Failure clears a stale COSIGN_BIN (#1029)"
-run_test_with_setup test_pin_matches_setup_install_target "Pin matches setup.sh install target"
-run_test_with_setup test_absent_returns_one "Absent: returns 1 with actionable error"
-run_test_with_setup test_absent_does_not_create_cosign "Absent: installs nothing"
+run_test test_present_returns_zero "Present: returns 0 and reports base install"
+run_test test_present_outside_base_returns_one "Present outside base: returns 1 (#940)"
+run_test test_env_cannot_widen_pin "Env cannot widen the path pin (#940)"
+run_test test_path_order_shadow_returns_one "PATH-order shadow: returns 1 (#1029)"
+run_test test_path_order_base_first_returns_zero "PATH order, base first: returns 0, exports COSIGN_BIN"
+run_test test_shell_function_cosign_returns_one "Shell-function cosign: returns 1 (#1029)"
+run_test test_symlink_at_pin_returns_one "Symlink at pin: returns 1 (#1029)"
+run_test test_non_regular_file_at_pin_returns_one "Non-regular file at pin: returns 1 (#1029)"
+run_test test_failure_clears_stale_cosign_bin "Failure clears a stale COSIGN_BIN (#1029)"
+run_test test_pin_matches_setup_install_target "Pin matches setup.sh install target"
+run_test test_absent_returns_one "Absent: returns 1 with actionable error"
+run_test test_absent_does_not_create_cosign "Absent: installs nothing"
 
 # Generate test report
 generate_report

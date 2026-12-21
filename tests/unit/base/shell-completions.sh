@@ -205,25 +205,15 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_completion_sourcing "Completion scripts can be sourced"
-run_test_with_setup test_completion_function_defined "Completion functions are defined"
-run_test_with_setup test_bashrc_script_syntax "Bashrc.d scripts have valid syntax"
-run_test_with_setup test_completion_size_validation "Completion scripts have reasonable size"
-run_test_with_setup test_completion_security_validation "Completion scripts pass security check"
-run_test_with_setup test_multiple_completions "Multiple completions load together"
-run_test_with_setup test_dynamic_completion "Dynamic completion generation works"
-run_test_with_setup test_completion_with_aliases "Completion works with aliases"
+run_test test_completion_sourcing "Completion scripts can be sourced"
+run_test test_completion_function_defined "Completion functions are defined"
+run_test test_bashrc_script_syntax "Bashrc.d scripts have valid syntax"
+run_test test_completion_size_validation "Completion scripts have reasonable size"
+run_test test_completion_security_validation "Completion scripts pass security check"
+run_test test_multiple_completions "Multiple completions load together"
+run_test test_dynamic_completion "Dynamic completion generation works"
+run_test test_completion_with_aliases "Completion works with aliases"
 
 # Generate test report
 generate_report

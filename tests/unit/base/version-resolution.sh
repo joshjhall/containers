@@ -60,16 +60,6 @@ teardown() {
     unset _LOGGING_LOADED _VERSION_RESOLUTION_LOADED 2>/dev/null || true
 }
 
-# Wrapper to run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # True when resolver output names an upstream problem (rate limit or fetch
 # failure) — an environment issue to skip on, not a code error to fail on.
 is_fetch_failure() {
@@ -725,64 +715,64 @@ test_empty_version_handling() {
 # ============================================================================
 
 # Helper function tests
-run_test_with_setup test_is_full_version "Full version detection"
-run_test_with_setup test_is_major_minor "Major.minor version detection"
-run_test_with_setup test_is_major_only "Major only version detection"
+run_test test_is_full_version "Full version detection"
+run_test test_is_major_minor "Major.minor version detection"
+run_test test_is_major_only "Major only version detection"
 
 # Python tests
-run_test_with_setup test_python_full_version_passthrough "Python full version passthrough"
-run_test_with_setup test_python_major_minor_resolution "Python major.minor resolution"
-run_test_with_setup test_python_major_only_resolution "Python major only resolution"
+run_test test_python_full_version_passthrough "Python full version passthrough"
+run_test test_python_major_minor_resolution "Python major.minor resolution"
+run_test test_python_major_only_resolution "Python major only resolution"
 
 # Node.js tests
-run_test_with_setup test_node_full_version_passthrough "Node.js full version passthrough"
-run_test_with_setup test_node_major_minor_resolution "Node.js major.minor resolution"
-run_test_with_setup test_node_major_only_resolution "Node.js major only resolution"
+run_test test_node_full_version_passthrough "Node.js full version passthrough"
+run_test test_node_major_minor_resolution "Node.js major.minor resolution"
+run_test test_node_major_only_resolution "Node.js major only resolution"
 
 # Rust tests
-run_test_with_setup test_rust_full_version_passthrough "Rust full version passthrough"
-run_test_with_setup test_rust_major_minor_resolution "Rust major.minor resolution"
+run_test test_rust_full_version_passthrough "Rust full version passthrough"
+run_test test_rust_major_minor_resolution "Rust major.minor resolution"
 
 # Java tests
-run_test_with_setup test_java_full_version_passthrough "Java full version passthrough"
-run_test_with_setup test_java_major_only_resolution "Java major only resolution"
+run_test test_java_full_version_passthrough "Java full version passthrough"
+run_test test_java_major_only_resolution "Java major only resolution"
 
 # Ruby tests
-run_test_with_setup test_ruby_full_version_passthrough "Ruby full version passthrough"
-run_test_with_setup test_ruby_major_minor_resolution "Ruby major.minor resolution"
-run_test_with_setup test_ruby_major_only_resolution "Ruby major only resolution"
+run_test test_ruby_full_version_passthrough "Ruby full version passthrough"
+run_test test_ruby_major_minor_resolution "Ruby major.minor resolution"
+run_test test_ruby_major_only_resolution "Ruby major only resolution"
 
 # Go tests
-run_test_with_setup test_go_full_version_passthrough "Go full version passthrough"
-run_test_with_setup test_go_major_minor_resolution "Go major.minor resolution"
-run_test_with_setup test_go_major_only_resolution "Go major only resolution"
+run_test test_go_full_version_passthrough "Go full version passthrough"
+run_test test_go_major_minor_resolution "Go major.minor resolution"
+run_test test_go_major_only_resolution "Go major only resolution"
 
 # Kotlin tests
-run_test_with_setup test_kotlin_full_version_passthrough "Kotlin full version passthrough"
-run_test_with_setup test_kotlin_major_minor_resolution "Kotlin major.minor resolution"
-run_test_with_setup test_kotlin_major_only_resolution "Kotlin major only resolution"
+run_test test_kotlin_full_version_passthrough "Kotlin full version passthrough"
+run_test test_kotlin_major_minor_resolution "Kotlin major.minor resolution"
+run_test test_kotlin_major_only_resolution "Kotlin major only resolution"
 
 # Network failure tests (mocked, always run offline)
-run_test_with_setup test_network_failure_returns_error "Network failure returns error for partial version"
-run_test_with_setup test_network_failure_full_version_bypasses_network "Full version bypasses network even on failure"
+run_test test_network_failure_returns_error "Network failure returns error for partial version"
+run_test test_network_failure_full_version_bypasses_network "Full version bypasses network even on failure"
 
 # Edge case tests (mocked, always run offline)
-run_test_with_setup test_rust_stable_channel_returns_error "Rust 'stable' channel returns error"
+run_test test_rust_stable_channel_returns_error "Rust 'stable' channel returns error"
 
 # Skip/fail classifier tests (mocked, always run offline)
-run_test_with_setup test_is_fetch_failure_classifier "is_fetch_failure classifies resolver output"
-run_test_with_setup test_fetch_failure_records_skip "Fetch failure is recorded as skip"
-run_test_with_setup test_unrelated_failure_records_fail "Unrelated failure is recorded as fail"
+run_test test_is_fetch_failure_classifier "is_fetch_failure classifies resolver output"
+run_test test_fetch_failure_records_skip "Fetch failure is recorded as skip"
+run_test test_unrelated_failure_records_fail "Unrelated failure is recorded as fail"
 
 # Wrapper function tests
-run_test_with_setup test_resolve_version_wrapper_python "Wrapper: resolve python version"
-run_test_with_setup test_resolve_version_wrapper_node "Wrapper: resolve node version"
-run_test_with_setup test_resolve_version_wrapper_nodejs_alias "Wrapper: resolve nodejs alias"
-run_test_with_setup test_resolve_version_wrapper_golang_alias "Wrapper: resolve golang alias"
-run_test_with_setup test_resolve_version_unknown_language "Wrapper: unknown language handling"
+run_test test_resolve_version_wrapper_python "Wrapper: resolve python version"
+run_test test_resolve_version_wrapper_node "Wrapper: resolve node version"
+run_test test_resolve_version_wrapper_nodejs_alias "Wrapper: resolve nodejs alias"
+run_test test_resolve_version_wrapper_golang_alias "Wrapper: resolve golang alias"
+run_test test_resolve_version_unknown_language "Wrapper: unknown language handling"
 
 # Error handling tests
-run_test_with_setup test_empty_version_handling "Empty version handling"
+run_test test_empty_version_handling "Empty version handling"
 
 # Generate test report
 generate_report

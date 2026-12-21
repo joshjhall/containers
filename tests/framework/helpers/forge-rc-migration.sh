@@ -10,7 +10,7 @@
 # Sourced by:
 #   tests/unit/runtime/setup-gh.sh
 #   tests/unit/runtime/setup-glab.sh
-# Each suite keeps its own explicit, ordered run_test_with_setup list.
+# Each suite keeps its own explicit, ordered run_test list.
 #
 # Split out of both suites in issue #1927 — the two copies differed only in
 # provider data. That data is the contract below; define it BEFORE sourcing

@@ -38,15 +38,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # All log output is suppressed (sent to /dev/null)
 _run_fetch_subshell() {
@@ -524,64 +515,64 @@ test_sha512_regex_128_hex() {
 # ============================================================================
 
 # Static analysis - function definitions
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_fetch_go_checksum "Defines fetch_go_checksum function"
-run_test_with_setup test_defines_fetch_github_checksums_txt "Defines fetch_github_checksums_txt function"
-run_test_with_setup test_defines_fetch_github_sha256_file "Defines fetch_github_sha256_file function"
-run_test_with_setup test_defines_fetch_github_sha512_file "Defines fetch_github_sha512_file function"
-run_test_with_setup test_defines_fetch_ruby_checksum "Defines fetch_ruby_checksum function"
-run_test_with_setup test_defines_fetch_maven_sha256 "Defines fetch_maven_sha256 function"
-run_test_with_setup test_fetch_maven_sha1_removed "fetch_maven_sha1 removed (SHA-1 broken)"
-run_test_with_setup test_defines_validate_checksum_format "Defines validate_checksum_format function"
-run_test_with_setup test_defines_is_partial_version "Defines _is_partial_version function"
-run_test_with_setup test_defines_calculate_checksum_sha256 "Defines calculate_checksum_sha256 function"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_fetch_go_checksum "Defines fetch_go_checksum function"
+run_test test_defines_fetch_github_checksums_txt "Defines fetch_github_checksums_txt function"
+run_test test_defines_fetch_github_sha256_file "Defines fetch_github_sha256_file function"
+run_test test_defines_fetch_github_sha512_file "Defines fetch_github_sha512_file function"
+run_test test_defines_fetch_ruby_checksum "Defines fetch_ruby_checksum function"
+run_test test_defines_fetch_maven_sha256 "Defines fetch_maven_sha256 function"
+run_test test_fetch_maven_sha1_removed "fetch_maven_sha1 removed (SHA-1 broken)"
+run_test test_defines_validate_checksum_format "Defines validate_checksum_format function"
+run_test test_defines_is_partial_version "Defines _is_partial_version function"
+run_test test_defines_calculate_checksum_sha256 "Defines calculate_checksum_sha256 function"
 
 # Static analysis - URL patterns
-run_test_with_setup test_go_url_pattern "Go uses go.dev URL"
-run_test_with_setup test_ruby_url_pattern "Ruby uses ruby-lang.org URL"
-run_test_with_setup test_curl_timeout_configured "Curl includes connection timeout"
-run_test_with_setup test_curl_max_time_configured "Curl includes max-time timeout"
+run_test test_go_url_pattern "Go uses go.dev URL"
+run_test test_ruby_url_pattern "Ruby uses ruby-lang.org URL"
+run_test test_curl_timeout_configured "Curl includes connection timeout"
+run_test test_curl_max_time_configured "Curl includes max-time timeout"
 
 # validate_checksum_format
-run_test_with_setup test_validate_checksum_format_sha256_valid "SHA256 valid: 64 hex chars accepted"
-run_test_with_setup test_validate_checksum_format_sha256_invalid_short "SHA256 invalid: short string rejected"
-run_test_with_setup test_validate_checksum_format_sha256_invalid_chars "SHA256 invalid: non-hex chars rejected"
-run_test_with_setup test_validate_checksum_format_sha512_valid "SHA512 valid: 128 hex chars accepted"
-run_test_with_setup test_validate_checksum_format_sha512_invalid_short "SHA512 invalid: 64-char string rejected"
-run_test_with_setup test_validate_checksum_format_sha1_rejected "SHA1 type rejected (no longer supported)"
-run_test_with_setup test_validate_checksum_format_unknown_type "Unknown hash type rejected"
-run_test_with_setup test_validate_checksum_format_empty "Empty checksum rejected"
+run_test test_validate_checksum_format_sha256_valid "SHA256 valid: 64 hex chars accepted"
+run_test test_validate_checksum_format_sha256_invalid_short "SHA256 invalid: short string rejected"
+run_test test_validate_checksum_format_sha256_invalid_chars "SHA256 invalid: non-hex chars rejected"
+run_test test_validate_checksum_format_sha512_valid "SHA512 valid: 128 hex chars accepted"
+run_test test_validate_checksum_format_sha512_invalid_short "SHA512 invalid: 64-char string rejected"
+run_test test_validate_checksum_format_sha1_rejected "SHA1 type rejected (no longer supported)"
+run_test test_validate_checksum_format_unknown_type "Unknown hash type rejected"
+run_test test_validate_checksum_format_empty "Empty checksum rejected"
 
 # _is_partial_version
-run_test_with_setup test_is_partial_version_xy "Partial version: X.Y is partial"
-run_test_with_setup test_is_partial_version_xyz "Full version: X.Y.Z is not partial"
-run_test_with_setup test_is_partial_version_major_only "Major only: no dots is not partial"
-run_test_with_setup test_is_partial_version_many_dots "Many dots: X.Y.Z.W is not partial"
+run_test test_is_partial_version_xy "Partial version: X.Y is partial"
+run_test test_is_partial_version_xyz "Full version: X.Y.Z is not partial"
+run_test test_is_partial_version_major_only "Major only: no dots is not partial"
+run_test test_is_partial_version_many_dots "Many dots: X.Y.Z.W is not partial"
 
 # Curl failure tests (mocked, always run offline)
-run_test_with_setup test_fetch_go_checksum_curl_failure "Go checksum: curl failure returns error"
-run_test_with_setup test_fetch_ruby_checksum_curl_failure "Ruby checksum: curl failure returns error"
+run_test test_fetch_go_checksum_curl_failure "Go checksum: curl failure returns error"
+run_test test_fetch_ruby_checksum_curl_failure "Ruby checksum: curl failure returns error"
 
 # Mock HTML extraction tests (mocked, always run offline)
-run_test_with_setup test_fetch_go_checksum_extracts_from_html "Go checksum: extracts hash from HTML"
-run_test_with_setup test_fetch_ruby_checksum_extracts_from_html "Ruby checksum: extracts hash from HTML"
+run_test test_fetch_go_checksum_extracts_from_html "Go checksum: extracts hash from HTML"
+run_test test_fetch_ruby_checksum_extracts_from_html "Ruby checksum: extracts hash from HTML"
 
 # Maven functional tests
-run_test_with_setup test_fetch_maven_sha256_curl_failure "Maven SHA256: curl failure returns error"
-run_test_with_setup test_fetch_maven_sha256_url_construction "Maven SHA256: appends .sha256 to URL"
-run_test_with_setup test_fetch_maven_sha256_validates_format "Maven SHA256: validates 64-char hex format"
-run_test_with_setup test_fetch_maven_sha256_rejects_invalid "Maven SHA256: rejects invalid format"
+run_test test_fetch_maven_sha256_curl_failure "Maven SHA256: curl failure returns error"
+run_test test_fetch_maven_sha256_url_construction "Maven SHA256: appends .sha256 to URL"
+run_test test_fetch_maven_sha256_validates_format "Maven SHA256: validates 64-char hex format"
+run_test test_fetch_maven_sha256_rejects_invalid "Maven SHA256: rejects invalid format"
 
 # Export checks
-run_test_with_setup test_exports_fetch_go_checksum "Exports fetch_go_checksum"
-run_test_with_setup test_exports_fetch_github_checksums_txt "Exports fetch_github_checksums_txt"
-run_test_with_setup test_exports_fetch_github_sha256_file "Exports fetch_github_sha256_file"
-run_test_with_setup test_exports_fetch_github_sha512_file "Exports fetch_github_sha512_file"
-run_test_with_setup test_exports_fetch_ruby_checksum "Exports fetch_ruby_checksum"
-run_test_with_setup test_exports_fetch_maven_sha256 "Exports fetch_maven_sha256"
-run_test_with_setup test_exports_validate_checksum_format "Exports validate_checksum_format"
-run_test_with_setup test_sha256_regex_64_hex "Source validates SHA256 as 64 hex chars"
-run_test_with_setup test_sha512_regex_128_hex "Source validates SHA512 as 128 hex chars"
+run_test test_exports_fetch_go_checksum "Exports fetch_go_checksum"
+run_test test_exports_fetch_github_checksums_txt "Exports fetch_github_checksums_txt"
+run_test test_exports_fetch_github_sha256_file "Exports fetch_github_sha256_file"
+run_test test_exports_fetch_github_sha512_file "Exports fetch_github_sha512_file"
+run_test test_exports_fetch_ruby_checksum "Exports fetch_ruby_checksum"
+run_test test_exports_fetch_maven_sha256 "Exports fetch_maven_sha256"
+run_test test_exports_validate_checksum_format "Exports validate_checksum_format"
+run_test test_sha256_regex_64_hex "Source validates SHA256 as 64 hex chars"
+run_test test_sha512_regex_128_hex "Source validates SHA512 as 128 hex chars"
 
 # Generate test report
 generate_report

@@ -21,7 +21,7 @@ init_test_framework
 test_suite "op-cli bashrc op gating (behavioural)"
 
 # Shared sandbox (#1917): BASHRC_SRC & co., setup/teardown,
-# run_test_with_setup, _sandbox_bashrc, _stub_op, _reset_run, _mutant.
+# _sandbox_bashrc, _stub_op, _reset_run, _mutant.
 # shellcheck source=tests/lib/op-cli-bashrc-fixtures.sh
 source "$PROJECT_ROOT/tests/lib/op-cli-bashrc-fixtures.sh"
 
@@ -338,14 +338,14 @@ test_cache_miss_resolves_without_exporting() {
         "Mutant (no subshell) is caught: secret exported into the shell"
 }
 
-run_test_with_setup test_sandbox_rewrites_apply "Sandbox rewrites the cache + op-usable.sh paths"
-run_test_with_setup test_cache_hit_never_probes_op "Cache hit → op whoami never called (mutation-checked)"
-run_test_with_setup test_no_token_whoami_ok_resolves_and_caches "No token + whoami ok → secrets resolve, cache written (mutation-checked)"
-run_test_with_setup test_no_token_whoami_fails_reads_nothing "No token + whoami fails → no op read, no cache (mutation-checked)"
-run_test_with_setup test_token_fast_path_skips_whoami "Token fast path → no whoami"
-run_test_with_setup test_token_fast_path_without_op_usable "No op-usable.sh: token fast path still opens the gate (mutation-checked)"
-run_test_with_setup test_foreign_cache_not_sourced "Cache not owned by the user → not sourced (mutation-checked)"
-run_test_with_setup test_cache_hit_exports_only_non_secrets "Cache hit → only non-secret entries exported (#1870, mutation-checked)"
-run_test_with_setup test_cache_miss_resolves_without_exporting "Cache miss → secrets resolved into cache, not the shell (#1870, mutation-checked)"
+run_test test_sandbox_rewrites_apply "Sandbox rewrites the cache + op-usable.sh paths"
+run_test test_cache_hit_never_probes_op "Cache hit → op whoami never called (mutation-checked)"
+run_test test_no_token_whoami_ok_resolves_and_caches "No token + whoami ok → secrets resolve, cache written (mutation-checked)"
+run_test test_no_token_whoami_fails_reads_nothing "No token + whoami fails → no op read, no cache (mutation-checked)"
+run_test test_token_fast_path_skips_whoami "Token fast path → no whoami"
+run_test test_token_fast_path_without_op_usable "No op-usable.sh: token fast path still opens the gate (mutation-checked)"
+run_test test_foreign_cache_not_sourced "Cache not owned by the user → not sourced (mutation-checked)"
+run_test test_cache_hit_exports_only_non_secrets "Cache hit → only non-secret entries exported (#1870, mutation-checked)"
+run_test test_cache_miss_resolves_without_exporting "Cache miss → secrets resolved into cache, not the shell (#1870, mutation-checked)"
 
 generate_report

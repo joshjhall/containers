@@ -275,30 +275,20 @@ test_auto_confirmation() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
 run_test test_script_exists "Release script exists and is executable"
 run_test test_bump_patch "Patch version bump calculation"
 run_test test_bump_minor "Minor version bump calculation"
 run_test test_bump_major "Major version bump calculation"
 run_test test_invalid_version_format "Invalid version format detection"
-run_test_with_setup test_version_file_check "Version file operations"
-run_test_with_setup test_changelog_file_check "Changelog file operations"
+run_test test_version_file_check "Version file operations"
+run_test test_changelog_file_check "Changelog file operations"
 run_test test_requires_argument "Script requires bump type argument"
 run_test test_valid_bump_types "Script accepts valid bump types"
 run_test test_invalid_bump_types "Script rejects invalid bump types"
 run_test test_semver_parsing "Semantic version parsing"
 run_test test_changelog_date_format "Changelog date format"
-run_test_with_setup test_cancellation_message "Cancellation message provides automation guidance"
+run_test test_cancellation_message "Cancellation message provides automation guidance"
 run_test test_auto_confirmation "Auto-confirmation with echo y works"
 
 # Generate test report

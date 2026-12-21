@@ -206,30 +206,20 @@ test_functions_exported() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_log_level_constants "Log level constants are defined"
-run_test_with_setup test_get_log_level_num_default "Default log level is INFO"
-run_test_with_setup test_get_log_level_num_values "Log level string to numeric mapping"
-run_test_with_setup test_should_log "Log level filtering works"
-run_test_with_setup test_log_message_output "log_message outputs to stdout"
-run_test_with_setup test_log_message_suppressed "log_message suppressed at ERROR level"
-run_test_with_setup test_log_info "log_info is alias for log_message"
-run_test_with_setup test_log_debug "log_debug respects log level"
-run_test_with_setup test_log_error "log_error outputs to stderr"
-run_test_with_setup test_log_warning "log_warning outputs to stderr"
-run_test_with_setup test_log_warning_suppressed "log_warning suppressed at ERROR level"
-run_test_with_setup test_no_build_functions_in_file "Build-time functions not in shared file"
-run_test_with_setup test_functions_exported "Core functions are exported"
+run_test test_log_level_constants "Log level constants are defined"
+run_test test_get_log_level_num_default "Default log level is INFO"
+run_test test_get_log_level_num_values "Log level string to numeric mapping"
+run_test test_should_log "Log level filtering works"
+run_test test_log_message_output "log_message outputs to stdout"
+run_test test_log_message_suppressed "log_message suppressed at ERROR level"
+run_test test_log_info "log_info is alias for log_message"
+run_test test_log_debug "log_debug respects log level"
+run_test test_log_error "log_error outputs to stderr"
+run_test test_log_warning "log_warning outputs to stderr"
+run_test test_log_warning_suppressed "log_warning suppressed at ERROR level"
+run_test test_no_build_functions_in_file "Build-time functions not in shared file"
+run_test test_functions_exported "Core functions are exported"
 
 # Generate test report
 generate_report

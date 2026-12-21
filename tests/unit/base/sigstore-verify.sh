@@ -31,14 +31,6 @@ teardown() {
     fi
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # run_sigstore - Source the helper in a clean subshell with a pinned stub cosign
 #
 # Verification goes through require_cosign (#1029), which only accepts a cosign
@@ -510,26 +502,26 @@ run_test test_exports_download_and_verify_kubectl_sigstore "Exports download_and
 run_test test_exports_get_python_release_manager "Exports get_python_release_manager"
 
 # verify_sigstore_signature rejection paths
-run_test_with_setup test_verify_sigstore_cosign_not_installed "verify_sigstore_signature: cosign not installed"
-run_test_with_setup test_verify_sigstore_missing_target_file "verify_sigstore_signature: target file missing"
-run_test_with_setup test_verify_sigstore_missing_sig_file "verify_sigstore_signature: sig file missing"
-run_test_with_setup test_verify_sigstore_missing_cert_file "verify_sigstore_signature: cert file missing"
+run_test test_verify_sigstore_cosign_not_installed "verify_sigstore_signature: cosign not installed"
+run_test test_verify_sigstore_missing_target_file "verify_sigstore_signature: target file missing"
+run_test test_verify_sigstore_missing_sig_file "verify_sigstore_signature: sig file missing"
+run_test test_verify_sigstore_missing_cert_file "verify_sigstore_signature: cert file missing"
 
 # Pinned-cosign binding (#1029)
-run_test_with_setup test_verify_sigstore_uses_pinned_cosign "verify_sigstore_signature: uses pinned cosign"
-run_test_with_setup test_verify_sigstore_rejects_shadowed_cosign "verify_sigstore_signature: rejects shadowed cosign"
-run_test_with_setup test_verify_sigstore_invokes_cosign_bin "verify_sigstore_signature: invokes COSIGN_BIN"
-run_test_with_setup test_verify_sigstore_fails_closed_without_cosign_require "verify_sigstore_signature: fails closed without cosign-require.sh"
+run_test test_verify_sigstore_uses_pinned_cosign "verify_sigstore_signature: uses pinned cosign"
+run_test test_verify_sigstore_rejects_shadowed_cosign "verify_sigstore_signature: rejects shadowed cosign"
+run_test test_verify_sigstore_invokes_cosign_bin "verify_sigstore_signature: invokes COSIGN_BIN"
+run_test test_verify_sigstore_fails_closed_without_cosign_require "verify_sigstore_signature: fails closed without cosign-require.sh"
 
 # download_and_verify_kubectl_sigstore rejection paths
-run_test_with_setup test_kubectl_sigstore_cosign_not_installed "kubectl_sigstore: cosign not installed"
-run_test_with_setup test_kubectl_sigstore_uses_pinned_cosign "kubectl_sigstore: uses pinned cosign"
-run_test_with_setup test_kubectl_sigstore_rejects_shadowed_cosign "kubectl_sigstore: rejects shadowed cosign"
-run_test_with_setup test_kubectl_sigstore_invokes_cosign_bin "kubectl_sigstore: invokes COSIGN_BIN"
-run_test_with_setup test_kubectl_sigstore_fails_closed_without_cosign_require "kubectl_sigstore: fails closed without cosign-require.sh"
+run_test test_kubectl_sigstore_cosign_not_installed "kubectl_sigstore: cosign not installed"
+run_test test_kubectl_sigstore_uses_pinned_cosign "kubectl_sigstore: uses pinned cosign"
+run_test test_kubectl_sigstore_rejects_shadowed_cosign "kubectl_sigstore: rejects shadowed cosign"
+run_test test_kubectl_sigstore_invokes_cosign_bin "kubectl_sigstore: invokes COSIGN_BIN"
+run_test test_kubectl_sigstore_fails_closed_without_cosign_require "kubectl_sigstore: fails closed without cosign-require.sh"
 
 # download_and_verify_sigstore error paths
-run_test_with_setup test_download_and_verify_sigstore_curl_failure "download_and_verify_sigstore: curl failure"
+run_test test_download_and_verify_sigstore_curl_failure "download_and_verify_sigstore: curl failure"
 
 # get_python_release_manager additional mappings
 run_test test_python_3_7_release_manager "Python 3.7 release manager (nad)"

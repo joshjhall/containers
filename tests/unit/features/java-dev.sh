@@ -234,16 +234,6 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Checksum Verification Tests
 # ============================================================================
@@ -391,16 +381,16 @@ test_download_helper_exists() {
 }
 
 # Run all tests
-run_test_with_setup test_maven_installation "Maven installation"
-run_test_with_setup test_gradle_installation "Gradle installation"
-run_test_with_setup test_spring_boot_cli "Spring Boot CLI"
-run_test_with_setup test_idea_config "IntelliJ IDEA configuration"
-run_test_with_setup test_checkstyle_config "CheckStyle configuration"
-run_test_with_setup test_spotbugs_config "SpotBugs configuration"
-run_test_with_setup test_junit_config "JUnit configuration"
-run_test_with_setup test_java_dev_aliases "Java dev aliases"
-run_test_with_setup test_lombok_support "Lombok support"
-run_test_with_setup test_java_dev_verification "Java dev verification"
+run_test test_maven_installation "Maven installation"
+run_test test_gradle_installation "Gradle installation"
+run_test test_spring_boot_cli "Spring Boot CLI"
+run_test test_idea_config "IntelliJ IDEA configuration"
+run_test test_checkstyle_config "CheckStyle configuration"
+run_test test_spotbugs_config "SpotBugs configuration"
+run_test test_junit_config "JUnit configuration"
+run_test test_java_dev_aliases "Java dev aliases"
+run_test test_lombok_support "Lombok support"
+run_test test_java_dev_verification "Java dev verification"
 
 # Run checksum verification tests
 run_test test_java_dev_spring_boot_checksum "java-dev.sh verifies Spring Boot CLI checksum"

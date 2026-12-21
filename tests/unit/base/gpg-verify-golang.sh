@@ -32,14 +32,6 @@ teardown() {
     fi
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -112,7 +104,7 @@ run_test test_uses_golang_keyring "Uses 'golang' keyring name"
 run_test test_url_pattern "URL pattern: go.dev/dl/{filename}.asc"
 
 # Functional tests
-run_test_with_setup test_curl_failure_returns_1 "curl failure returns 1"
+run_test test_curl_failure_returns_1 "curl failure returns 1"
 
 # Generate test report
 generate_report

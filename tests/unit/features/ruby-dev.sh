@@ -338,33 +338,23 @@ test_ruby_dev_feature_maps_skip_lsp() {
         "The decision is what gets passed to install_feature_test_script"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_ruby_dev_gems "Ruby dev gems installation"
-run_test_with_setup test_rubocop_config "Rubocop configuration"
-run_test_with_setup test_solargraph_config "Solargraph configuration"
-run_test_with_setup test_rails_support "Rails support"
-run_test_with_setup test_rspec_config "RSpec configuration"
-run_test_with_setup test_guard_config "Guard configuration"
-run_test_with_setup test_ruby_dev_aliases "Ruby dev aliases"
-run_test_with_setup test_pry_config "Pry configuration"
-run_test_with_setup test_bundler_audit "Bundler audit"
-run_test_with_setup test_ruby_dev_verification "Ruby dev verification"
-run_test_with_setup test_ruby_dev_script_installed "Ruby dev: test-ruby-dev is installed (#1001)"
-run_test_with_setup test_ruby_dev_script_passes_when_all_tools_present "Ruby dev: test-ruby-dev exits 0 with all tools"
-run_test_with_setup test_ruby_dev_script_fails_on_missing_tool "Ruby dev: test-ruby-dev exits 1 on a missing tool"
-run_test_with_setup test_ruby_dev_script_skips_lsp_when_disabled "Ruby dev: test-ruby-dev skips LSP when disabled"
-run_test_with_setup test_ruby_dev_script_checks_lsp_by_default "Ruby dev: test-ruby-dev checks LSP by default"
-run_test_with_setup test_ruby_dev_feature_maps_skip_lsp "Ruby dev: SKIP_LSP_INSTALL maps to check_lsp (#1001)"
+run_test test_ruby_dev_gems "Ruby dev gems installation"
+run_test test_rubocop_config "Rubocop configuration"
+run_test test_solargraph_config "Solargraph configuration"
+run_test test_rails_support "Rails support"
+run_test test_rspec_config "RSpec configuration"
+run_test test_guard_config "Guard configuration"
+run_test test_ruby_dev_aliases "Ruby dev aliases"
+run_test test_pry_config "Pry configuration"
+run_test test_bundler_audit "Bundler audit"
+run_test test_ruby_dev_verification "Ruby dev verification"
+run_test test_ruby_dev_script_installed "Ruby dev: test-ruby-dev is installed (#1001)"
+run_test test_ruby_dev_script_passes_when_all_tools_present "Ruby dev: test-ruby-dev exits 0 with all tools"
+run_test test_ruby_dev_script_fails_on_missing_tool "Ruby dev: test-ruby-dev exits 1 on a missing tool"
+run_test test_ruby_dev_script_skips_lsp_when_disabled "Ruby dev: test-ruby-dev skips LSP when disabled"
+run_test test_ruby_dev_script_checks_lsp_by_default "Ruby dev: test-ruby-dev checks LSP by default"
+run_test test_ruby_dev_feature_maps_skip_lsp "Ruby dev: SKIP_LSP_INSTALL maps to check_lsp (#1001)"
 
 # Generate test report
 generate_report

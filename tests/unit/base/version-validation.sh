@@ -32,15 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # Provides fallback log_error since logging.sh won't be at /tmp/build-scripts/
 _run_validation_subshell() {
@@ -433,84 +424,84 @@ test_injection_dollar_paren_android() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_sources_logging_conditionally "Conditionally sources logging.sh"
-run_test_with_setup test_defines_validate_semver "Defines validate_semver function"
-run_test_with_setup test_defines_validate_version_flexible "Defines validate_version_flexible function"
-run_test_with_setup test_defines_validate_node_version "Defines validate_node_version function"
-run_test_with_setup test_defines_validate_python_version "Defines validate_python_version function"
-run_test_with_setup test_defines_validate_rust_version "Defines validate_rust_version function"
-run_test_with_setup test_defines_validate_ruby_version "Defines validate_ruby_version function"
-run_test_with_setup test_defines_validate_android_api_level "Defines validate_android_api_level function"
+run_test test_sources_logging_conditionally "Conditionally sources logging.sh"
+run_test test_defines_validate_semver "Defines validate_semver function"
+run_test test_defines_validate_version_flexible "Defines validate_version_flexible function"
+run_test test_defines_validate_node_version "Defines validate_node_version function"
+run_test test_defines_validate_python_version "Defines validate_python_version function"
+run_test test_defines_validate_rust_version "Defines validate_rust_version function"
+run_test test_defines_validate_ruby_version "Defines validate_ruby_version function"
+run_test test_defines_validate_android_api_level "Defines validate_android_api_level function"
 
 # validate_semver
-run_test_with_setup test_semver_valid_full_version "validate_semver accepts X.Y.Z"
-run_test_with_setup test_semver_rejects_partial_xy "validate_semver rejects X.Y"
-run_test_with_setup test_semver_rejects_empty "validate_semver rejects empty"
-run_test_with_setup test_semver_rejects_alpha "validate_semver rejects alphabetic"
-run_test_with_setup test_semver_rejects_single_number "validate_semver rejects single number"
-run_test_with_setup test_semver_rejects_leading_space "validate_semver rejects leading space"
-run_test_with_setup test_semver_rejects_trailing_space "validate_semver rejects trailing space"
-run_test_with_setup test_semver_accepts_leading_zero "validate_semver accepts leading zero"
+run_test test_semver_valid_full_version "validate_semver accepts X.Y.Z"
+run_test test_semver_rejects_partial_xy "validate_semver rejects X.Y"
+run_test test_semver_rejects_empty "validate_semver rejects empty"
+run_test test_semver_rejects_alpha "validate_semver rejects alphabetic"
+run_test test_semver_rejects_single_number "validate_semver rejects single number"
+run_test test_semver_rejects_leading_space "validate_semver rejects leading space"
+run_test test_semver_rejects_trailing_space "validate_semver rejects trailing space"
+run_test test_semver_accepts_leading_zero "validate_semver accepts leading zero"
 
 # validate_python_version
-run_test_with_setup test_python_version_major_only "Python accepts major only"
-run_test_with_setup test_python_version_major_minor "Python accepts major.minor"
-run_test_with_setup test_python_version_full "Python accepts full X.Y.Z"
-run_test_with_setup test_python_version_rejects_command_substitution "Python rejects \$(whoami)"
-run_test_with_setup test_python_version_rejects_semicolon_injection "Python rejects semicolon injection"
-run_test_with_setup test_python_version_rejects_pipe_injection "Python rejects pipe injection"
-run_test_with_setup test_python_version_rejects_empty "Python rejects empty"
+run_test test_python_version_major_only "Python accepts major only"
+run_test test_python_version_major_minor "Python accepts major.minor"
+run_test test_python_version_full "Python accepts full X.Y.Z"
+run_test test_python_version_rejects_command_substitution "Python rejects \$(whoami)"
+run_test test_python_version_rejects_semicolon_injection "Python rejects semicolon injection"
+run_test test_python_version_rejects_pipe_injection "Python rejects pipe injection"
+run_test test_python_version_rejects_empty "Python rejects empty"
 
 # validate_rust_version
-run_test_with_setup test_rust_version_stable "Rust accepts 'stable'"
-run_test_with_setup test_rust_version_beta "Rust accepts 'beta'"
-run_test_with_setup test_rust_version_nightly "Rust accepts 'nightly'"
-run_test_with_setup test_rust_version_partial "Rust accepts partial X.Y"
-run_test_with_setup test_rust_version_full "Rust accepts full X.Y.Z"
-run_test_with_setup test_rust_version_rejects_empty "Rust rejects empty"
-run_test_with_setup test_rust_version_rejects_unknown_channel "Rust rejects unknown channel"
+run_test test_rust_version_stable "Rust accepts 'stable'"
+run_test test_rust_version_beta "Rust accepts 'beta'"
+run_test test_rust_version_nightly "Rust accepts 'nightly'"
+run_test test_rust_version_partial "Rust accepts partial X.Y"
+run_test test_rust_version_full "Rust accepts full X.Y.Z"
+run_test test_rust_version_rejects_empty "Rust rejects empty"
+run_test test_rust_version_rejects_unknown_channel "Rust rejects unknown channel"
 
 # validate_node_version
-run_test_with_setup test_node_version_major_only "Node accepts major only"
-run_test_with_setup test_node_version_major_minor "Node accepts major.minor"
-run_test_with_setup test_node_version_full "Node accepts full X.Y.Z"
-run_test_with_setup test_node_version_rejects_alpha "Node rejects alphabetic string"
+run_test test_node_version_major_only "Node accepts major only"
+run_test test_node_version_major_minor "Node accepts major.minor"
+run_test test_node_version_full "Node accepts full X.Y.Z"
+run_test test_node_version_rejects_alpha "Node rejects alphabetic string"
 
 # validate_ruby_version
-run_test_with_setup test_ruby_version_partial "Ruby accepts partial X.Y"
-run_test_with_setup test_ruby_version_full "Ruby accepts full X.Y.Z"
-run_test_with_setup test_ruby_version_rejects_major_only "Ruby rejects major-only"
-run_test_with_setup test_ruby_version_rejects_empty "Ruby rejects empty"
+run_test test_ruby_version_partial "Ruby accepts partial X.Y"
+run_test test_ruby_version_full "Ruby accepts full X.Y.Z"
+run_test test_ruby_version_rejects_major_only "Ruby rejects major-only"
+run_test test_ruby_version_rejects_empty "Ruby rejects empty"
 
 # validate_go_version
-run_test_with_setup test_go_version_partial "Go accepts partial X.Y"
-run_test_with_setup test_go_version_full "Go accepts full X.Y.Z"
-run_test_with_setup test_go_version_rejects_major_only "Go rejects major-only"
+run_test test_go_version_partial "Go accepts partial X.Y"
+run_test test_go_version_full "Go accepts full X.Y.Z"
+run_test test_go_version_rejects_major_only "Go rejects major-only"
 
 # validate_java_version
-run_test_with_setup test_java_version_major_only "Java accepts major only"
-run_test_with_setup test_java_version_full "Java accepts full X.Y.Z"
+run_test test_java_version_major_only "Java accepts major only"
+run_test test_java_version_full "Java accepts full X.Y.Z"
 
 # validate_android_api_level
-run_test_with_setup test_android_api_level_valid "Android API level accepts integer"
-run_test_with_setup test_android_api_level_rejects_alpha "Android API level rejects alphabetic"
-run_test_with_setup test_android_api_level_rejects_empty "Android API level rejects empty"
+run_test test_android_api_level_valid "Android API level accepts integer"
+run_test test_android_api_level_rejects_alpha "Android API level rejects alphabetic"
+run_test test_android_api_level_rejects_empty "Android API level rejects empty"
 
 # validate_android_cmdline_tools_version
-run_test_with_setup test_android_cmdline_tools_valid "Android cmdline tools accepts integer"
-run_test_with_setup test_android_cmdline_tools_rejects_dotted "Android cmdline tools rejects dotted version"
+run_test test_android_cmdline_tools_valid "Android cmdline tools accepts integer"
+run_test test_android_cmdline_tools_rejects_dotted "Android cmdline tools rejects dotted version"
 
 # validate_android_ndk_version
-run_test_with_setup test_android_ndk_valid "Android NDK accepts X.Y.Z"
-run_test_with_setup test_android_ndk_rejects_partial "Android NDK rejects partial"
+run_test test_android_ndk_valid "Android NDK accepts X.Y.Z"
+run_test test_android_ndk_rejects_partial "Android NDK rejects partial"
 
 # Command injection security
-run_test_with_setup test_injection_backticks_python "Security: backtick injection rejected (Python)"
-run_test_with_setup test_injection_backticks_node "Security: backtick injection rejected (Node)"
-run_test_with_setup test_injection_pipe_rust "Security: pipe injection rejected (Rust)"
-run_test_with_setup test_injection_semicolon_ruby "Security: semicolon injection rejected (Ruby)"
-run_test_with_setup test_injection_ampersand_go "Security: ampersand injection rejected (Go)"
-run_test_with_setup test_injection_dollar_paren_android "Security: \$() injection rejected (Android)"
+run_test test_injection_backticks_python "Security: backtick injection rejected (Python)"
+run_test test_injection_backticks_node "Security: backtick injection rejected (Node)"
+run_test test_injection_pipe_rust "Security: pipe injection rejected (Rust)"
+run_test test_injection_semicolon_ruby "Security: semicolon injection rejected (Ruby)"
+run_test test_injection_ampersand_go "Security: ampersand injection rejected (Go)"
+run_test test_injection_dollar_paren_android "Security: \$() injection rejected (Android)"
 
 # Generate test report
 generate_report

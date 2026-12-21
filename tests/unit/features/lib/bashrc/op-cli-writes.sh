@@ -279,12 +279,12 @@ test_cache_planted_directory_refused() {
         "Mutant (cache mv without -T) is caught: the cache is moved into the directory"
 }
 
-run_test_with_setup test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
-run_test_with_setup test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
-run_test_with_setup test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
-run_test_with_setup test_file_ref_write_failures_warn_and_clean_up "FILE_REF mktemp/cat/mv failure warns, caches nothing, leaves no temp (#1917, mutation-checked)"
-run_test_with_setup test_cache_mktemp_failure_warns "Cache mktemp failure warns (#1917, mutation-checked)"
-run_test_with_setup test_cache_planted_symlink_not_followed "Cache write never follows a planted symlink (#1917, mutation-checked)"
-run_test_with_setup test_cache_planted_directory_refused "Cache write refuses a planted directory and warns (#1917, mutation-checked)"
+run_test test_secret_files_0600_from_creation "Cache + FILE_REF files 0600 from creation under umask 022 (#1903, mutation-checked)"
+run_test test_file_ref_planted_symlink_not_followed "FILE_REF write never follows a planted symlink (#1903, mutation-checked)"
+run_test test_file_ref_planted_directory_refused "FILE_REF write refuses a planted directory (#1903, mutation-checked)"
+run_test test_file_ref_write_failures_warn_and_clean_up "FILE_REF mktemp/cat/mv failure warns, caches nothing, leaves no temp (#1917, mutation-checked)"
+run_test test_cache_mktemp_failure_warns "Cache mktemp failure warns (#1917, mutation-checked)"
+run_test test_cache_planted_symlink_not_followed "Cache write never follows a planted symlink (#1917, mutation-checked)"
+run_test test_cache_planted_directory_refused "Cache write refuses a planted directory and warns (#1917, mutation-checked)"
 
 generate_report

@@ -333,16 +333,6 @@ test_cache_directory() {
     assert_file_exists "$cache_dir/downloads/lazygit.tar.gz"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Test: Dynamic checksum fetching is used
 test_checksum_variables_defined() {
     # Check that dev-tools.sh uses dynamic checksum fetching
@@ -467,16 +457,16 @@ test_version_checksum_consistency() {
 }
 
 # Run all tests
-run_test_with_setup test_repository_configuration "Repository configuration for dev tools"
-run_test_with_setup test_binary_tool_installations "Binary tools are installed correctly"
-run_test_with_setup test_tool_versions "Tool versions are properly defined"
-run_test_with_setup test_configuration_files "Configuration files are created"
-run_test_with_setup test_bashrc_integration "Bashrc integration is configured"
-run_test_with_setup test_permissions_ownership "Permissions and ownership are correct"
-run_test_with_setup test_system_tools_list "System tools list is complete"
-run_test_with_setup test_architecture_detection "Architecture detection works"
-run_test_with_setup test_download_urls "Download URLs are correctly constructed"
-run_test_with_setup test_cache_directory "Cache directory is used properly"
+run_test test_repository_configuration "Repository configuration for dev tools"
+run_test test_binary_tool_installations "Binary tools are installed correctly"
+run_test test_tool_versions "Tool versions are properly defined"
+run_test test_configuration_files "Configuration files are created"
+run_test test_bashrc_integration "Bashrc integration is configured"
+run_test test_permissions_ownership "Permissions and ownership are correct"
+run_test test_system_tools_list "System tools list is complete"
+run_test test_architecture_detection "Architecture detection works"
+run_test test_download_urls "Download URLs are correctly constructed"
+run_test test_cache_directory "Cache directory is used properly"
 run_test test_checksum_variables_defined "Checksum variables are defined"
 run_test test_checksum_format_validation "Checksum formats are valid"
 run_test test_download_verification_usage "Download verification functions are used"

@@ -190,16 +190,6 @@ test_path_configuration() {
     assert_equals "/var/log/container-build" "$BUILD_LOG_DIR" "BUILD_LOG_DIR has correct default"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Test: map_arch returns amd64 value when dpkg reports amd64
 test_map_arch_amd64() {
     # Mock dpkg to return amd64
@@ -289,17 +279,17 @@ test_map_arch_or_skip_supported() {
 }
 
 # Run all tests
-run_test_with_setup test_environment_variables "Environment variables are exported"
-run_test_with_setup test_default_values "Default values are applied correctly"
-run_test_with_setup test_logging_functions_available "Logging functions are available"
-run_test_with_setup test_write_bashrc_content "write_bashrc_content function works"
-run_test_with_setup test_error_handling "Error handling is properly configured"
-run_test_with_setup test_path_configuration "Paths are properly configured"
-run_test_with_setup test_map_arch_amd64 "map_arch returns correct value for amd64"
-run_test_with_setup test_map_arch_arm64 "map_arch returns correct value for arm64"
-run_test_with_setup test_map_arch_unsupported "map_arch fails on unsupported architecture"
-run_test_with_setup test_map_arch_or_skip_unsupported "map_arch_or_skip returns empty for unsupported arch"
-run_test_with_setup test_map_arch_or_skip_supported "map_arch_or_skip returns correct value for supported arch"
+run_test test_environment_variables "Environment variables are exported"
+run_test test_default_values "Default values are applied correctly"
+run_test test_logging_functions_available "Logging functions are available"
+run_test test_write_bashrc_content "write_bashrc_content function works"
+run_test test_error_handling "Error handling is properly configured"
+run_test test_path_configuration "Paths are properly configured"
+run_test test_map_arch_amd64 "map_arch returns correct value for amd64"
+run_test test_map_arch_arm64 "map_arch returns correct value for arm64"
+run_test test_map_arch_unsupported "map_arch fails on unsupported architecture"
+run_test test_map_arch_or_skip_unsupported "map_arch_or_skip returns empty for unsupported arch"
+run_test test_map_arch_or_skip_supported "map_arch_or_skip returns correct value for supported arch"
 
 # Generate test report
 generate_report

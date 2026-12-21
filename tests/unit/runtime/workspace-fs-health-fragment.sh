@@ -25,7 +25,7 @@ init_test_framework
 test_suite "Workspace Filesystem Health Fragment Loading Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, setup/teardown, run_fs_health,
-# run_fs_health_stderr, get_ignorecase, run_test_with_setup.
+# run_fs_health_stderr, get_ignorecase.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 FS_HEALTH_LIB_DIR="$(dirname "$FS_HEALTH_SCRIPT")/lib"
@@ -392,20 +392,20 @@ test_env_cannot_choose_fragment_path_when_fragment_missing() {
 }
 
 # Run tests
-run_test_with_setup test_fragment_exists_and_parses "Fragment exists and parses"
-run_test_with_setup test_moved_functions_not_defined_in_main_script "Repo-tree functions live only in the fragment"
-run_test_with_setup test_worktree_functions_live_in_worktrees_fragment "Linked-worktree repair lives only in its fragment"
-run_test_with_setup test_discovery_functions_live_in_discovery_fragment "Repo discovery lives only in its fragment"
-run_test_with_setup test_every_function_defined_in_exactly_one_file "Every function is defined in exactly one file"
-run_test_with_setup test_beside_candidate_only_when_script_dir_resolves "Beside-script candidate only when the script dir resolves"
-run_test_with_setup test_missing_fragment_reports_and_exits_zero "Missing fragment reports and exits 0"
-run_test_with_setup test_incomplete_beside_lib_without_installed_reports_all "Incomplete lib/ with no installed copy reports all and exits 0"
-run_test_with_setup test_installed_fallback_location_loads_fragment "Installed fallback location loads the fragment"
-run_test_with_setup test_partial_location_reports_only_what_is_missing "Partial fragment set reports what is missing and exits 0"
-run_test_with_setup test_one_location_supplies_every_fragment "One location supplies every fragment"
-run_test_with_setup test_complete_lib_beside_script_wins "Complete lib/ beside the script wins over the installed location"
-run_test_with_setup test_env_cannot_choose_fragment_path "Env var cannot choose the fragment path"
-run_test_with_setup test_env_cannot_choose_fragment_path_when_fragment_missing "Env var is not a fallback when the fragment is missing"
+run_test test_fragment_exists_and_parses "Fragment exists and parses"
+run_test test_moved_functions_not_defined_in_main_script "Repo-tree functions live only in the fragment"
+run_test test_worktree_functions_live_in_worktrees_fragment "Linked-worktree repair lives only in its fragment"
+run_test test_discovery_functions_live_in_discovery_fragment "Repo discovery lives only in its fragment"
+run_test test_every_function_defined_in_exactly_one_file "Every function is defined in exactly one file"
+run_test test_beside_candidate_only_when_script_dir_resolves "Beside-script candidate only when the script dir resolves"
+run_test test_missing_fragment_reports_and_exits_zero "Missing fragment reports and exits 0"
+run_test test_incomplete_beside_lib_without_installed_reports_all "Incomplete lib/ with no installed copy reports all and exits 0"
+run_test test_installed_fallback_location_loads_fragment "Installed fallback location loads the fragment"
+run_test test_partial_location_reports_only_what_is_missing "Partial fragment set reports what is missing and exits 0"
+run_test test_one_location_supplies_every_fragment "One location supplies every fragment"
+run_test test_complete_lib_beside_script_wins "Complete lib/ beside the script wins over the installed location"
+run_test test_env_cannot_choose_fragment_path "Env var cannot choose the fragment path"
+run_test test_env_cannot_choose_fragment_path_when_fragment_missing "Env var is not a fallback when the fragment is missing"
 
 # Generate test report
 generate_report

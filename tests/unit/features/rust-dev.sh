@@ -456,30 +456,20 @@ STUB
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_rust_dev_tools "Rust dev tools installation"
-run_test_with_setup test_rust_analyzer "Rust analyzer"
-run_test_with_setup test_clippy_config "Clippy configuration"
-run_test_with_setup test_bacon_config "Bacon configuration"
-run_test_with_setup test_rustfmt_config "rustfmt configuration"
-run_test_with_setup test_cargo_extensions "Cargo extensions"
-run_test_with_setup test_cross_compilation "Cross-compilation support"
-run_test_with_setup test_rust_dev_aliases "Rust dev aliases"
-run_test_with_setup test_wasm_support "Wasm support"
-run_test_with_setup test_rust_dev_verification "Rust dev verification"
-run_test_with_setup test_cargo_sweep_aliases "cargo-sweep aliases"
-run_test_with_setup test_cargo_sweep_cron_job "cargo-sweep cron job"
-run_test_with_setup test_cargo_sweep_discovery_root "cargo-sweep discovery root (siblings)"
+run_test test_rust_dev_tools "Rust dev tools installation"
+run_test test_rust_analyzer "Rust analyzer"
+run_test test_clippy_config "Clippy configuration"
+run_test test_bacon_config "Bacon configuration"
+run_test test_rustfmt_config "rustfmt configuration"
+run_test test_cargo_extensions "Cargo extensions"
+run_test test_cross_compilation "Cross-compilation support"
+run_test test_rust_dev_aliases "Rust dev aliases"
+run_test test_wasm_support "Wasm support"
+run_test test_rust_dev_verification "Rust dev verification"
+run_test test_cargo_sweep_aliases "cargo-sweep aliases"
+run_test test_cargo_sweep_cron_job "cargo-sweep cron job"
+run_test test_cargo_sweep_discovery_root "cargo-sweep discovery root (siblings)"
 
 # Generate test report
 generate_report

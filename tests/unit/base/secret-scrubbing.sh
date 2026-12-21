@@ -30,15 +30,6 @@ teardown() {
     unset DISABLE_SECRET_SCRUBBING 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -432,55 +423,55 @@ run_test test_scrub_url_defined "scrub_url function is defined"
 run_test test_functions_exported "Functions are exported"
 
 # Auth header tests
-run_test_with_setup test_bearer_token_scrub "Bearer token is scrubbed"
-run_test_with_setup test_token_auth_scrub "Token auth header is scrubbed"
-run_test_with_setup test_basic_auth_scrub "Basic auth header is scrubbed"
+run_test test_bearer_token_scrub "Bearer token is scrubbed"
+run_test test_token_auth_scrub "Token auth header is scrubbed"
+run_test test_basic_auth_scrub "Basic auth header is scrubbed"
 
 # GitHub token tests
-run_test_with_setup test_ghp_token_scrub "ghp_ token is scrubbed"
-run_test_with_setup test_github_pat_token_scrub "github_pat_ token is scrubbed"
-run_test_with_setup test_gho_token_scrub "gho_ token is scrubbed"
-run_test_with_setup test_ghu_token_scrub "ghu_ token is scrubbed"
-run_test_with_setup test_ghs_token_scrub "ghs_ token is scrubbed"
-run_test_with_setup test_ghr_token_scrub "ghr_ token is scrubbed"
-run_test_with_setup test_ops_token_scrub "ops_ token is scrubbed"
-run_test_with_setup test_glpat_token_scrub "glpat- token is scrubbed"
-run_test_with_setup test_glpat_short_no_match "Short glpat- string passes through"
+run_test test_ghp_token_scrub "ghp_ token is scrubbed"
+run_test test_github_pat_token_scrub "github_pat_ token is scrubbed"
+run_test test_gho_token_scrub "gho_ token is scrubbed"
+run_test test_ghu_token_scrub "ghu_ token is scrubbed"
+run_test test_ghs_token_scrub "ghs_ token is scrubbed"
+run_test test_ghr_token_scrub "ghr_ token is scrubbed"
+run_test test_ops_token_scrub "ops_ token is scrubbed"
+run_test test_glpat_token_scrub "glpat- token is scrubbed"
+run_test test_glpat_short_no_match "Short glpat- string passes through"
 
 # API key tests
-run_test_with_setup test_sk_api_key_scrub "sk- API key is scrubbed"
-run_test_with_setup test_pk_api_key_scrub "pk- API key is scrubbed"
+run_test test_sk_api_key_scrub "sk- API key is scrubbed"
+run_test test_pk_api_key_scrub "pk- API key is scrubbed"
 
 # Key=value pair tests
-run_test_with_setup test_password_pair_scrub "password= pair is scrubbed"
-run_test_with_setup test_secret_pair_scrub "secret= pair is scrubbed"
-run_test_with_setup test_api_key_pair_scrub "api_key= pair is scrubbed"
-run_test_with_setup test_uppercase_password_pair_scrub "PASSWORD= pair is scrubbed"
+run_test test_password_pair_scrub "password= pair is scrubbed"
+run_test test_secret_pair_scrub "secret= pair is scrubbed"
+run_test test_api_key_pair_scrub "api_key= pair is scrubbed"
+run_test test_uppercase_password_pair_scrub "PASSWORD= pair is scrubbed"
 
 # URL credential tests
-run_test_with_setup test_url_credentials_scrub "HTTPS URL credentials are scrubbed"
-run_test_with_setup test_http_url_credentials_scrub "HTTP URL credentials are scrubbed"
-run_test_with_setup test_scrub_url_function "scrub_url function works"
+run_test test_url_credentials_scrub "HTTPS URL credentials are scrubbed"
+run_test test_http_url_credentials_scrub "HTTP URL credentials are scrubbed"
+run_test test_scrub_url_function "scrub_url function works"
 
 # Env var assignment tests
-run_test_with_setup test_github_token_env_scrub "GITHUB_TOKEN= assignment is scrubbed"
-run_test_with_setup test_aws_secret_env_scrub "AWS_SECRET_ACCESS_KEY= assignment is scrubbed"
-run_test_with_setup test_anthropic_api_key_env_scrub "ANTHROPIC_API_KEY= assignment is scrubbed"
-run_test_with_setup test_openai_api_key_env_scrub "OPENAI_API_KEY= assignment is scrubbed"
-run_test_with_setup test_op_service_account_token_scrub "OP_SERVICE_ACCOUNT_TOKEN= assignment is scrubbed"
+run_test test_github_token_env_scrub "GITHUB_TOKEN= assignment is scrubbed"
+run_test test_aws_secret_env_scrub "AWS_SECRET_ACCESS_KEY= assignment is scrubbed"
+run_test test_anthropic_api_key_env_scrub "ANTHROPIC_API_KEY= assignment is scrubbed"
+run_test test_openai_api_key_env_scrub "OPENAI_API_KEY= assignment is scrubbed"
+run_test test_op_service_account_token_scrub "OP_SERVICE_ACCOUNT_TOKEN= assignment is scrubbed"
 
 # Edge case tests
-run_test_with_setup test_no_secrets_passthrough "Text without secrets passes through unchanged"
-run_test_with_setup test_empty_string "Empty string returns empty"
-run_test_with_setup test_stdin_mode "Stdin mode scrubs secrets"
-run_test_with_setup test_multiline_stdin "Multiline stdin scrubs secrets"
-run_test_with_setup test_multiple_secrets_one_line "Multiple secrets on one line are scrubbed"
-run_test_with_setup test_partial_match_safety_tokenizer "Word tokenizer is not false-positive scrubbed"
-run_test_with_setup test_partial_match_safety_skeleton "Word skeleton is not false-positive scrubbed"
+run_test test_no_secrets_passthrough "Text without secrets passes through unchanged"
+run_test test_empty_string "Empty string returns empty"
+run_test test_stdin_mode "Stdin mode scrubs secrets"
+run_test test_multiline_stdin "Multiline stdin scrubs secrets"
+run_test test_multiple_secrets_one_line "Multiple secrets on one line are scrubbed"
+run_test test_partial_match_safety_tokenizer "Word tokenizer is not false-positive scrubbed"
+run_test test_partial_match_safety_skeleton "Word skeleton is not false-positive scrubbed"
 
 # Opt-out tests
-run_test_with_setup test_disable_scrubbing "DISABLE_SECRET_SCRUBBING bypasses scrubbing"
-run_test_with_setup test_disable_scrubbing_url "DISABLE_SECRET_SCRUBBING bypasses URL scrubbing"
+run_test test_disable_scrubbing "DISABLE_SECRET_SCRUBBING bypasses scrubbing"
+run_test test_disable_scrubbing_url "DISABLE_SECRET_SCRUBBING bypasses URL scrubbing"
 
 # Generate test report
 generate_report

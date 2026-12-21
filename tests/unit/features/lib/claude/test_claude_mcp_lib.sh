@@ -42,12 +42,6 @@ teardown() {
     command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # Run a snippet with the lib sourced, HOME on scratch, and a clean env.
 # Extra NAME=VALUE pairs before `--` are passed through; the rest is the snippet.
 _in_lib() {
@@ -430,28 +424,28 @@ test_install_default_codegraph_gated_on_binary() {
     assert_not_equals "" "$(_adds)" "Mutant (no binary gate) is caught"
 }
 
-run_test_with_setup test_auth_header_writes_reference_not_token "Auth header writes the env-var reference, never the token"
-run_test_with_setup test_auth_header_keeps_existing "Auth header leaves an explicit Authorization alone"
-run_test_with_setup test_inject_headers_parses_pipe_list "Header injection parses pipe-delimited pairs"
-run_test_with_setup test_inject_headers_empty_is_noop "Empty header string is a no-op"
-run_test_with_setup test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
-run_test_with_setup test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
+run_test test_auth_header_writes_reference_not_token "Auth header writes the env-var reference, never the token"
+run_test test_auth_header_keeps_existing "Auth header leaves an explicit Authorization alone"
+run_test test_inject_headers_parses_pipe_list "Header injection parses pipe-delimited pairs"
+run_test test_inject_headers_empty_is_noop "Empty header string is a no-op"
+run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
+run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
 
-run_test_with_setup test_list_registry_short_name "configure_mcp_list: registry short name"
-run_test_with_setup test_list_npx_passthrough "configure_mcp_list: unknown package passes through via npx"
-run_test_with_setup test_list_invalid_package_rejected "configure_mcp_list: invalid package name rejected"
-run_test_with_setup test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP entry, headers and auto-auth"
-run_test_with_setup test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
-run_test_with_setup test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
-run_test_with_setup test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
-run_test_with_setup test_list_json_objects "configure_mcp_list: JSON array objects and strings"
-run_test_with_setup test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
-run_test_with_setup test_list_http_auto_auth_opt_out "configure_mcp_list: CLAUDE_MCP_AUTO_AUTH=false suppresses auto-auth"
-run_test_with_setup test_json_object_auto_auth "configure_mcp_from_json_object: auto-auth on HTTP objects"
-run_test_with_setup test_json_object_auto_auth_suppressed "configure_mcp_from_json_object: explicit auth and opt-out suppress auto-auth"
-run_test_with_setup test_install_default_reports_success "_install_default_mcp: reports add success"
-run_test_with_setup test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
-run_test_with_setup test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
-run_test_with_setup test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
+run_test test_list_registry_short_name "configure_mcp_list: registry short name"
+run_test test_list_npx_passthrough "configure_mcp_list: unknown package passes through via npx"
+run_test test_list_invalid_package_rejected "configure_mcp_list: invalid package name rejected"
+run_test test_list_http_entry_headers_and_auto_auth "configure_mcp_list: HTTP entry, headers and auto-auth"
+run_test test_list_http_explicit_auth_skips_auto_auth "configure_mcp_list: explicit Authorization skips auto-auth"
+run_test test_list_http_invalid_name_rejected "configure_mcp_list: invalid HTTP name rejected"
+run_test test_list_http_remote_plain_http_rejected "configure_mcp_list: non-localhost http:// rejected"
+run_test test_list_json_objects "configure_mcp_list: JSON array objects and strings"
+run_test test_json_object_rejects_remote_http "configure_mcp_from_json_object: non-localhost http:// rejected"
+run_test test_list_http_auto_auth_opt_out "configure_mcp_list: CLAUDE_MCP_AUTO_AUTH=false suppresses auto-auth"
+run_test test_json_object_auto_auth "configure_mcp_from_json_object: auto-auth on HTTP objects"
+run_test test_json_object_auto_auth_suppressed "configure_mcp_from_json_object: explicit auth and opt-out suppress auto-auth"
+run_test test_install_default_reports_success "_install_default_mcp: reports add success"
+run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
+run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
+run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
 
 generate_report

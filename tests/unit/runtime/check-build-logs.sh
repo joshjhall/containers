@@ -298,29 +298,19 @@ test_build_failure_banner_absent() {
     assert_not_contains "$output" "=== Build Failure ===" "No banner without build-failure.log"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_log_directory_structure "Log directory structure is correct"
-run_test_with_setup test_build_log_creation "Build logs are created properly"
-run_test_with_setup test_master_summary_log "Master summary log is formatted correctly"
-run_test_with_setup test_log_file_permissions "Log files have correct permissions"
-run_test_with_setup test_log_search "Log search functionality works"
-run_test_with_setup test_log_listing "Log listing works correctly"
-run_test_with_setup test_log_timestamps "Log timestamps are formatted correctly"
-run_test_with_setup test_error_detection "Error detection in logs works"
-run_test_with_setup test_log_rotation "Log rotation is handled properly"
-run_test_with_setup test_script_usage "Script usage information is complete"
-run_test_with_setup test_build_failure_banner_shown "Build-failure banner shown when log present"
-run_test_with_setup test_build_failure_banner_absent "No build-failure banner when log absent"
+run_test test_log_directory_structure "Log directory structure is correct"
+run_test test_build_log_creation "Build logs are created properly"
+run_test test_master_summary_log "Master summary log is formatted correctly"
+run_test test_log_file_permissions "Log files have correct permissions"
+run_test test_log_search "Log search functionality works"
+run_test test_log_listing "Log listing works correctly"
+run_test test_log_timestamps "Log timestamps are formatted correctly"
+run_test test_error_detection "Error detection in logs works"
+run_test test_log_rotation "Log rotation is handled properly"
+run_test test_script_usage "Script usage information is complete"
+run_test test_build_failure_banner_shown "Build-failure banner shown when log present"
+run_test test_build_failure_banner_absent "No build-failure banner when log absent"
 
 # Generate test report
 generate_report

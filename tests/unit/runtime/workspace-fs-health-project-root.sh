@@ -18,7 +18,7 @@ init_test_framework
 test_suite "Workspace FS Health PROJECT_ROOT Validation Tests"
 
 # Shared fixtures: FS_HEALTH_SCRIPT, FS_HEALTH_ENV_FILE, setup/teardown,
-# get_ignorecase_at, stale_stat_stub, run_fs_health_stderr, run_test_with_setup.
+# get_ignorecase_at, stale_stat_stub, run_fs_health_stderr.
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/workspace-fs-health.sh"
 
 # ============================================================================
@@ -95,11 +95,11 @@ test_project_root_relative_repairs_worktree() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
-run_test_with_setup test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
-run_test_with_setup test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
-run_test_with_setup test_project_root_relative_still_scanned "Relative PROJECT_ROOT still scanned"
-run_test_with_setup test_project_root_relative_repairs_worktree "Relative PROJECT_ROOT still repairs its linked worktrees"
+run_test test_project_root_slash_is_refused "PROJECT_ROOT=/ is refused"
+run_test test_project_root_system_dir_is_refused "PROJECT_ROOT system directory is refused"
+run_test test_project_root_refusal_clears_snapshot "PROJECT_ROOT refusal clears the snapshot"
+run_test test_project_root_relative_still_scanned "Relative PROJECT_ROOT still scanned"
+run_test test_project_root_relative_repairs_worktree "Relative PROJECT_ROOT still repairs its linked worktrees"
 
 # Generate test report
 generate_report

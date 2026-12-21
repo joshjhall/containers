@@ -322,32 +322,22 @@ test_check_build_logs_function() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_log_feature_start "log_feature_start creates log files"
-run_test_with_setup test_feature_name_sanitization "Feature names are sanitized for filenames"
-run_test_with_setup test_log_command "log_command logs command execution"
-run_test_with_setup test_log_command_failure "log_command handles command failures"
-run_test_with_setup test_log_message "log_message logs messages"
-run_test_with_setup test_log_error "log_error logs errors correctly"
-run_test_with_setup test_log_warning "log_warning logs warnings correctly"
-run_test_with_setup test_master_summary "Master summary file is maintained"
-run_test_with_setup test_duration_calculation "Duration is calculated and logged"
-run_test_with_setup test_log_directory_structure "Log directory structure is correct"
-run_test_with_setup test_github_group_emitted_under_ci "GitHub Actions log group emitted under CI"
-run_test_with_setup test_github_group_emitted_without_version "GitHub Actions log group without version"
-run_test_with_setup test_no_github_group_outside_ci "No GitHub Actions log group outside CI"
-run_test_with_setup test_log_command_records_last_command "log_command records last command for failure annotation"
-run_test_with_setup test_check_build_logs_function "Build logs check function reference"
+run_test test_log_feature_start "log_feature_start creates log files"
+run_test test_feature_name_sanitization "Feature names are sanitized for filenames"
+run_test test_log_command "log_command logs command execution"
+run_test test_log_command_failure "log_command handles command failures"
+run_test test_log_message "log_message logs messages"
+run_test test_log_error "log_error logs errors correctly"
+run_test test_log_warning "log_warning logs warnings correctly"
+run_test test_master_summary "Master summary file is maintained"
+run_test test_duration_calculation "Duration is calculated and logged"
+run_test test_log_directory_structure "Log directory structure is correct"
+run_test test_github_group_emitted_under_ci "GitHub Actions log group emitted under CI"
+run_test test_github_group_emitted_without_version "GitHub Actions log group without version"
+run_test test_no_github_group_outside_ci "No GitHub Actions log group outside CI"
+run_test test_log_command_records_last_command "log_command records last command for failure annotation"
+run_test test_check_build_logs_function "Build logs check function reference"
 
 # Generate test report
 generate_report

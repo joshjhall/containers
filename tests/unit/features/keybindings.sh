@@ -451,16 +451,6 @@ test_dockerfile_integration() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
 run_test test_keybindings_script_exists "keybindings.sh script exists"
 run_test test_keybindings_script_format "keybindings.sh has proper format"
@@ -473,11 +463,11 @@ run_test test_history_search_bindings "History search bindings present"
 run_test test_dockerfile_integration "Dockerfile integration correct"
 
 # Tests with setup/teardown
-run_test_with_setup test_inputrc_creation "Inputrc file creation"
-run_test_with_setup test_iterm_keybindings "iTerm profile keybindings"
-run_test_with_setup test_bashrc_script_creation "Bashrc.d script creation"
-run_test_with_setup test_user_inputrc_template "User inputrc template creation"
-run_test_with_setup test_verification_script "Verification script creation"
+run_test test_inputrc_creation "Inputrc file creation"
+run_test test_iterm_keybindings "iTerm profile keybindings"
+run_test test_bashrc_script_creation "Bashrc.d script creation"
+run_test test_user_inputrc_template "User inputrc template creation"
+run_test test_verification_script "Verification script creation"
 
 # Generate test report
 generate_report

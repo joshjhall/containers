@@ -304,27 +304,17 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_psql_binaries "PostgreSQL client binaries"
-run_test_with_setup test_psql_config "psql configuration"
-run_test_with_setup test_pg_service "PostgreSQL service file"
-run_test_with_setup test_postgres_environment "PostgreSQL environment variables"
-run_test_with_setup test_postgres_aliases "PostgreSQL aliases"
-run_test_with_setup test_psql_history "psql history file"
-run_test_with_setup test_connection_scripts "Connection helper scripts"
-run_test_with_setup test_backup_directory "Backup directory setup"
-run_test_with_setup test_ssl_certificates "SSL certificates directory"
-run_test_with_setup test_postgres_verification "PostgreSQL verification script"
+run_test test_psql_binaries "PostgreSQL client binaries"
+run_test test_psql_config "psql configuration"
+run_test test_pg_service "PostgreSQL service file"
+run_test test_postgres_environment "PostgreSQL environment variables"
+run_test test_postgres_aliases "PostgreSQL aliases"
+run_test test_psql_history "psql history file"
+run_test test_connection_scripts "Connection helper scripts"
+run_test test_backup_directory "Backup directory setup"
+run_test test_ssl_certificates "SSL certificates directory"
+run_test test_postgres_verification "PostgreSQL verification script"
 
 # Generate test report
 generate_report

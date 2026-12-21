@@ -253,16 +253,6 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Checksum Verification Tests
 # ============================================================================
@@ -340,16 +330,16 @@ test_docker_lazydocker_checksum() {
 }
 
 # Run all tests
-run_test_with_setup test_docker_repository_setup "Docker repository setup configuration"
-run_test_with_setup test_docker_group_creation "Docker group creation logic"
-run_test_with_setup test_user_docker_group "User added to docker group"
-run_test_with_setup test_docker_socket_permissions_build "Docker socket permissions at build"
-run_test_with_setup test_docker_bashrc_setup "Docker bashrc configuration"
-run_test_with_setup test_docker_startup_scripts "Docker startup scripts created"
-run_test_with_setup test_docker_cli_tools "Docker CLI tools configuration"
-run_test_with_setup test_lazydocker_installation "Lazydocker installation paths"
-run_test_with_setup test_dive_installation "Dive installation paths"
-run_test_with_setup test_docker_verification_script "Docker verification script"
+run_test test_docker_repository_setup "Docker repository setup configuration"
+run_test test_docker_group_creation "Docker group creation logic"
+run_test test_user_docker_group "User added to docker group"
+run_test test_docker_socket_permissions_build "Docker socket permissions at build"
+run_test test_docker_bashrc_setup "Docker bashrc configuration"
+run_test test_docker_startup_scripts "Docker startup scripts created"
+run_test test_docker_cli_tools "Docker CLI tools configuration"
+run_test test_lazydocker_installation "Lazydocker installation paths"
+run_test test_dive_installation "Dive installation paths"
+run_test test_docker_verification_script "Docker verification script"
 
 # Run checksum verification tests
 run_test test_docker_dive_checksum "docker.sh verifies dive checksum"

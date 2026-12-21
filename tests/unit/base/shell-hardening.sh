@@ -44,14 +44,6 @@ teardown() {
     unset TEST_TEMP_DIR PATCHED_SCRIPT 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Helper: inline restrict_shells logic bound to TEST_TEMP_DIR
 #
@@ -349,29 +341,29 @@ run_test test_defines_verify_hardening \
     "Defines verify_hardening function"
 
 # restrict_shells() behavioral
-run_test_with_setup test_restrict_shells_rewrites_to_bash_only \
+run_test test_restrict_shells_rewrites_to_bash_only \
     "restrict_shells rewrites /etc/shells to bash paths only"
-run_test_with_setup test_restrict_shells_cleans_up_backup_on_success \
+run_test test_restrict_shells_cleans_up_backup_on_success \
     "restrict_shells cleans up backup on success"
-run_test_with_setup test_restrict_shells_noop_when_disabled \
+run_test test_restrict_shells_noop_when_disabled \
     "restrict_shells is a no-op when RESTRICT_SHELLS=false"
-run_test_with_setup test_restrict_shells_restores_backup_when_bash_missing \
+run_test test_restrict_shells_restores_backup_when_bash_missing \
     "restrict_shells restores backup and returns 1 when bash is missing"
 
 # harden_service_users() behavioral
-run_test_with_setup test_harden_service_users_noop_when_not_production \
+run_test test_harden_service_users_noop_when_not_production \
     "harden_service_users is a no-op when PRODUCTION_MODE=false"
-run_test_with_setup test_harden_service_users_returns_0_when_no_service_users_exist \
+run_test test_harden_service_users_returns_0_when_no_service_users_exist \
     "harden_service_users returns 0 in production mode when no service users exist"
 
 # verify_hardening() behavioral
-run_test_with_setup test_verify_hardening_always_returns_0 \
+run_test test_verify_hardening_always_returns_0 \
     "verify_hardening always returns 0"
 
 # print_summary() behavioral
-run_test_with_setup test_print_summary_contains_restrict_shells \
+run_test test_print_summary_contains_restrict_shells \
     "print_summary output contains RESTRICT_SHELLS value"
-run_test_with_setup test_print_summary_contains_production_mode \
+run_test test_print_summary_contains_production_mode \
     "print_summary output contains PRODUCTION_MODE value"
 
 # Generate report

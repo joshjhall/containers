@@ -92,22 +92,16 @@ test_validation() {
     [ -x "$validate_script" ] && assert_true true "Validation script ready" || assert_true false "Validation script not ready"
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
-run_test_with_setup test_script_exists "Script exists test"
-run_test_with_setup test_output_format "Output format test"
-run_test_with_setup test_error_handling "Error handling test"
-run_test_with_setup test_permissions "Permissions test"
-run_test_with_setup test_directory_structure "Directory structure test"
-run_test_with_setup test_environment_variables "Environment variables test"
-run_test_with_setup test_command_execution "Command execution test"
-run_test_with_setup test_logging "Logging test"
-run_test_with_setup test_configuration "Configuration test"
-run_test_with_setup test_validation "Validation test"
+run_test test_script_exists "Script exists test"
+run_test test_output_format "Output format test"
+run_test test_error_handling "Error handling test"
+run_test test_permissions "Permissions test"
+run_test test_directory_structure "Directory structure test"
+run_test test_environment_variables "Environment variables test"
+run_test test_command_execution "Command execution test"
+run_test test_logging "Logging test"
+run_test test_configuration "Configuration test"
+run_test test_validation "Validation test"
 
 # ============================================================================
 # Batch 6: Static Analysis Tests for check-installed-versions.sh
@@ -370,17 +364,17 @@ test_civ_latest_rate_limited_kept() {
         "a rate-limited lookup stays rate-limited"
 }
 
-run_test_with_setup test_civ_summary_completes "Summary completes and exits 0 with counters starting at 0"
-run_test_with_setup test_civ_summary_every_counter_branch "Summary survives every counter branch from 0 under set -e"
-run_test_with_setup test_civ_fd_reports_fdfind_version "fd version parsed from fdfind output"
-run_test_with_setup test_civ_fd_reports_upstream_version "fd version parsed from upstream fd output"
-run_test_with_setup test_civ_glab_reports_version "glab version parsed from old and new output formats"
-run_test_with_setup test_civ_runs_through_symlink "Script runs through a PATH symlink"
-run_test_with_setup test_civ_symlink_loads_sibling_env "Symlinked script loads the .env next to its real location"
-run_test_with_setup test_civ_json_completes "--json output completes and exits 0"
-run_test_with_setup test_civ_latest_without_v_passes_through "Latest tag without a v prefix passes through"
-run_test_with_setup test_civ_latest_missing_tag_is_unknown "Missing latest tag stays unknown"
-run_test_with_setup test_civ_latest_rate_limited_kept "Rate-limited latest lookup stays rate-limited"
+run_test test_civ_summary_completes "Summary completes and exits 0 with counters starting at 0"
+run_test test_civ_summary_every_counter_branch "Summary survives every counter branch from 0 under set -e"
+run_test test_civ_fd_reports_fdfind_version "fd version parsed from fdfind output"
+run_test test_civ_fd_reports_upstream_version "fd version parsed from upstream fd output"
+run_test test_civ_glab_reports_version "glab version parsed from old and new output formats"
+run_test test_civ_runs_through_symlink "Script runs through a PATH symlink"
+run_test test_civ_symlink_loads_sibling_env "Symlinked script loads the .env next to its real location"
+run_test test_civ_json_completes "--json output completes and exits 0"
+run_test test_civ_latest_without_v_passes_through "Latest tag without a v prefix passes through"
+run_test test_civ_latest_missing_tag_is_unknown "Missing latest tag stays unknown"
+run_test test_civ_latest_rate_limited_kept "Rate-limited latest lookup stays rate-limited"
 
 run_test test_civ_print_section_results_func "Defines _print_section_results helper"
 run_test test_civ_strict_mode "check-installed-versions.sh uses set -euo pipefail"

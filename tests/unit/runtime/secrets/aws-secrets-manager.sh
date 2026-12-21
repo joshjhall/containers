@@ -34,14 +34,6 @@ teardown() {
         TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source file loaded
 _run_aws_subshell() {
     bash -c "
@@ -336,39 +328,39 @@ test_uses_null_delimited_jq_output() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_load_secrets_from_aws "Defines load_secrets_from_aws function"
-run_test_with_setup test_defines_health_check "Defines health check function"
-run_test_with_setup test_defines_rotation_check "Defines rotation check function"
-run_test_with_setup test_exit_codes_documented "Exit codes documented"
-run_test_with_setup test_region_fallback_pattern "Region fallback to us-east-1"
-run_test_with_setup test_auth_error_detection "Auth error detection patterns"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_load_secrets_from_aws "Defines load_secrets_from_aws function"
+run_test test_defines_health_check "Defines health check function"
+run_test test_defines_rotation_check "Defines rotation check function"
+run_test test_exit_codes_documented "Exit codes documented"
+run_test test_region_fallback_pattern "Region fallback to us-east-1"
+run_test test_auth_error_detection "Auth error detection patterns"
 
 # Functional - main function
-run_test_with_setup test_disabled_when_not_enabled "Disabled when AWS_SECRETS_ENABLED=false"
-run_test_with_setup test_disabled_by_default "Disabled by default"
-run_test_with_setup test_returns_error_when_secret_name_missing "Error when secret name missing"
-run_test_with_setup test_returns_error_when_aws_cli_missing "Error when aws CLI missing"
-run_test_with_setup test_returns_error_when_jq_missing "Error when jq missing"
-run_test_with_setup test_region_resolution_from_env "Region from env var"
+run_test test_disabled_when_not_enabled "Disabled when AWS_SECRETS_ENABLED=false"
+run_test test_disabled_by_default "Disabled by default"
+run_test test_returns_error_when_secret_name_missing "Error when secret name missing"
+run_test test_returns_error_when_aws_cli_missing "Error when aws CLI missing"
+run_test test_returns_error_when_jq_missing "Error when jq missing"
+run_test test_region_resolution_from_env "Region from env var"
 
 # Health check
-run_test_with_setup test_health_check_when_disabled "Health check passes when disabled"
-run_test_with_setup test_health_check_returns_error_when_name_missing "Health check fails when name missing"
-run_test_with_setup test_health_check_returns_error_when_cli_missing "Health check fails when CLI missing"
-run_test_with_setup test_health_check_with_mock_sts "Health check passes with valid STS"
-run_test_with_setup test_health_check_with_failed_sts "Health check fails with failed STS"
+run_test test_health_check_when_disabled "Health check passes when disabled"
+run_test test_health_check_returns_error_when_name_missing "Health check fails when name missing"
+run_test test_health_check_returns_error_when_cli_missing "Health check fails when CLI missing"
+run_test test_health_check_with_mock_sts "Health check passes with valid STS"
+run_test test_health_check_with_failed_sts "Health check fails with failed STS"
 
 # Rotation check
-run_test_with_setup test_rotation_check_when_disabled "Rotation check passes when disabled"
-run_test_with_setup test_rotation_check_when_name_missing "Rotation check fails when name missing"
+run_test test_rotation_check_when_disabled "Rotation check passes when disabled"
+run_test test_rotation_check_when_name_missing "Rotation check fails when name missing"
 
 # Secret parsing patterns
-run_test_with_setup test_json_secret_parsing_pattern "JSON secret parsing pattern"
-run_test_with_setup test_binary_secret_pattern "Binary secret handling"
-run_test_with_setup test_plain_text_fallback "Plain text secret fallback"
-run_test_with_setup test_uses_normalize_env_var_name "Uses normalize_env_var_name for key validation"
-run_test_with_setup test_uses_null_delimited_jq_output "Uses null-delimited jq output"
+run_test test_json_secret_parsing_pattern "JSON secret parsing pattern"
+run_test test_binary_secret_pattern "Binary secret handling"
+run_test test_plain_text_fallback "Plain text secret fallback"
+run_test test_uses_normalize_env_var_name "Uses normalize_env_var_name for key validation"
+run_test test_uses_null_delimited_jq_output "Uses null-delimited jq output"
 
 # Generate test report
 generate_report

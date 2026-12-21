@@ -268,27 +268,17 @@ test_uses_add_apt_repository_key() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_gcloud_installation "gcloud CLI installation"
-run_test_with_setup test_gcloud_components "gcloud components"
-run_test_with_setup test_gcloud_config "gcloud configuration"
-run_test_with_setup test_app_default_credentials "Application default credentials"
-run_test_with_setup test_gcloud_aliases "gcloud aliases"
-run_test_with_setup test_gcloud_environment "gcloud environment variables"
-run_test_with_setup test_gcloud_completion "gcloud completion"
-run_test_with_setup test_cloud_build_config "Cloud Build configuration"
-run_test_with_setup test_firebase_cli "Firebase CLI"
-run_test_with_setup test_gcloud_verification "gcloud verification"
+run_test test_gcloud_installation "gcloud CLI installation"
+run_test test_gcloud_components "gcloud components"
+run_test test_gcloud_config "gcloud configuration"
+run_test test_app_default_credentials "Application default credentials"
+run_test test_gcloud_aliases "gcloud aliases"
+run_test test_gcloud_environment "gcloud environment variables"
+run_test test_gcloud_completion "gcloud completion"
+run_test test_cloud_build_config "Cloud Build configuration"
+run_test test_firebase_cli "Firebase CLI"
+run_test test_gcloud_verification "gcloud verification"
 
 # Repository key management tests
 run_test test_uses_add_apt_repository_key "Uses shared add_apt_repository_key"

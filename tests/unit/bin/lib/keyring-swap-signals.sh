@@ -38,12 +38,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
 # make_src <dir> [corrupt|no-trustdb] — a source keyring dir from the good one.
 # "corrupt" appends one newline to pubring.kbx (the #1410 damage).
 make_src() {
@@ -444,26 +438,26 @@ test_swap_mktemp_failure_clears_traps() {
 # ---------------------------------------------------------------------------
 # Run all tests
 # ---------------------------------------------------------------------------
-run_test_with_setup test_swap_term_at_staging_mktemp "swap: SIGTERM at the staging mktemp leaves nothing behind"
-run_test_with_setup test_swap_int_at_staging_mktemp "swap: SIGINT at the staging mktemp leaves nothing behind"
-run_test_with_setup test_swap_term_at_holder_mktemp "swap: SIGTERM at the holder mktemp leaves nothing behind"
-run_test_with_setup test_swap_int_at_holder_mktemp "swap: SIGINT at the holder mktemp leaves nothing behind"
-run_test_with_setup test_swap_term_at_holder_mktemp_first_install "swap: SIGTERM at the holder mktemp on first install leaves nothing behind"
-run_test_with_setup test_swap_term_at_holder_mktemp_special_path "swap: SIGTERM at the holder mktemp cleans up a path with a space and \$"
-run_test_with_setup test_swap_term_at_staging_mktemp_first_install "swap: SIGTERM at the staging mktemp on first install leaves nothing behind"
-run_test_with_setup test_swap_term_during_holder_failure_cleanup "swap: SIGTERM during the holder-mktemp failure cleanup still runs the trap"
-run_test_with_setup test_swap_term_during_staged_failure_cleanup "swap: SIGTERM during the staged-check failure cleanup still runs the trap"
-run_test_with_setup test_swap_term_during_move_aside_failure_cleanup "swap: SIGTERM during the move-aside failure cleanup still runs the trap"
-run_test_with_setup test_swap_int_during_install_failure_cleanup "swap: SIGINT during the install failure cleanup still runs the trap"
-run_test_with_setup test_swap_term_during_staged_validation "swap: SIGTERM inside count_keyring_keys still cleans up through the swap trap"
-run_test_with_setup test_swap_term_during_staging "swap: SIGTERM during staging keeps the existing keyring"
-run_test_with_setup test_swap_int_during_staging "swap: SIGINT during staging keeps the existing keyring"
-run_test_with_setup test_swap_term_mid_swap_restores "swap: SIGTERM mid-swap restores the existing keyring"
-run_test_with_setup test_swap_int_mid_swap_restores "swap: SIGINT mid-swap restores the existing keyring"
-run_test_with_setup test_swap_term_mid_swap_restores_special_path "swap: SIGTERM mid-swap restores a keyring whose path has a space and \$"
-run_test_with_setup test_swap_term_post_swap_keeps_new "swap: SIGTERM post-swap keeps the new keyring"
-run_test_with_setup test_swap_clears_traps_on_return "swap: INT/TERM traps cleared on return"
-run_test_with_setup test_swap_mktemp_failure_clears_traps "swap: INT/TERM traps cleared on a mktemp failure return"
+run_test test_swap_term_at_staging_mktemp "swap: SIGTERM at the staging mktemp leaves nothing behind"
+run_test test_swap_int_at_staging_mktemp "swap: SIGINT at the staging mktemp leaves nothing behind"
+run_test test_swap_term_at_holder_mktemp "swap: SIGTERM at the holder mktemp leaves nothing behind"
+run_test test_swap_int_at_holder_mktemp "swap: SIGINT at the holder mktemp leaves nothing behind"
+run_test test_swap_term_at_holder_mktemp_first_install "swap: SIGTERM at the holder mktemp on first install leaves nothing behind"
+run_test test_swap_term_at_holder_mktemp_special_path "swap: SIGTERM at the holder mktemp cleans up a path with a space and \$"
+run_test test_swap_term_at_staging_mktemp_first_install "swap: SIGTERM at the staging mktemp on first install leaves nothing behind"
+run_test test_swap_term_during_holder_failure_cleanup "swap: SIGTERM during the holder-mktemp failure cleanup still runs the trap"
+run_test test_swap_term_during_staged_failure_cleanup "swap: SIGTERM during the staged-check failure cleanup still runs the trap"
+run_test test_swap_term_during_move_aside_failure_cleanup "swap: SIGTERM during the move-aside failure cleanup still runs the trap"
+run_test test_swap_int_during_install_failure_cleanup "swap: SIGINT during the install failure cleanup still runs the trap"
+run_test test_swap_term_during_staged_validation "swap: SIGTERM inside count_keyring_keys still cleans up through the swap trap"
+run_test test_swap_term_during_staging "swap: SIGTERM during staging keeps the existing keyring"
+run_test test_swap_int_during_staging "swap: SIGINT during staging keeps the existing keyring"
+run_test test_swap_term_mid_swap_restores "swap: SIGTERM mid-swap restores the existing keyring"
+run_test test_swap_int_mid_swap_restores "swap: SIGINT mid-swap restores the existing keyring"
+run_test test_swap_term_mid_swap_restores_special_path "swap: SIGTERM mid-swap restores a keyring whose path has a space and \$"
+run_test test_swap_term_post_swap_keeps_new "swap: SIGTERM post-swap keeps the new keyring"
+run_test test_swap_clears_traps_on_return "swap: INT/TERM traps cleared on return"
+run_test test_swap_mktemp_failure_clears_traps "swap: INT/TERM traps cleared on a mktemp failure return"
 
 # Generate test report
 generate_report

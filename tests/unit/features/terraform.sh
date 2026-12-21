@@ -289,16 +289,6 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Repository Key Management Tests
 # ============================================================================
@@ -396,16 +386,16 @@ test_download_verification() {
 }
 
 # Run all tests
-run_test_with_setup test_terraform_version_validation "Terraform version validation works"
-run_test_with_setup test_terraform_binary "Terraform binary installation"
-run_test_with_setup test_terraform_plugin_cache "Terraform plugin cache configuration"
-run_test_with_setup test_terraform_environment "Terraform environment variables"
-run_test_with_setup test_terraform_aliases "Terraform aliases are defined"
-run_test_with_setup test_terraform_files "Terraform configuration files"
-run_test_with_setup test_provider_configuration "Provider configuration structure"
-run_test_with_setup test_state_file_handling "State file handling"
-run_test_with_setup test_workspace_management "Workspace management"
-run_test_with_setup test_terraform_verification "Terraform verification script"
+run_test test_terraform_version_validation "Terraform version validation works"
+run_test test_terraform_binary "Terraform binary installation"
+run_test test_terraform_plugin_cache "Terraform plugin cache configuration"
+run_test test_terraform_environment "Terraform environment variables"
+run_test test_terraform_aliases "Terraform aliases are defined"
+run_test test_terraform_files "Terraform configuration files"
+run_test test_provider_configuration "Provider configuration structure"
+run_test test_state_file_handling "State file handling"
+run_test test_workspace_management "Workspace management"
+run_test test_terraform_verification "Terraform verification script"
 
 # Repository key management tests
 run_test test_uses_add_apt_repository_key "Uses shared add_apt_repository_key"

@@ -44,14 +44,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -488,19 +480,19 @@ run_test test_unsets_sa_token "Cleans up SA token"
 run_test test_sets_chmod_600 "Sets chmod 600 on output"
 
 # Behavioral tests
-run_test_with_setup test_no_env_init_clean_exit "No .env.init → clean exit"
-run_test_with_setup test_literal_values_pass_through "Literal values pass through"
-run_test_with_setup test_comments_preserved "Comments preserved in output"
-run_test_with_setup test_op_ref_name_derivation "OP_*_REF name derivation"
-run_test_with_setup test_file_ref_warned_and_skipped "FILE_REF warned and skipped"
-run_test_with_setup test_backup_numbering "Backup numbering works"
-run_test_with_setup test_devcontainer_dir_created_if_missing ".devcontainer dir created if missing"
-run_test_with_setup test_output_file_permissions "Output file has 600 permissions"
-run_test_with_setup test_op_not_required_without_refs "op not required without OP_*_REF"
-run_test_with_setup test_dry_run_no_file_written "Dry-run prints to stdout, no file"
-run_test_with_setup test_help_flag "--help shows usage"
-run_test_with_setup test_op_read_failure_continues "op read failure continues with remaining"
-run_test_with_setup test_quoted_values_stripped "Quoted ref values are unquoted before op read"
+run_test test_no_env_init_clean_exit "No .env.init → clean exit"
+run_test test_literal_values_pass_through "Literal values pass through"
+run_test test_comments_preserved "Comments preserved in output"
+run_test test_op_ref_name_derivation "OP_*_REF name derivation"
+run_test test_file_ref_warned_and_skipped "FILE_REF warned and skipped"
+run_test test_backup_numbering "Backup numbering works"
+run_test test_devcontainer_dir_created_if_missing ".devcontainer dir created if missing"
+run_test test_output_file_permissions "Output file has 600 permissions"
+run_test test_op_not_required_without_refs "op not required without OP_*_REF"
+run_test test_dry_run_no_file_written "Dry-run prints to stdout, no file"
+run_test test_help_flag "--help shows usage"
+run_test test_op_read_failure_continues "op read failure continues with remaining"
+run_test test_quoted_values_stripped "Quoted ref values are unquoted before op read"
 
 # Generate test report
 generate_report

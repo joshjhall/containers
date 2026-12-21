@@ -35,15 +35,6 @@ teardown() {
     unset TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # All log output is suppressed (sent to /dev/null)
 _run_checksum_subshell() {
@@ -909,81 +900,81 @@ test_language_tier3_unavailable_falls_to_tofu() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_verify_signature_tier "Defines verify_signature_tier function"
-run_test_with_setup test_defines_lookup_pinned_checksum "Defines lookup_pinned_checksum function"
-run_test_with_setup test_defines_verify_pinned_checksum "Defines verify_pinned_checksum function"
-run_test_with_setup test_defines_verify_published_checksum "Defines verify_published_checksum function"
-run_test_with_setup test_defines_verify_calculated_checksum "Defines verify_calculated_checksum function"
-run_test_with_setup test_defines_verify_download "Defines verify_download function"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_verify_signature_tier "Defines verify_signature_tier function"
+run_test test_defines_lookup_pinned_checksum "Defines lookup_pinned_checksum function"
+run_test test_defines_verify_pinned_checksum "Defines verify_pinned_checksum function"
+run_test test_defines_verify_published_checksum "Defines verify_published_checksum function"
+run_test test_defines_verify_calculated_checksum "Defines verify_calculated_checksum function"
+run_test test_defines_verify_download "Defines verify_download function"
 
 # lookup_pinned_checksum
-run_test_with_setup test_lookup_pinned_checksum_missing_db "lookup_pinned_checksum returns 1 when DB missing"
-run_test_with_setup test_lookup_pinned_checksum_valid_language "lookup_pinned_checksum returns hash for known language version"
-run_test_with_setup test_lookup_pinned_checksum_valid_tool "lookup_pinned_checksum returns hash for known tool version"
-run_test_with_setup test_lookup_pinned_checksum_unknown_version "lookup_pinned_checksum returns 1 for unknown version"
-run_test_with_setup test_lookup_pinned_checksum_skips_placeholder "lookup_pinned_checksum rejects placeholder checksums"
-run_test_with_setup test_lookup_pinned_checksum_arch_specific "lookup_pinned_checksum returns arch-specific hash"
-run_test_with_setup test_lookup_pinned_checksum_arch_fallback_to_noarch "lookup_pinned_checksum falls back to arch-independent hash"
+run_test test_lookup_pinned_checksum_missing_db "lookup_pinned_checksum returns 1 when DB missing"
+run_test test_lookup_pinned_checksum_valid_language "lookup_pinned_checksum returns hash for known language version"
+run_test test_lookup_pinned_checksum_valid_tool "lookup_pinned_checksum returns hash for known tool version"
+run_test test_lookup_pinned_checksum_unknown_version "lookup_pinned_checksum returns 1 for unknown version"
+run_test test_lookup_pinned_checksum_skips_placeholder "lookup_pinned_checksum rejects placeholder checksums"
+run_test test_lookup_pinned_checksum_arch_specific "lookup_pinned_checksum returns arch-specific hash"
+run_test test_lookup_pinned_checksum_arch_fallback_to_noarch "lookup_pinned_checksum falls back to arch-independent hash"
 
 # verify_calculated_checksum
-run_test_with_setup test_verify_calculated_checksum_returns_2 "verify_calculated_checksum returns 2 (unverified/TOFU)"
-run_test_with_setup test_verify_calculated_checksum_returns_2_for_binary_file "verify_calculated_checksum returns 2 for binary files"
+run_test test_verify_calculated_checksum_returns_2 "verify_calculated_checksum returns 2 (unverified/TOFU)"
+run_test test_verify_calculated_checksum_returns_2_for_binary_file "verify_calculated_checksum returns 2 for binary files"
 
 # verify_pinned_checksum
-run_test_with_setup test_verify_pinned_checksum_match "verify_pinned_checksum returns 0 when checksum matches"
-run_test_with_setup test_verify_pinned_checksum_mismatch "verify_pinned_checksum returns 1 on checksum mismatch"
+run_test test_verify_pinned_checksum_match "verify_pinned_checksum returns 0 when checksum matches"
+run_test test_verify_pinned_checksum_mismatch "verify_pinned_checksum returns 1 on checksum mismatch"
 
 # Tier architecture (static analysis)
-run_test_with_setup test_verify_download_skips_tier1_for_tools "verify_download skips tier 1 for tools"
-run_test_with_setup test_tier_fallback_order_tier1_before_tier2 "Tier 1 section present in source"
-run_test_with_setup test_tier_fallback_order_tier2_before_tier3 "Tier 2 section present in source"
-run_test_with_setup test_tier_fallback_order_tier3_before_tier4 "Tier 3 section present in source"
-run_test_with_setup test_tier_fallback_order_tier4_fallback "Tier 4 section present in source"
-run_test_with_setup test_sha256_pattern_in_source "Source uses sha256sum for checksums"
-run_test_with_setup test_checksum_format_64_hex_chars "Source references SHA256 format"
-run_test_with_setup test_exports_all_functions "All public functions are exported"
-run_test_with_setup test_verify_download_calls_calculated_checksum_fallback "verify_download falls back to tier 4"
-run_test_with_setup test_verify_download_returns_2_for_tofu "verify_download returns 2 for TOFU fallback"
-run_test_with_setup test_require_verified_downloads_blocks_tofu "REQUIRE_VERIFIED_DOWNLOADS blocks TOFU"
-run_test_with_setup test_production_mode_blocks_tofu "PRODUCTION_MODE blocks TOFU via default"
-run_test_with_setup test_source_contains_require_verified_downloads "Source contains REQUIRE_VERIFIED_DOWNLOADS"
-run_test_with_setup test_tier3_language_uses_published_checksum "Tier 3 for languages uses published checksum"
-run_test_with_setup test_tier3_tool_uses_tool_fetcher "Tier 3 for tools uses tool fetcher"
-run_test_with_setup test_security_warning_in_tier4 "Tier 4 includes security warning"
-run_test_with_setup test_tofu_warning_in_tier4 "Tier 4 warns about TOFU risk"
+run_test test_verify_download_skips_tier1_for_tools "verify_download skips tier 1 for tools"
+run_test test_tier_fallback_order_tier1_before_tier2 "Tier 1 section present in source"
+run_test test_tier_fallback_order_tier2_before_tier3 "Tier 2 section present in source"
+run_test test_tier_fallback_order_tier3_before_tier4 "Tier 3 section present in source"
+run_test test_tier_fallback_order_tier4_fallback "Tier 4 section present in source"
+run_test test_sha256_pattern_in_source "Source uses sha256sum for checksums"
+run_test test_checksum_format_64_hex_chars "Source references SHA256 format"
+run_test test_exports_all_functions "All public functions are exported"
+run_test test_verify_download_calls_calculated_checksum_fallback "verify_download falls back to tier 4"
+run_test test_verify_download_returns_2_for_tofu "verify_download returns 2 for TOFU fallback"
+run_test test_require_verified_downloads_blocks_tofu "REQUIRE_VERIFIED_DOWNLOADS blocks TOFU"
+run_test test_production_mode_blocks_tofu "PRODUCTION_MODE blocks TOFU via default"
+run_test test_source_contains_require_verified_downloads "Source contains REQUIRE_VERIFIED_DOWNLOADS"
+run_test test_tier3_language_uses_published_checksum "Tier 3 for languages uses published checksum"
+run_test test_tier3_tool_uses_tool_fetcher "Tier 3 for tools uses tool fetcher"
+run_test test_security_warning_in_tier4 "Tier 4 includes security warning"
+run_test test_tofu_warning_in_tier4 "Tier 4 warns about TOFU risk"
 
 # Tool Tier 3 fetcher registry
-run_test_with_setup test_defines_register_tool_checksum_fetcher "Defines register_tool_checksum_fetcher function"
-run_test_with_setup test_defines_verify_tool_published_checksum "Defines verify_tool_published_checksum function"
-run_test_with_setup test_exports_tool_tier3_functions "Tool Tier 3 functions are exported"
-run_test_with_setup test_register_tool_fetcher_stores_correctly "register_tool_checksum_fetcher stores fetcher correctly"
-run_test_with_setup test_verify_download_tool_tier3_passes "verify_download tool with matching Tier 3 fetcher passes"
-run_test_with_setup test_verify_download_tool_tier3_mismatch "verify_download tool with mismatching Tier 3 returns 1"
-run_test_with_setup test_verify_download_tool_no_fetcher_falls_to_tier4 "verify_download tool without fetcher falls to Tier 4"
-run_test_with_setup test_tier2_takes_priority_over_tool_tier3 "Tier 2 pinned checksum takes priority over Tier 3 fetcher"
-run_test_with_setup test_require_verified_downloads_blocks_tool_tofu "REQUIRE_VERIFIED_DOWNLOADS blocks tool TOFU"
-run_test_with_setup test_verify_tool_published_checksum_sha512 "Tool Tier 3 works with SHA512 checksums"
+run_test test_defines_register_tool_checksum_fetcher "Defines register_tool_checksum_fetcher function"
+run_test test_defines_verify_tool_published_checksum "Defines verify_tool_published_checksum function"
+run_test test_exports_tool_tier3_functions "Tool Tier 3 functions are exported"
+run_test test_register_tool_fetcher_stores_correctly "register_tool_checksum_fetcher stores fetcher correctly"
+run_test test_verify_download_tool_tier3_passes "verify_download tool with matching Tier 3 fetcher passes"
+run_test test_verify_download_tool_tier3_mismatch "verify_download tool with mismatching Tier 3 returns 1"
+run_test test_verify_download_tool_no_fetcher_falls_to_tier4 "verify_download tool without fetcher falls to Tier 4"
+run_test test_tier2_takes_priority_over_tool_tier3 "Tier 2 pinned checksum takes priority over Tier 3 fetcher"
+run_test test_require_verified_downloads_blocks_tool_tofu "REQUIRE_VERIFIED_DOWNLOADS blocks tool TOFU"
+run_test test_verify_tool_published_checksum_sha512 "Tool Tier 3 works with SHA512 checksums"
 
 # TOFU tracking & summary
-run_test_with_setup test_defines_print_tofu_summary "Defines print_tofu_summary function"
-run_test_with_setup test_exports_print_tofu_summary "print_tofu_summary is exported"
-run_test_with_setup test_tofu_event_tracking_on_tier4 "TOFU event is tracked in log on Tier 4 fallback"
-run_test_with_setup test_tofu_event_not_tracked_when_blocked "TOFU event is not tracked when blocked by policy"
-run_test_with_setup test_print_tofu_summary_empty_log "print_tofu_summary silent with no events"
-run_test_with_setup test_print_tofu_summary_with_events "print_tofu_summary works with events"
-run_test_with_setup test_source_contains_tofu_log_tracking "Source contains TOFU log tracking"
+run_test test_defines_print_tofu_summary "Defines print_tofu_summary function"
+run_test test_exports_print_tofu_summary "print_tofu_summary is exported"
+run_test test_tofu_event_tracking_on_tier4 "TOFU event is tracked in log on Tier 4 fallback"
+run_test test_tofu_event_not_tracked_when_blocked "TOFU event is not tracked when blocked by policy"
+run_test test_print_tofu_summary_empty_log "print_tofu_summary silent with no events"
+run_test test_print_tofu_summary_with_events "print_tofu_summary works with events"
+run_test test_source_contains_tofu_log_tracking "Source contains TOFU log tracking"
 
 # Module extraction
-run_test_with_setup test_pinned_file_exists "checksum-pinned.sh exists"
-run_test_with_setup test_fetch_file_has_tool_registry "checksum-fetch.sh has tool registry"
-run_test_with_setup test_verification_sources_pinned "checksum-verification.sh sources checksum-pinned.sh"
+run_test test_pinned_file_exists "checksum-pinned.sh exists"
+run_test test_fetch_file_has_tool_registry "checksum-fetch.sh has tool registry"
+run_test test_verification_sources_pinned "checksum-verification.sh sources checksum-pinned.sh"
 
 # Language Tier 3 nodejs arch + mismatch (#1255)
-run_test_with_setup test_nodejs_tier3_arm64_selects_arm64_entry "nodejs Tier 3 on arm64 selects the arm64 entry"
-run_test_with_setup test_nodejs_tier3_amd64_selects_x64_entry "nodejs Tier 3 on amd64 selects the x64 entry"
-run_test_with_setup test_language_tier3_mismatch_hard_fails "Language Tier 3 mismatch hard-fails, never TOFU"
-run_test_with_setup test_language_tier3_unavailable_falls_to_tofu "Language Tier 3 unavailable falls through to TOFU"
+run_test test_nodejs_tier3_arm64_selects_arm64_entry "nodejs Tier 3 on arm64 selects the arm64 entry"
+run_test test_nodejs_tier3_amd64_selects_x64_entry "nodejs Tier 3 on amd64 selects the x64 entry"
+run_test test_language_tier3_mismatch_hard_fails "Language Tier 3 mismatch hard-fails, never TOFU"
+run_test test_language_tier3_unavailable_falls_to_tofu "Language Tier 3 unavailable falls through to TOFU"
 
 # Generate test report
 generate_report

@@ -372,27 +372,17 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_java_version_validation "Java version validation works"
-run_test_with_setup test_jdk_installation_structure "JDK installation structure is correct"
-run_test_with_setup test_java_home_configuration "JAVA_HOME configuration is proper"
-run_test_with_setup test_maven_cache_configuration "Maven cache is configured correctly"
-run_test_with_setup test_gradle_cache_configuration "Gradle cache is configured correctly"
-run_test_with_setup test_java_environment_variables "Java environment variables are set"
-run_test_with_setup test_java_aliases_helpers "Java aliases and helpers are defined"
-run_test_with_setup test_project_file_detection "Project file detection works"
-run_test_with_setup test_java_permissions "Java directories have correct permissions"
-run_test_with_setup test_java_verification "Java verification script works"
+run_test test_java_version_validation "Java version validation works"
+run_test test_jdk_installation_structure "JDK installation structure is correct"
+run_test test_java_home_configuration "JAVA_HOME configuration is proper"
+run_test test_maven_cache_configuration "Maven cache is configured correctly"
+run_test test_gradle_cache_configuration "Gradle cache is configured correctly"
+run_test test_java_environment_variables "Java environment variables are set"
+run_test test_java_aliases_helpers "Java aliases and helpers are defined"
+run_test test_project_file_detection "Project file detection works"
+run_test test_java_permissions "Java directories have correct permissions"
+run_test test_java_verification "Java verification script works"
 
 # Generate test report
 generate_report

@@ -356,24 +356,14 @@ test_cron_arg_order_check_catches_late_include_bindfs() {
     assert_not_contains "$errors" "INCLUDE_RUST_DEV" "Unmoved INCLUDE_RUST_DEV is not reported"
 }
 
-# Run tests with setup/teardown wrapper
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_cron_startup_script "Cron startup script creation"
-run_test_with_setup test_cron_env_file "Cron environment file"
-run_test_with_setup test_cron_bashrc "Cron bashrc configuration"
-run_test_with_setup test_cron_verification_script "Cron verification script"
-run_test_with_setup test_cron_startup_order "Cron startup script ordering"
-run_test_with_setup test_cron_condition_args_declared_before_use "Cron RUN ARGs declared before use (#976)"
-run_test_with_setup test_cron_arg_order_check_catches_late_include_bindfs "ARG-order check catches a late INCLUDE_BINDFS"
+run_test test_cron_startup_script "Cron startup script creation"
+run_test test_cron_env_file "Cron environment file"
+run_test test_cron_bashrc "Cron bashrc configuration"
+run_test test_cron_verification_script "Cron verification script"
+run_test test_cron_startup_order "Cron startup script ordering"
+run_test test_cron_condition_args_declared_before_use "Cron RUN ARGs declared before use (#976)"
+run_test test_cron_arg_order_check_catches_late_include_bindfs "ARG-order check catches a late INCLUDE_BINDFS"
 
 # Generate report
 generate_report

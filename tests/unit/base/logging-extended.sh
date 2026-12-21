@@ -293,32 +293,22 @@ test_log_command_counts_accumulate() {
     assert_equals "1" "$WARNING_COUNT" "second command's warning is counted once"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_log_debug_visible_at_debug_level "log_debug output appears at DEBUG level"
-run_test_with_setup test_log_debug_hidden_at_info_level "log_debug output hidden at INFO level"
-run_test_with_setup test_multiple_features_in_master_summary "Multiple features appear in master summary"
-run_test_with_setup test_counters_reset_between_features "Counters reset between features"
-run_test_with_setup test_log_message_before_feature_start "log_message works before feature start"
-run_test_with_setup test_log_error_before_feature_start "log_error works before feature start"
-run_test_with_setup test_log_command_extracts_error_patterns "log_command extracts ERROR patterns"
-run_test_with_setup test_log_command_extracts_warning_patterns "log_command extracts WARNING patterns"
-run_test_with_setup test_log_command_ignores_error_inside_names "log_command ignores error inside crate names"
-run_test_with_setup test_log_command_warn_tagged_error_is_warning "WARN-tagged Error line counts as a warning"
-run_test_with_setup test_log_command_error_mentioning_warnings_is_error "Error line mentioning warnings counts as an error"
-run_test_with_setup test_log_command_counts_coloured_and_warn_path_errors "Coloured and warn-path error lines count as errors"
-run_test_with_setup test_log_command_warn_tag_must_lead "Only a leading warning tag suppresses an error"
-run_test_with_setup test_log_command_classifier_failure_falls_back "Classifier failure falls back to coarse error counting"
-run_test_with_setup test_log_command_counts_accumulate "Counts accumulate across commands"
+run_test test_log_debug_visible_at_debug_level "log_debug output appears at DEBUG level"
+run_test test_log_debug_hidden_at_info_level "log_debug output hidden at INFO level"
+run_test test_multiple_features_in_master_summary "Multiple features appear in master summary"
+run_test test_counters_reset_between_features "Counters reset between features"
+run_test test_log_message_before_feature_start "log_message works before feature start"
+run_test test_log_error_before_feature_start "log_error works before feature start"
+run_test test_log_command_extracts_error_patterns "log_command extracts ERROR patterns"
+run_test test_log_command_extracts_warning_patterns "log_command extracts WARNING patterns"
+run_test test_log_command_ignores_error_inside_names "log_command ignores error inside crate names"
+run_test test_log_command_warn_tagged_error_is_warning "WARN-tagged Error line counts as a warning"
+run_test test_log_command_error_mentioning_warnings_is_error "Error line mentioning warnings counts as an error"
+run_test test_log_command_counts_coloured_and_warn_path_errors "Coloured and warn-path error lines count as errors"
+run_test test_log_command_warn_tag_must_lead "Only a leading warning tag suppresses an error"
+run_test test_log_command_classifier_failure_falls_back "Classifier failure falls back to coarse error counting"
+run_test test_log_command_counts_accumulate "Counts accumulate across commands"
 
 # Generate test report
 generate_report

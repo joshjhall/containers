@@ -124,14 +124,6 @@ process_identity() {
     return 0
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run the GC against a scratch root, echoing its stdout (the cleaned count).
 #
 # The lock is pointed at a per-test scratch path (#950). Two reasons: the real

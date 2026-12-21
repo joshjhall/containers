@@ -215,24 +215,14 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_aliases_written_to_bashrc "Aliases are written to bashrc"
-run_test_with_setup test_navigation_aliases "Navigation aliases are included"
-run_test_with_setup test_safety_aliases "Safety aliases are configured"
-run_test_with_setup test_git_aliases "Git aliases are included"
-run_test_with_setup test_environment_variables "Environment variables are set"
-run_test_with_setup test_shell_options "Shell options are configured"
-run_test_with_setup test_productivity_shortcuts "Productivity shortcuts are included"
+run_test test_aliases_written_to_bashrc "Aliases are written to bashrc"
+run_test test_navigation_aliases "Navigation aliases are included"
+run_test test_safety_aliases "Safety aliases are configured"
+run_test test_git_aliases "Git aliases are included"
+run_test test_environment_variables "Environment variables are set"
+run_test test_shell_options "Shell options are configured"
+run_test test_productivity_shortcuts "Productivity shortcuts are included"
 
 # Generate test report
 generate_report

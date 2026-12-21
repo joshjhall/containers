@@ -213,14 +213,14 @@ test_exit_status_and_xtrace() {
     assert_contains "$trace" "kagi-from-cache" "Mutant (launcher keeps xtrace) is caught: secret traced"
 }
 
-run_test_with_setup test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
-run_test_with_setup test_dest_src_mapping "DEST=SRC maps the cache entry"
-run_test_with_setup test_env_wins_over_cache "Environment beats the cache"
-run_test_with_setup test_quoted_value_round_trips "Quoted values round-trip"
-run_test_with_setup test_only_requested_names_leak "Only requested names reach the child (mutation-checked)"
-run_test_with_setup test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
-run_test_with_setup test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
-run_test_with_setup test_usage_errors "Usage errors exit 2"
-run_test_with_setup test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
+run_test test_name_resolves_from_cache "NAME resolves from the cache (mutation-checked)"
+run_test test_dest_src_mapping "DEST=SRC maps the cache entry"
+run_test test_env_wins_over_cache "Environment beats the cache"
+run_test test_quoted_value_round_trips "Quoted values round-trip"
+run_test test_only_requested_names_leak "Only requested names reach the child (mutation-checked)"
+run_test test_missing_everywhere_still_runs "Missing secret / cache / lib → pass-through"
+run_test test_foreign_cache_ignored "Foreign-owned cache ignored (-O mutation-checked)"
+run_test test_usage_errors "Usage errors exit 2"
+run_test test_exit_status_and_xtrace "Exit status passthrough; no secret under bash -x (mutation-checked)"
 
 generate_report

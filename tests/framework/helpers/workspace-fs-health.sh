@@ -537,14 +537,3 @@ assert_utf8_locale_applies() {
     assert_equals "1" "$utf8_len" \
         "LC_ALL=C.UTF-8 must give character semantics, or the UTF-8 iteration tests nothing"
 }
-
-# Run one test between a fresh setup and its teardown.
-# Args: $1 = test function name, $2 = human-readable description
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}

@@ -37,15 +37,6 @@ teardown() {
         DOCKER_SECRET_NAMES DOCKER_SECRETS_UPPERCASE TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources the file and outputs result on last line
 # All log output is suppressed (sent to /dev/null)
 _run_secrets_subshell() {
@@ -493,52 +484,52 @@ test_validation_pattern_in_source() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_docker_secrets_available "Defines docker_secrets_available function"
-run_test_with_setup test_defines_load_secrets_from_docker "Defines load_secrets_from_docker function"
-run_test_with_setup test_defines_health_check "Defines health check function"
-run_test_with_setup test_sources_common_sh "Sources common.sh for logging and helpers"
-run_test_with_setup test_default_secrets_dir "Uses /run/secrets as default"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_docker_secrets_available "Defines docker_secrets_available function"
+run_test test_defines_load_secrets_from_docker "Defines load_secrets_from_docker function"
+run_test test_defines_health_check "Defines health check function"
+run_test test_sources_common_sh "Sources common.sh for logging and helpers"
+run_test test_default_secrets_dir "Uses /run/secrets as default"
 
 # Availability detection
-run_test_with_setup test_available_when_secrets_exist "Secrets available when files exist"
-run_test_with_setup test_not_available_when_dir_empty "Secrets not available when directory empty"
-run_test_with_setup test_not_available_when_dir_missing "Secrets not available when directory missing"
+run_test test_available_when_secrets_exist "Secrets available when files exist"
+run_test test_not_available_when_dir_empty "Secrets not available when directory empty"
+run_test test_not_available_when_dir_missing "Secrets not available when directory missing"
 
 # Secret loading
-run_test_with_setup test_load_secrets_exports_env_vars "Loads and exports secrets as env vars"
-run_test_with_setup test_load_secrets_uppercase_conversion "Converts names to uppercase"
-run_test_with_setup test_load_secrets_hyphens_to_underscores "Converts hyphens to underscores"
-run_test_with_setup test_load_secrets_skips_hidden_files "Skips hidden files"
-run_test_with_setup test_load_secrets_skips_empty_files "Skips empty secret files"
-run_test_with_setup test_load_secrets_with_prefix "Applies prefix to env var names"
-run_test_with_setup test_load_secrets_specific_names "Loads only specific named secrets"
-run_test_with_setup test_load_secrets_no_uppercase "Respects uppercase=false setting"
-run_test_with_setup test_dots_converted_to_underscores "Converts dots to underscores"
+run_test test_load_secrets_exports_env_vars "Loads and exports secrets as env vars"
+run_test test_load_secrets_uppercase_conversion "Converts names to uppercase"
+run_test test_load_secrets_hyphens_to_underscores "Converts hyphens to underscores"
+run_test test_load_secrets_skips_hidden_files "Skips hidden files"
+run_test test_load_secrets_skips_empty_files "Skips empty secret files"
+run_test test_load_secrets_with_prefix "Applies prefix to env var names"
+run_test test_load_secrets_specific_names "Loads only specific named secrets"
+run_test test_load_secrets_no_uppercase "Respects uppercase=false setting"
+run_test test_dots_converted_to_underscores "Converts dots to underscores"
 
 # Enable/disable toggle
-run_test_with_setup test_disabled_explicitly "Disabled when DOCKER_SECRETS_ENABLED=false"
-run_test_with_setup test_auto_detect_with_secrets "Auto-detect loads when secrets present"
-run_test_with_setup test_auto_detect_without_secrets "Auto-detect returns 0 when no secrets"
+run_test test_disabled_explicitly "Disabled when DOCKER_SECRETS_ENABLED=false"
+run_test test_auto_detect_with_secrets "Auto-detect loads when secrets present"
+run_test test_auto_detect_without_secrets "Auto-detect returns 0 when no secrets"
 
 # Error handling
-run_test_with_setup test_returns_error_for_nonexistent_dir "Returns error for non-existent directory"
-run_test_with_setup test_returns_zero_for_successful_load "Returns 0 on successful load"
+run_test test_returns_error_for_nonexistent_dir "Returns error for non-existent directory"
+run_test test_returns_zero_for_successful_load "Returns 0 on successful load"
 
 # Health check
-run_test_with_setup test_health_check_when_secrets_available "Health check passes with secrets"
-run_test_with_setup test_health_check_when_no_secrets "Health check fails without secrets"
-run_test_with_setup test_health_check_when_disabled "Health check passes when disabled"
+run_test test_health_check_when_secrets_available "Health check passes with secrets"
+run_test test_health_check_when_no_secrets "Health check fails without secrets"
+run_test test_health_check_when_disabled "Health check passes when disabled"
 
 # Path traversal prevention
-run_test_with_setup test_rejects_path_traversal "Rejects path traversal names (../)"
-run_test_with_setup test_rejects_absolute_path "Rejects absolute path names (/etc/passwd)"
-run_test_with_setup test_rejects_shell_metacharacters "Rejects names with shell metacharacters"
-run_test_with_setup test_rejects_dollar_sign "Rejects names with dollar signs"
-run_test_with_setup test_accepts_valid_hyphen_name "Accepts valid names with hyphens"
-run_test_with_setup test_accepts_valid_dot_name "Accepts valid names with dots"
-run_test_with_setup test_rejects_backtick_name "Rejects names with backticks"
-run_test_with_setup test_validation_pattern_in_source "Source contains validation pattern"
+run_test test_rejects_path_traversal "Rejects path traversal names (../)"
+run_test test_rejects_absolute_path "Rejects absolute path names (/etc/passwd)"
+run_test test_rejects_shell_metacharacters "Rejects names with shell metacharacters"
+run_test test_rejects_dollar_sign "Rejects names with dollar signs"
+run_test test_accepts_valid_hyphen_name "Accepts valid names with hyphens"
+run_test test_accepts_valid_dot_name "Accepts valid names with dots"
+run_test test_rejects_backtick_name "Rejects names with backticks"
+run_test test_validation_pattern_in_source "Source contains validation pattern"
 
 # Generate test report
 generate_report

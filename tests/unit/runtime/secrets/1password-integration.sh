@@ -35,15 +35,6 @@ teardown() {
         TEST_TEMP_DIR 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run commands in a subshell with source file loaded
 # All log output is suppressed (sent to /dev/null), only the final echo result is captured
 _run_op_subshell() {
@@ -642,61 +633,61 @@ test_tsv_parsing_preserves_equals_in_values() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_op_connect_load_secrets "Defines op_connect_load_secrets function"
-run_test_with_setup test_defines_op_cli_load_secrets "Defines op_cli_load_secrets function"
-run_test_with_setup test_defines_load_secrets_from_1password "Defines load_secrets_from_1password function"
-run_test_with_setup test_defines_op_health_check "Defines op_health_check function"
-run_test_with_setup test_sources_common_sh "Sources common.sh for logging and helpers"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_op_connect_load_secrets "Defines op_connect_load_secrets function"
+run_test test_defines_op_cli_load_secrets "Defines op_cli_load_secrets function"
+run_test test_defines_load_secrets_from_1password "Defines load_secrets_from_1password function"
+run_test test_defines_op_health_check "Defines op_health_check function"
+run_test test_sources_common_sh "Sources common.sh for logging and helpers"
 
 # Secret leak prevention - static analysis
-run_test_with_setup test_connect_item_search_no_log_leak "Connect item search does not log raw response"
-run_test_with_setup test_connect_vault_list_no_log_leak "Connect vault list does not log raw response"
-run_test_with_setup test_cli_op_read_no_log_leak "CLI op read does not log secret value"
-run_test_with_setup test_cli_item_get_no_log_leak "CLI item get does not log item JSON"
-run_test_with_setup test_connect_item_search_uses_url_encode "Connect item search uses url_encode"
+run_test test_connect_item_search_no_log_leak "Connect item search does not log raw response"
+run_test test_connect_vault_list_no_log_leak "Connect vault list does not log raw response"
+run_test test_cli_op_read_no_log_leak "CLI op read does not log secret value"
+run_test test_cli_item_get_no_log_leak "CLI item get does not log item JSON"
+run_test test_connect_item_search_uses_url_encode "Connect item search uses url_encode"
 
 # Secret leak prevention - functional
-run_test_with_setup test_connect_error_log_no_body_leak "Connect error log does not leak response body"
-run_test_with_setup test_cli_op_read_error_no_secret_leak "CLI op read error does not leak secret"
-run_test_with_setup test_cli_item_get_error_no_json_leak "CLI item get error does not leak JSON fields"
+run_test test_connect_error_log_no_body_leak "Connect error log does not leak response body"
+run_test test_cli_op_read_error_no_secret_leak "CLI op read error does not leak secret"
+run_test test_cli_item_get_error_no_json_leak "CLI item get error does not leak JSON fields"
 
 # load_secrets_from_1password
-run_test_with_setup test_load_secrets_disabled_by_default "Returns 0 when OP_ENABLED not set (disabled)"
-run_test_with_setup test_load_secrets_disabled_explicitly "Returns 0 when OP_ENABLED is false"
-run_test_with_setup test_load_secrets_both_methods_fail "Returns 3 when both Connect and CLI fail"
-run_test_with_setup test_load_secrets_connect_succeeds "Returns 0 when Connect method succeeds"
-run_test_with_setup test_load_secrets_connect_fails_cli_fallback "Connect fails, CLI fallback succeeds"
+run_test test_load_secrets_disabled_by_default "Returns 0 when OP_ENABLED not set (disabled)"
+run_test test_load_secrets_disabled_explicitly "Returns 0 when OP_ENABLED is false"
+run_test test_load_secrets_both_methods_fail "Returns 3 when both Connect and CLI fail"
+run_test test_load_secrets_connect_succeeds "Returns 0 when Connect method succeeds"
+run_test test_load_secrets_connect_fails_cli_fallback "Connect fails, CLI fallback succeeds"
 
 # op_connect_load_secrets
-run_test_with_setup test_connect_missing_host "Connect returns 1 when OP_CONNECT_HOST missing"
-run_test_with_setup test_connect_missing_token "Connect returns 1 when OP_CONNECT_TOKEN missing"
-run_test_with_setup test_connect_curl_not_available "Connect returns 1 when curl not available"
-run_test_with_setup test_connect_jq_not_available "Connect returns 1 when jq not available"
-run_test_with_setup test_connect_field_name_normalization "Connect normalizes field labels to env var names"
+run_test test_connect_missing_host "Connect returns 1 when OP_CONNECT_HOST missing"
+run_test test_connect_missing_token "Connect returns 1 when OP_CONNECT_TOKEN missing"
+run_test test_connect_curl_not_available "Connect returns 1 when curl not available"
+run_test test_connect_jq_not_available "Connect returns 1 when jq not available"
+run_test test_connect_field_name_normalization "Connect normalizes field labels to env var names"
 
 # op_cli_load_secrets
-run_test_with_setup test_cli_op_not_available "CLI returns 1 when op command not available"
-run_test_with_setup test_cli_no_auth_no_session "CLI returns 2 when no token and not signed in"
-run_test_with_setup test_cli_service_account_token_exported "CLI exports OP_SERVICE_ACCOUNT_TOKEN"
-run_test_with_setup test_cli_secret_reference_field_extraction "CLI extracts field name from op:// URI"
-run_test_with_setup test_cli_jq_warning_when_unavailable "CLI warns when jq not available"
+run_test test_cli_op_not_available "CLI returns 1 when op command not available"
+run_test test_cli_no_auth_no_session "CLI returns 2 when no token and not signed in"
+run_test test_cli_service_account_token_exported "CLI exports OP_SERVICE_ACCOUNT_TOKEN"
+run_test test_cli_secret_reference_field_extraction "CLI extracts field name from op:// URI"
+run_test test_cli_jq_warning_when_unavailable "CLI warns when jq not available"
 
 # Health check
-run_test_with_setup test_health_check_disabled "Health check returns 0 when disabled"
-run_test_with_setup test_health_check_no_connect_no_cli "Health check returns 1 when no methods available"
-run_test_with_setup test_health_check_connect_branch "Health check passes via Connect server"
-run_test_with_setup test_health_check_cli_branch "Health check passes via CLI authentication"
+run_test test_health_check_disabled "Health check returns 0 when disabled"
+run_test test_health_check_no_connect_no_cli "Health check returns 1 when no methods available"
+run_test test_health_check_connect_branch "Health check passes via Connect server"
+run_test test_health_check_cli_branch "Health check passes via CLI authentication"
 
 # Connect HTTP error paths
-run_test_with_setup test_connect_health_check_non_200 "Connect returns 2 on non-200 health check"
-run_test_with_setup test_connect_vault_list_403 "Connect returns 3 on vault list 403"
-run_test_with_setup test_connect_vault_name_not_found "Connect returns 3 when vault name not found"
+run_test test_connect_health_check_non_200 "Connect returns 2 on non-200 health check"
+run_test test_connect_vault_list_403 "Connect returns 3 on vault list 403"
+run_test test_connect_vault_name_not_found "Connect returns 3 when vault name not found"
 
 # Field parsing uses tab-delimited format to preserve values with '='
-run_test_with_setup test_connect_tsv_delimiter "Connect uses @tsv not IFS='=' for field parsing"
-run_test_with_setup test_cli_tsv_delimiter "CLI uses @tsv not IFS='=' for field parsing"
-run_test_with_setup test_tsv_parsing_preserves_equals_in_values "Tab-delimited parsing preserves = in secret values"
+run_test test_connect_tsv_delimiter "Connect uses @tsv not IFS='=' for field parsing"
+run_test test_cli_tsv_delimiter "CLI uses @tsv not IFS='=' for field parsing"
+run_test test_tsv_parsing_preserves_equals_in_values "Tab-delimited parsing preserves = in secret values"
 
 # Generate test report
 generate_report

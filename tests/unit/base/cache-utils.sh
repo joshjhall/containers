@@ -32,15 +32,6 @@ teardown() {
     unset TEST_TEMP_DIR USER_UID USER_GID 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell that sources the file with mocked log_command and log_error
 _run_cache_subshell() {
     bash -c "
@@ -170,22 +161,22 @@ test_create_cache_directories_error_without_user_uid() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_create_language_cache "Defines create_language_cache function"
-run_test_with_setup test_defines_create_language_caches "Defines create_language_caches function"
-run_test_with_setup test_defines_create_cache_directories "Defines create_cache_directories function"
-run_test_with_setup test_exports_create_language_cache "create_language_cache is exported"
-run_test_with_setup test_exports_create_language_caches "create_language_caches is exported"
-run_test_with_setup test_exports_create_cache_directories "create_cache_directories is exported"
-run_test_with_setup test_uses_cache_base_path "Uses /cache as base path"
-run_test_with_setup test_uses_0755_permissions "Uses 0755 permissions"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_create_language_cache "Defines create_language_cache function"
+run_test test_defines_create_language_caches "Defines create_language_caches function"
+run_test test_defines_create_cache_directories "Defines create_cache_directories function"
+run_test test_exports_create_language_cache "create_language_cache is exported"
+run_test test_exports_create_language_caches "create_language_caches is exported"
+run_test test_exports_create_cache_directories "create_cache_directories is exported"
+run_test test_uses_cache_base_path "Uses /cache as base path"
+run_test test_uses_0755_permissions "Uses 0755 permissions"
 
 # Functional tests
-run_test_with_setup test_create_language_cache_error_without_user_uid "create_language_cache errors when USER_UID unset"
-run_test_with_setup test_create_language_cache_error_without_user_gid "create_language_cache errors when USER_GID unset"
-run_test_with_setup test_create_language_caches_error_no_arguments "create_language_caches errors with no arguments"
-run_test_with_setup test_create_cache_directories_error_no_arguments "create_cache_directories errors with no arguments"
-run_test_with_setup test_create_cache_directories_error_without_user_uid "create_cache_directories errors when USER_UID unset"
+run_test test_create_language_cache_error_without_user_uid "create_language_cache errors when USER_UID unset"
+run_test test_create_language_cache_error_without_user_gid "create_language_cache errors when USER_GID unset"
+run_test test_create_language_caches_error_no_arguments "create_language_caches errors with no arguments"
+run_test test_create_cache_directories_error_no_arguments "create_cache_directories errors with no arguments"
+run_test test_create_cache_directories_error_without_user_uid "create_cache_directories errors when USER_UID unset"
 
 # Generate test report
 generate_report

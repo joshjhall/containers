@@ -524,39 +524,29 @@ test_no_upstream_version_resolution() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_cache_dirs_created "GOPATH workspace dirs are created under /cache/go"
-run_test_with_setup test_bashrc_env_matches_script "Shipped bashrc exports golang.sh's cache layout"
-run_test_with_setup test_bashrc_aliases_loaded "Shipped bashrc defines Go aliases and helpers"
-run_test_with_setup test_startup_and_verify_scripts_installed "Startup and test-go scripts are installed"
-run_test_with_setup test_luggage_install_failure_aborts "luggage install failure is not swallowed"
-run_test_with_setup test_luggage_install_argv "luggage install receives the exact argv"
-run_test_with_setup test_luggage_install_honors_containers_db "CONTAINERS_DB override reaches luggage --catalog"
-run_test_with_setup test_luggage_install_honors_username "USERNAME override reaches luggage --user"
-run_test_with_setup test_partial_version_resolves_to_top_level_version "Partial pin resolves to the top-level version"
-run_test_with_setup test_resolve_parses_last_key_without_comma "Resolve parses a version with no trailing comma"
-run_test_with_setup test_exact_version_skips_resolve "Exact pin skips resolution"
-run_test_with_setup test_resolve_failure_surfaces_luggage_error "Failed resolve surfaces luggage's error"
-run_test_with_setup test_resolve_without_version_fails_closed "Resolve output without a version fails closed"
-run_test_with_setup test_pre_floor_versions_refused "Go below 1.22 is refused up front"
-run_test_with_setup test_bare_major_rejected_by_validation "Bare major GO_VERSION is rejected by validation"
-run_test_with_setup test_non_1x_major_reaches_resolve "Non-1.x partial reaches resolve"
-run_test_with_setup test_extractor_refuses_missing_block "Version-block extractor refuses a script without one"
-run_test_with_setup test_extractor_refuses_unterminated_block "Version-block extractor refuses a block missing its closing fi"
-run_test_with_setup test_extractor_reports_unreadable_script "Version-block extractor reports an unreadable script as unreadable"
-run_test_with_setup test_extractor_escapes_luggage_path "Version-block extractor substitutes a sed-special luggage path verbatim"
-run_test_with_setup test_no_inline_go_install "No inline Go download/verify/extract remains"
-run_test_with_setup test_no_upstream_version_resolution "No upstream resolve_go_version remains"
+run_test test_cache_dirs_created "GOPATH workspace dirs are created under /cache/go"
+run_test test_bashrc_env_matches_script "Shipped bashrc exports golang.sh's cache layout"
+run_test test_bashrc_aliases_loaded "Shipped bashrc defines Go aliases and helpers"
+run_test test_startup_and_verify_scripts_installed "Startup and test-go scripts are installed"
+run_test test_luggage_install_failure_aborts "luggage install failure is not swallowed"
+run_test test_luggage_install_argv "luggage install receives the exact argv"
+run_test test_luggage_install_honors_containers_db "CONTAINERS_DB override reaches luggage --catalog"
+run_test test_luggage_install_honors_username "USERNAME override reaches luggage --user"
+run_test test_partial_version_resolves_to_top_level_version "Partial pin resolves to the top-level version"
+run_test test_resolve_parses_last_key_without_comma "Resolve parses a version with no trailing comma"
+run_test test_exact_version_skips_resolve "Exact pin skips resolution"
+run_test test_resolve_failure_surfaces_luggage_error "Failed resolve surfaces luggage's error"
+run_test test_resolve_without_version_fails_closed "Resolve output without a version fails closed"
+run_test test_pre_floor_versions_refused "Go below 1.22 is refused up front"
+run_test test_bare_major_rejected_by_validation "Bare major GO_VERSION is rejected by validation"
+run_test test_non_1x_major_reaches_resolve "Non-1.x partial reaches resolve"
+run_test test_extractor_refuses_missing_block "Version-block extractor refuses a script without one"
+run_test test_extractor_refuses_unterminated_block "Version-block extractor refuses a block missing its closing fi"
+run_test test_extractor_reports_unreadable_script "Version-block extractor reports an unreadable script as unreadable"
+run_test test_extractor_escapes_luggage_path "Version-block extractor substitutes a sed-special luggage path verbatim"
+run_test test_no_inline_go_install "No inline Go download/verify/extract remains"
+run_test test_no_upstream_version_resolution "No upstream resolve_go_version remains"
 
 # Generate test report
 generate_report

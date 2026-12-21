@@ -48,14 +48,6 @@ teardown() {
     unset TEST_TEMP_DIR STUB_CALL_LOG STUB_EXIT_CODE SKIP_GIT_SETUP 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run the script under test with only the stub dir on PATH.
 _run_script() {
     env -u BASH_ENV PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
@@ -216,12 +208,12 @@ run_test test_installed_after_op_secrets "Prefix sorts after op secrets"
 run_test test_dockerfile_installs_script "Dockerfile installs the script"
 
 # Behavioral tests
-run_test_with_setup test_invokes_setup_git "Invokes setup-git"
-run_test_with_setup test_skip_gate_works "Skip gate works"
-run_test_with_setup test_missing_setup_git_clean_exit "Missing setup-git → clean exit"
-run_test_with_setup test_setup_git_failure_non_fatal "setup-git failure is non-fatal"
-run_test_with_setup test_setup_git_failure_warns "setup-git failure warns"
-run_test_with_setup test_idempotent "Idempotent (run twice)"
+run_test test_invokes_setup_git "Invokes setup-git"
+run_test test_skip_gate_works "Skip gate works"
+run_test test_missing_setup_git_clean_exit "Missing setup-git → clean exit"
+run_test test_setup_git_failure_non_fatal "setup-git failure is non-fatal"
+run_test test_setup_git_failure_warns "setup-git failure warns"
+run_test test_idempotent "Idempotent (run twice)"
 
 # Generate test report
 generate_report

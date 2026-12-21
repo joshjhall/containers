@@ -173,33 +173,26 @@ EOF
 # ============================================================================
 # Run all tests
 # ============================================================================
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
 
-run_test_with_setup test_source_script_exists_and_is_executable \
+run_test test_source_script_exists_and_is_executable \
     "Source script exists and is executable"
 
-run_test_with_setup test_build_env_uid_gid_override_passed_args \
+run_test test_build_env_uid_gid_override_passed_args \
     "build-env ACTUAL_UID/ACTUAL_GID override passed-in args"
 
-run_test_with_setup test_build_env_username_passed_through \
+run_test test_build_env_username_passed_through \
     "build-env present: USERNAME positional arg passed through"
 
-run_test_with_setup test_build_env_default_username_is_developer \
+run_test test_build_env_default_username_is_developer \
     "build-env present: default USERNAME is developer when omitted"
 
-run_test_with_setup test_no_build_env_all_args_pass_through \
+run_test test_no_build_env_all_args_pass_through \
     "no build-env: all args pass through unchanged"
 
-run_test_with_setup test_no_build_env_correct_arg_count \
+run_test test_no_build_env_correct_arg_count \
     "no build-env: feature script receives correct arg count"
 
-run_test_with_setup test_build_env_only_actual_uid_gid_falls_back \
+run_test test_build_env_only_actual_uid_gid_falls_back \
     "build-env with only ACTUAL_UID: GID falls back to passed value"
 
 # Generate test report

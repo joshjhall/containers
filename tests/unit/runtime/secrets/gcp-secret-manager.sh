@@ -34,14 +34,6 @@ teardown() {
         TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run subshell with source file loaded
 _run_gcp_subshell() {
     bash -c "
@@ -307,39 +299,39 @@ test_get_metadata_when_disabled() {
 # ============================================================================
 
 # Static analysis
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_load_secrets_from_gcp "Defines load_secrets_from_gcp function"
-run_test_with_setup test_defines_gcp_authenticate "Defines gcp_authenticate function"
-run_test_with_setup test_defines_gcp_get_project_id "Defines gcp_get_project_id function"
-run_test_with_setup test_defines_health_check "Defines health check function"
-run_test_with_setup test_metadata_server_fallback "Metadata server fallback for project ID"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_load_secrets_from_gcp "Defines load_secrets_from_gcp function"
+run_test test_defines_gcp_authenticate "Defines gcp_authenticate function"
+run_test test_defines_gcp_get_project_id "Defines gcp_get_project_id function"
+run_test test_defines_health_check "Defines health check function"
+run_test test_metadata_server_fallback "Metadata server fallback for project ID"
 
 # Main function
-run_test_with_setup test_disabled_when_not_enabled "Disabled when GCP_SECRETS_ENABLED=false"
-run_test_with_setup test_disabled_by_default "Disabled by default"
-run_test_with_setup test_returns_error_when_gcloud_missing "Error when gcloud CLI missing"
+run_test test_disabled_when_not_enabled "Disabled when GCP_SECRETS_ENABLED=false"
+run_test test_disabled_by_default "Disabled by default"
+run_test test_returns_error_when_gcloud_missing "Error when gcloud CLI missing"
 
 # Project ID resolution
-run_test_with_setup test_project_id_from_env "Project ID from environment"
-run_test_with_setup test_project_id_from_gcloud_config "Project ID from gcloud config"
-run_test_with_setup test_project_id_missing_returns_error "Error when project ID not found"
+run_test test_project_id_from_env "Project ID from environment"
+run_test test_project_id_from_gcloud_config "Project ID from gcloud config"
+run_test test_project_id_missing_returns_error "Error when project ID not found"
 
 # Name normalization
-run_test_with_setup test_hyphens_to_underscores_in_source "Hyphens converted to underscores"
-run_test_with_setup test_uppercase_conversion_in_source "Names converted to uppercase"
+run_test test_hyphens_to_underscores_in_source "Hyphens converted to underscores"
+run_test test_uppercase_conversion_in_source "Names converted to uppercase"
 
 # Authentication
-run_test_with_setup test_service_account_key_validation "Service account key validation"
-run_test_with_setup test_auth_with_active_account "Auth with active gcloud account"
+run_test test_service_account_key_validation "Service account key validation"
+run_test test_auth_with_active_account "Auth with active gcloud account"
 
 # Health check
-run_test_with_setup test_health_check_when_disabled "Health check passes when disabled"
-run_test_with_setup test_health_check_without_gcloud "Health check fails without gcloud"
+run_test test_health_check_when_disabled "Health check passes when disabled"
+run_test test_health_check_without_gcloud "Health check fails without gcloud"
 
 # Metadata functions
-run_test_with_setup test_get_secret_metadata_requires_name "Get metadata requires name"
-run_test_with_setup test_list_versions_requires_name "List versions requires name"
-run_test_with_setup test_get_metadata_when_disabled "Get metadata fails when disabled"
+run_test test_get_secret_metadata_requires_name "Get metadata requires name"
+run_test test_list_versions_requires_name "List versions requires name"
+run_test test_get_metadata_when_disabled "Get metadata fails when disabled"
 
 # Generate test report
 generate_report

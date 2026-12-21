@@ -32,14 +32,6 @@ teardown() {
     unset SECRET_LOADER_ENABLED SECRET_LOADER_FAIL_ON_ERROR TEST_TEMP_DIR 2>/dev/null || true
 }
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # Static Analysis Tests
 # ============================================================================
@@ -87,14 +79,14 @@ test_script_path_is_correct() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_checks_secret_loader_enabled "Checks SECRET_LOADER_ENABLED"
-run_test_with_setup test_sources_load_secrets "Sources load-secrets.sh"
-run_test_with_setup test_calls_load_all_secrets "Calls load_all_secrets"
-run_test_with_setup test_checks_fail_on_error "Checks FAIL_ON_ERROR"
-run_test_with_setup test_handles_missing_script "Handles missing script"
-run_test_with_setup test_continues_on_failure_by_default "Continues on failure by default"
-run_test_with_setup test_script_path_is_correct "Script path is correct"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_checks_secret_loader_enabled "Checks SECRET_LOADER_ENABLED"
+run_test test_sources_load_secrets "Sources load-secrets.sh"
+run_test test_calls_load_all_secrets "Calls load_all_secrets"
+run_test test_checks_fail_on_error "Checks FAIL_ON_ERROR"
+run_test test_handles_missing_script "Handles missing script"
+run_test test_continues_on_failure_by_default "Continues on failure by default"
+run_test test_script_path_is_correct "Script path is correct"
 
 # Generate test report
 generate_report

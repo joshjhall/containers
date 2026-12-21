@@ -92,21 +92,15 @@ test_validation() {
     [ -x "$validate_script" ] && assert_true true "Validation script ready" || assert_true false "Validation script not ready"
 }
 
-run_test_with_setup() {
-    setup
-    run_test "$1" "$2"
-    teardown
-}
-
-run_test_with_setup test_script_exists "Script exists test"
-run_test_with_setup test_output_format "Output format test"
-run_test_with_setup test_error_handling "Error handling test"
-run_test_with_setup test_permissions "Permissions test"
-run_test_with_setup test_directory_structure "Directory structure test"
-run_test_with_setup test_environment_variables "Environment variables test"
-run_test_with_setup test_command_execution "Command execution test"
-run_test_with_setup test_logging "Logging test"
-run_test_with_setup test_configuration "Configuration test"
-run_test_with_setup test_validation "Validation test"
+run_test test_script_exists "Script exists test"
+run_test test_output_format "Output format test"
+run_test test_error_handling "Error handling test"
+run_test test_permissions "Permissions test"
+run_test test_directory_structure "Directory structure test"
+run_test test_environment_variables "Environment variables test"
+run_test test_command_execution "Command execution test"
+run_test test_logging "Logging test"
+run_test test_configuration "Configuration test"
+run_test test_validation "Validation test"
 
 generate_report

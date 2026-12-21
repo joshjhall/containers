@@ -33,15 +33,6 @@ teardown() {
     unset CURRENT_JSON_LOG_FILE JSON_LOG_DIR CURRENT_FEATURE 2>/dev/null || true
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Helper: run a subshell with JSON logging disabled (for json_escape tests)
 _run_json_subshell() {
     bash -c "
@@ -291,44 +282,44 @@ test_build_correlation_id_format() {
 # ============================================================================
 
 # Static analysis - function definitions
-run_test_with_setup test_strict_mode "Script uses strict mode"
-run_test_with_setup test_defines_json_escape "Defines json_escape function"
-run_test_with_setup test_defines_json_log_init "Defines json_log_init function"
-run_test_with_setup test_defines_json_log_event "Defines json_log_event function"
-run_test_with_setup test_defines_json_log_command "Defines json_log_command function"
-run_test_with_setup test_defines_json_log_error "Defines json_log_error function"
-run_test_with_setup test_defines_json_log_warning "Defines json_log_warning function"
-run_test_with_setup test_defines_json_log_feature_end "Defines json_log_feature_end function"
-run_test_with_setup test_defines_json_log_build_metadata "Defines json_log_build_metadata function"
+run_test test_strict_mode "Script uses strict mode"
+run_test test_defines_json_escape "Defines json_escape function"
+run_test test_defines_json_log_init "Defines json_log_init function"
+run_test test_defines_json_log_event "Defines json_log_event function"
+run_test test_defines_json_log_command "Defines json_log_command function"
+run_test test_defines_json_log_error "Defines json_log_error function"
+run_test test_defines_json_log_warning "Defines json_log_warning function"
+run_test test_defines_json_log_feature_end "Defines json_log_feature_end function"
+run_test test_defines_json_log_build_metadata "Defines json_log_build_metadata function"
 
 # Static analysis - exports
-run_test_with_setup test_exports_json_escape "json_escape is exported"
-run_test_with_setup test_exports_json_log_init "json_log_init is exported"
-run_test_with_setup test_exports_json_log_event "json_log_event is exported"
-run_test_with_setup test_exports_json_log_command "json_log_command is exported"
-run_test_with_setup test_exports_json_log_error "json_log_error is exported"
-run_test_with_setup test_exports_json_log_warning "json_log_warning is exported"
-run_test_with_setup test_exports_json_log_feature_end "json_log_feature_end is exported"
-run_test_with_setup test_exports_json_log_build_metadata "json_log_build_metadata is exported"
+run_test test_exports_json_escape "json_escape is exported"
+run_test test_exports_json_log_init "json_log_init is exported"
+run_test test_exports_json_log_event "json_log_event is exported"
+run_test test_exports_json_log_command "json_log_command is exported"
+run_test test_exports_json_log_error "json_log_error is exported"
+run_test test_exports_json_log_warning "json_log_warning is exported"
+run_test test_exports_json_log_feature_end "json_log_feature_end is exported"
+run_test test_exports_json_log_build_metadata "json_log_build_metadata is exported"
 
 # Static analysis - patterns
-run_test_with_setup test_enable_json_logging_toggle "ENABLE_JSON_LOGGING toggle present"
-run_test_with_setup test_iso8601_timestamp_pattern "ISO 8601 timestamp pattern present"
-run_test_with_setup test_correlation_id_pattern "BUILD_CORRELATION_ID pattern present"
-run_test_with_setup test_jsonl_format "JSONL file format used"
+run_test test_enable_json_logging_toggle "ENABLE_JSON_LOGGING toggle present"
+run_test test_iso8601_timestamp_pattern "ISO 8601 timestamp pattern present"
+run_test test_correlation_id_pattern "BUILD_CORRELATION_ID pattern present"
+run_test test_jsonl_format "JSONL file format used"
 
 # Functional tests - json_escape
-run_test_with_setup test_json_escape_backslashes "json_escape handles backslashes"
-run_test_with_setup test_json_escape_double_quotes "json_escape handles double quotes"
-run_test_with_setup test_json_escape_newlines "json_escape handles newlines"
-run_test_with_setup test_json_escape_tabs "json_escape handles tabs"
+run_test test_json_escape_backslashes "json_escape handles backslashes"
+run_test test_json_escape_double_quotes "json_escape handles double quotes"
+run_test test_json_escape_newlines "json_escape handles newlines"
+run_test test_json_escape_tabs "json_escape handles tabs"
 
 # Functional tests - json_log_event
-run_test_with_setup test_json_log_event_returns_0_when_disabled "json_log_event returns 0 when disabled"
-run_test_with_setup test_json_log_event_writes_to_file "json_log_event writes to JSONL file when enabled"
-run_test_with_setup test_json_log_command_includes_duration "json_log_command includes duration metrics"
-run_test_with_setup test_json_log_command_error_level_on_nonzero_exit "json_log_command sets ERROR level on non-zero exit"
-run_test_with_setup test_build_correlation_id_format "BUILD_CORRELATION_ID format validation"
+run_test test_json_log_event_returns_0_when_disabled "json_log_event returns 0 when disabled"
+run_test test_json_log_event_writes_to_file "json_log_event writes to JSONL file when enabled"
+run_test test_json_log_command_includes_duration "json_log_command includes duration metrics"
+run_test test_json_log_command_error_level_on_nonzero_exit "json_log_command sets ERROR level on non-zero exit"
+run_test test_build_correlation_id_format "BUILD_CORRELATION_ID format validation"
 
 # Generate test report
 generate_report

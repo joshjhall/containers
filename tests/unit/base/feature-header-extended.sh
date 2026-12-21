@@ -320,27 +320,17 @@ test_install_feature_test_script_rejects_bad_input() {
         "A script missing its placeholder is not left installed"
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_include_guard_prevents_reexecution "Include guard prevents re-execution"
-run_test_with_setup test_create_symlink_valid_target "create_symlink with valid target creates link"
-run_test_with_setup test_create_symlink_missing_target "create_symlink with missing target logs warning"
-run_test_with_setup test_create_symlink_missing_arguments "create_symlink with missing args returns 1"
-run_test_with_setup test_create_secure_temp_dir_returns_valid_dir "create_secure_temp_dir returns valid dir with 755 perms"
-run_test_with_setup test_build_env_uid_priority "build-env ACTUAL_UID takes priority over defaults"
-run_test_with_setup test_debian_version_exported "DEBIAN_VERSION or UBUNTU_VERSION is exported"
-run_test_with_setup test_install_feature_test_script_lsp_false "install_feature_test_script bakes CHECK_LSP=false (#1001)"
-run_test_with_setup test_install_feature_test_script_lsp_true "install_feature_test_script bakes CHECK_LSP=true (#1001)"
-run_test_with_setup test_install_feature_test_script_rejects_bad_input "install_feature_test_script fails the build on bad input (#1001)"
+run_test test_include_guard_prevents_reexecution "Include guard prevents re-execution"
+run_test test_create_symlink_valid_target "create_symlink with valid target creates link"
+run_test test_create_symlink_missing_target "create_symlink with missing target logs warning"
+run_test test_create_symlink_missing_arguments "create_symlink with missing args returns 1"
+run_test test_create_secure_temp_dir_returns_valid_dir "create_secure_temp_dir returns valid dir with 755 perms"
+run_test test_build_env_uid_priority "build-env ACTUAL_UID takes priority over defaults"
+run_test test_debian_version_exported "DEBIAN_VERSION or UBUNTU_VERSION is exported"
+run_test test_install_feature_test_script_lsp_false "install_feature_test_script bakes CHECK_LSP=false (#1001)"
+run_test test_install_feature_test_script_lsp_true "install_feature_test_script bakes CHECK_LSP=true (#1001)"
+run_test test_install_feature_test_script_rejects_bad_input "install_feature_test_script fails the build on bad input (#1001)"
 
 # Generate test report
 generate_report

@@ -263,16 +263,6 @@ EOF
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # ============================================================================
 # GPG Verification Tests
 # ============================================================================
@@ -343,16 +333,16 @@ test_gpg_installed() {
 }
 
 # Run all tests
-run_test_with_setup test_aws_cli_installation "AWS CLI installation"
-run_test_with_setup test_aws_config_directory "AWS config directory setup"
-run_test_with_setup test_aws_credentials "AWS credentials file"
-run_test_with_setup test_aws_config "AWS config file"
-run_test_with_setup test_aws_environment "AWS environment variables"
-run_test_with_setup test_aws_aliases "AWS CLI aliases"
-run_test_with_setup test_aws_sso "AWS SSO configuration"
-run_test_with_setup test_aws_completion "AWS CLI completion"
-run_test_with_setup test_sam_cli "SAM CLI availability"
-run_test_with_setup test_aws_verification "AWS verification script"
+run_test test_aws_cli_installation "AWS CLI installation"
+run_test test_aws_config_directory "AWS config directory setup"
+run_test test_aws_credentials "AWS credentials file"
+run_test test_aws_config "AWS config file"
+run_test test_aws_environment "AWS environment variables"
+run_test test_aws_aliases "AWS CLI aliases"
+run_test test_aws_sso "AWS SSO configuration"
+run_test test_aws_completion "AWS CLI completion"
+run_test test_sam_cli "SAM CLI availability"
+run_test test_aws_verification "AWS verification script"
 
 # Run GPG verification tests
 run_test test_aws_gpg_verification "aws.sh uses GPG signature verification"

@@ -128,25 +128,15 @@ test_no_add_to_system_path() {
     fi
 }
 
-# Run tests with setup/teardown
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Run all tests
-run_test_with_setup test_safe_add_to_path_exists "safe_add_to_path function exists"
-run_test_with_setup test_safe_add_to_path_valid_directory "Accepts valid directory"
-run_test_with_setup test_safe_add_to_path_nonexistent "Rejects non-existent directory"
-run_test_with_setup test_safe_add_to_path_world_writable "Rejects world-writable directory"
-run_test_with_setup test_safe_add_to_path_empty "Rejects empty path"
-run_test_with_setup test_safe_add_to_path_no_duplicates "Prevents duplicate entries"
-run_test_with_setup test_safe_add_to_path_prepends "Prepends to PATH"
-run_test_with_setup test_no_add_to_system_path "add_to_system_path not defined in shared"
+run_test test_safe_add_to_path_exists "safe_add_to_path function exists"
+run_test test_safe_add_to_path_valid_directory "Accepts valid directory"
+run_test test_safe_add_to_path_nonexistent "Rejects non-existent directory"
+run_test test_safe_add_to_path_world_writable "Rejects world-writable directory"
+run_test test_safe_add_to_path_empty "Rejects empty path"
+run_test test_safe_add_to_path_no_duplicates "Prevents duplicate entries"
+run_test test_safe_add_to_path_prepends "Prepends to PATH"
+run_test test_no_add_to_system_path "add_to_system_path not defined in shared"
 
 # Generate test report
 generate_report

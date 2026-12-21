@@ -464,68 +464,59 @@ test_injection_with_pipes() {
 # Run all tests
 # ============================================================================
 
-run_test_with_setup() {
-    local test_function="$1"
-    local test_description="$2"
-
-    setup
-    run_test "$test_function" "$test_description"
-    teardown
-}
-
 # Semver tests
-run_test_with_setup test_semver_empty_string "Semver: Empty string error message"
-run_test_with_setup test_semver_invalid_format_missing_patch "Semver: Missing patch error message"
-run_test_with_setup test_semver_invalid_format_with_alpha "Semver: Alpha suffix error message"
-run_test_with_setup test_semver_invalid_format_with_v_prefix "Semver: v-prefix error message"
-run_test_with_setup test_semver_injection_attempt "Semver: Injection attempt error message"
-run_test_with_setup test_semver_valid_version_passes "Semver: Valid version passes"
+run_test test_semver_empty_string "Semver: Empty string error message"
+run_test test_semver_invalid_format_missing_patch "Semver: Missing patch error message"
+run_test test_semver_invalid_format_with_alpha "Semver: Alpha suffix error message"
+run_test test_semver_invalid_format_with_v_prefix "Semver: v-prefix error message"
+run_test test_semver_injection_attempt "Semver: Injection attempt error message"
+run_test test_semver_valid_version_passes "Semver: Valid version passes"
 
 # Flexible version tests
-run_test_with_setup test_flexible_empty_string "Flexible: Empty string error message"
-run_test_with_setup test_flexible_invalid_format_single_number "Flexible: Single number error message"
-run_test_with_setup test_flexible_valid_xy_format "Flexible: Valid X.Y format passes"
-run_test_with_setup test_flexible_valid_xyz_format "Flexible: Valid X.Y.Z format passes"
+run_test test_flexible_empty_string "Flexible: Empty string error message"
+run_test test_flexible_invalid_format_single_number "Flexible: Single number error message"
+run_test test_flexible_valid_xy_format "Flexible: Valid X.Y format passes"
+run_test test_flexible_valid_xyz_format "Flexible: Valid X.Y.Z format passes"
 
 # Node version tests
-run_test_with_setup test_node_version_empty_string "Node: Empty string error message"
-run_test_with_setup test_node_version_invalid_characters "Node: Invalid characters error message"
-run_test_with_setup test_node_version_valid_major_only "Node: Valid major-only passes"
-run_test_with_setup test_node_version_valid_xy_format "Node: Valid X.Y passes"
-run_test_with_setup test_node_version_valid_xyz_format "Node: Valid X.Y.Z passes"
+run_test test_node_version_empty_string "Node: Empty string error message"
+run_test test_node_version_invalid_characters "Node: Invalid characters error message"
+run_test test_node_version_valid_major_only "Node: Valid major-only passes"
+run_test test_node_version_valid_xy_format "Node: Valid X.Y passes"
+run_test test_node_version_valid_xyz_format "Node: Valid X.Y.Z passes"
 
 # Python version tests (flexible: X, X.Y, X.Y.Z)
-run_test_with_setup test_python_version_empty_string "Python: Empty string error message"
-run_test_with_setup test_python_version_valid_major_only "Python: Valid major-only passes"
-run_test_with_setup test_python_version_valid_xy_format "Python: Valid X.Y passes"
-run_test_with_setup test_python_version_valid_xyz_format "Python: Valid X.Y.Z passes"
-run_test_with_setup test_python_version_invalid_characters "Python: Invalid characters error message"
+run_test test_python_version_empty_string "Python: Empty string error message"
+run_test test_python_version_valid_major_only "Python: Valid major-only passes"
+run_test test_python_version_valid_xy_format "Python: Valid X.Y passes"
+run_test test_python_version_valid_xyz_format "Python: Valid X.Y.Z passes"
+run_test test_python_version_invalid_characters "Python: Invalid characters error message"
 
 # Java version tests
-run_test_with_setup test_java_version_empty_string "Java: Empty string error message"
-run_test_with_setup test_java_version_invalid_format "Java: Invalid format error message"
-run_test_with_setup test_java_version_valid_major_only "Java: Valid major-only passes"
-run_test_with_setup test_java_version_valid_xy_format "Java: Valid X.Y passes"
-run_test_with_setup test_java_version_valid_xyz_format "Java: Valid X.Y.Z passes"
+run_test test_java_version_empty_string "Java: Empty string error message"
+run_test test_java_version_invalid_format "Java: Invalid format error message"
+run_test test_java_version_valid_major_only "Java: Valid major-only passes"
+run_test test_java_version_valid_xy_format "Java: Valid X.Y passes"
+run_test test_java_version_valid_xyz_format "Java: Valid X.Y.Z passes"
 
 # Rust version tests (flexible: X.Y, X.Y.Z, or channel)
-run_test_with_setup test_rust_version_empty_string "Rust: Empty string error message"
-run_test_with_setup test_rust_version_valid_xy_format "Rust: Valid X.Y passes"
-run_test_with_setup test_rust_version_valid_xyz_format "Rust: Valid X.Y.Z passes"
-run_test_with_setup test_rust_version_valid_stable_channel "Rust: Valid 'stable' passes"
-run_test_with_setup test_rust_version_valid_nightly_channel "Rust: Valid 'nightly' passes"
-run_test_with_setup test_rust_version_invalid_characters "Rust: Invalid characters error message"
+run_test test_rust_version_empty_string "Rust: Empty string error message"
+run_test test_rust_version_valid_xy_format "Rust: Valid X.Y passes"
+run_test test_rust_version_valid_xyz_format "Rust: Valid X.Y.Z passes"
+run_test test_rust_version_valid_stable_channel "Rust: Valid 'stable' passes"
+run_test test_rust_version_valid_nightly_channel "Rust: Valid 'nightly' passes"
+run_test test_rust_version_invalid_characters "Rust: Invalid characters error message"
 
 # Ruby version tests (flexible: X.Y, X.Y.Z)
-run_test_with_setup test_ruby_version_empty_string "Ruby: Empty string error message"
-run_test_with_setup test_ruby_version_valid_xy_format "Ruby: Valid X.Y passes"
-run_test_with_setup test_ruby_version_valid_xyz_format "Ruby: Valid X.Y.Z passes"
-run_test_with_setup test_ruby_version_invalid_characters "Ruby: Invalid characters error message"
+run_test test_ruby_version_empty_string "Ruby: Empty string error message"
+run_test test_ruby_version_valid_xy_format "Ruby: Valid X.Y passes"
+run_test test_ruby_version_valid_xyz_format "Ruby: Valid X.Y.Z passes"
+run_test test_ruby_version_invalid_characters "Ruby: Invalid characters error message"
 
 # Security tests
-run_test_with_setup test_injection_with_backticks "Security: Backtick injection blocked"
-run_test_with_setup test_injection_with_dollar_parens "Security: Dollar-paren injection blocked"
-run_test_with_setup test_injection_with_pipes "Security: Pipe injection blocked"
+run_test test_injection_with_backticks "Security: Backtick injection blocked"
+run_test test_injection_with_dollar_parens "Security: Dollar-paren injection blocked"
+run_test test_injection_with_pipes "Security: Pipe injection blocked"
 
 # Generate test report
 generate_report
