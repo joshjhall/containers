@@ -152,18 +152,70 @@ test_missing_everywhere_still_runs() {
         "No loader library (op-cli not installed): pass-through"
 }
 
+# Assert foreign cache $1 (it sets ID=$2) is refused by the real library, still
+# refused with only the mode check removed, and sourced once sed script $3 is
+# applied. $3 must strip -O and whatever else would also reject $1, so the
+# "sourced" result proves -O is what holds the line. Covers both readers: the
+# launcher (op_secrets_cache_get) and op_secrets_cache_load.
+_assert_foreign_refused() {
+    local foreign="$1" want_id="$2" breaking="$3"
+    local out
+    out=$(CACHE_FILE="$foreign" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)
+    assert_equals "ID=<unset>|" "$(printf '%s' "$out" | command tail -n1)" \
+        "Cache not owned by the user is never sourced"
+    assert_contains "$out" "refusing $foreign: is owned by uid" \
+        "The refusal names the owner check (#1941)"
+    local ma="$TEST_TEMP_DIR/lib-no-mode.sh" mb="$TEST_TEMP_DIR/lib-no-owner.sh" err
+    err=$(_mutant "$ma" "$_MUT_MODE" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "ID=<unset>|" \
+        "$(CACHE_FILE="$foreign" LIB_SRC="$ma" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID | command tail -n1)" \
+        "Mode check removed: -O alone still rejects the foreign cache"
+    err=$(_mutant "$mb" "$breaking" "$LIB_SRC") || {
+        assert_equals "" "$err" "mutation applies"
+        return
+    }
+    assert_equals "ID=${want_id}|" \
+        "$(CACHE_FILE="$foreign" LIB_SRC="$mb" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
+        "Mutant (-O removed) is caught: foreign cache sourced"
+    # The launcher only reaches op_secrets_cache_get; pin load too. ID is
+    # not on load's allowlist, so probe it via OP_SECRETS_EXPORT=true (the
+    # legacy path that sources the whole cache) to make sourcing visible.
+    local probe="OP_SECRETS_EXPORT=true op_secrets_cache_load '$foreign'; printf '%s' \"\${ID-<unset>}\""
+    assert_equals "<unset>[rc=0]" "$(_lib "$probe" | command tr -d '\n')" \
+        "load: foreign-owned cache is never sourced"
+    assert_equals "<unset>[rc=0]" "$(LIB_SRC="$ma" _lib "$probe" | command tr -d '\n')" \
+        "load: mode check removed, -O alone still rejects the foreign cache"
+    assert_equals "${want_id}[rc=0]" "$(LIB_SRC="$mb" _lib "$probe" | command tr -d '\n')" \
+        "load: mutant (-O removed) is caught: foreign cache sourced"
+}
+
+# The fixture is a regular file passed directly as the cache, not via a
+# symlink, so the ! -L check (#1904) cannot be what rejects it.
+#
+# Non-root: a root-owned /etc/os-release (it sets ID=...). It is 0644, so the
+# mode check rejects it too; the breaking mutant drops both checks.
+#
+# Root (#1944): every file root owns passes -O, and os-release is root's own.
+# Use a scratch cache chowned to uid 65534 at mode 0600: root can still read
+# it, its mode and inode pass, so -O is the ONLY failing check, and dropping
+# -O alone must make it sourced.
 test_foreign_cache_ignored() {
+    local foreign
     if [ "$(id -u)" = 0 ]; then
-        skip_test "running as root: every file passes -O"
+        foreign="$TEST_TEMP_DIR/foreign-cache"
+        printf 'export ID=%q\n' "foreign-cache" >"$foreign"
+        command chmod 600 "$foreign"
+        if ! command chown 65534 "$foreign" 2>/dev/null ||
+            [ "$(command stat -c %u -- "$foreign" 2>/dev/null)" != "65534" ]; then
+            skip_test "running as root but cannot chown a scratch file to uid 65534: -O untested"
+            return
+        fi
+        _assert_foreign_refused "$foreign" "foreign-cache" "$_MUT_OWNER"
         return
     fi
-    # A REGULAR root-owned, shell-sourceable file (it sets ID=...) passed
-    # directly as the cache — not via a symlink, so the ! -L check (#1904)
-    # cannot be what rejects it. It is 0644, so the mode check also rejects
-    # it; mutant A (mode check dropped, -O kept) proves -O alone still blocks
-    # it, and mutant B (both dropped) proves the file WOULD otherwise be
-    # sourced, so the assertions discriminate.
-    local foreign
     foreign=$(command readlink -f /etc/os-release 2>/dev/null) || foreign=""
     if [ -n "$foreign" ] && [ -f "$foreign" ] && [ ! -L "$foreign" ] && [ ! -O "$foreign" ] &&
         command grep -q '^ID=' "$foreign" 2>/dev/null; then
@@ -172,37 +224,7 @@ test_foreign_cache_ignored() {
             . "$foreign" 2>/dev/null
             printf '%s' "${ID:-}"
         )
-        local out
-        out=$(CACHE_FILE="$foreign" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)
-        assert_equals "ID=<unset>|" "$(printf '%s' "$out" | command tail -n1)" \
-            "Cache not owned by the user is never sourced"
-        assert_contains "$out" "refusing $foreign: is owned by uid" \
-            "The refusal names the owner check (#1941)"
-        local ma="$TEST_TEMP_DIR/lib-no-mode.sh" mb="$TEST_TEMP_DIR/lib-no-owner-no-mode.sh" err
-        err=$(_mutant "$ma" "$_MUT_MODE" "$LIB_SRC") || {
-            assert_equals "" "$err" "mutation applies"
-            return
-        }
-        assert_equals "ID=<unset>|" \
-            "$(CACHE_FILE="$foreign" LIB_SRC="$ma" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID | command tail -n1)" \
-            "Mode check removed: -O alone still rejects the foreign cache"
-        err=$(_mutant "$mb" "$_MUT_OWNER;$_MUT_MODE" "$LIB_SRC") || {
-            assert_equals "" "$err" "mutation applies"
-            return
-        }
-        assert_equals "ID=${host_id}|" \
-            "$(CACHE_FILE="$foreign" LIB_SRC="$mb" _run "$LAUNCHER_SRC" -- ID -- bash -c "$_PRINT" _ ID)" \
-            "Mutant (no -O, no mode guard) is caught: foreign cache sourced"
-        # The launcher only reaches op_secrets_cache_get; pin load too. ID is
-        # not on load's allowlist, so probe it via OP_SECRETS_EXPORT=true (the
-        # legacy path that sources the whole cache) to make sourcing visible.
-        local probe="OP_SECRETS_EXPORT=true op_secrets_cache_load '$foreign'; printf '%s' \"\${ID-<unset>}\""
-        assert_equals "<unset>[rc=0]" "$(_lib "$probe" | command tr -d '\n')" \
-            "load: foreign-owned cache is never sourced"
-        assert_equals "<unset>[rc=0]" "$(LIB_SRC="$ma" _lib "$probe" | command tr -d '\n')" \
-            "load: mode check removed, -O alone still rejects the foreign cache"
-        assert_equals "${host_id}[rc=0]" "$(LIB_SRC="$mb" _lib "$probe" | command tr -d '\n')" \
-            "load: mutant (no -O, no mode guard) is caught: foreign cache sourced"
+        _assert_foreign_refused "$foreign" "$host_id" "$_MUT_OWNER;$_MUT_MODE"
     else
         skip_test "no regular foreign-owned sourceable os-release on this host"
     fi
