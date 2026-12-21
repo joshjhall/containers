@@ -570,7 +570,8 @@ The refresh is throttled, so a slow or locked `op` does not stall every start:
 - **Failure back-off.** A failed or empty `op read` writes a value-free, mode
   0600 stamp next to the token file (`<token file>.backoff`). While that stamp
   is younger than `CLAUDE_AUTH_REFRESH_BACKOFF` seconds, the refresh is skipped
-  and the existing token is used. A successful refresh deletes the stamp.
+  and the existing token is used. With no token file to fall back on, the
+  stamp is ignored. A successful refresh deletes the stamp.
 - A timestamp in the future (clock skew) counts as stale, so neither skip can
   get stuck on. Set either variable to `0` to disable that check.
 - The `claude()` wrapper skips the refresh entirely for a lone `--version`,

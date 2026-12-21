@@ -86,7 +86,9 @@ if _recent "$TOKEN_FILE" "$MIN_AGE"; then
     _note "token refreshed under ${MIN_AGE}s ago; skipping"
     exit 0
 fi
-if _recent "$STAMP_FILE" "$BACKOFF"; then
+# Back off only when there is a token to fall back on: with none, every start
+# would otherwise run keyless for the whole window.
+if [ -s "$TOKEN_FILE" ] && _recent "$STAMP_FILE" "$BACKOFF"; then
     _note "backing off after a recent failed refresh; keeping existing token"
     exit 0
 fi
@@ -98,10 +100,16 @@ else
 fi
 
 if [ -z "$value" ]; then
-    # Value-free stamp: its mtime is the whole signal. Best effort — an
-    # unwritable dir just means no back-off.
-    { (umask 077 && printf 'refresh failed\n' >"$STAMP_FILE") &&
-        command chmod 600 "$STAMP_FILE"; } 2>/dev/null || true
+    # Value-free stamp: its mtime is the whole signal. Written via mktemp +
+    # rename like the token, so a symlink planted at the predictable path in a
+    # shared /dev/shm is replaced, never followed. Best effort — an unwritable
+    # dir just means no back-off.
+    stamp_tmp=$(umask 077 && command mktemp "$(command dirname "$STAMP_FILE")/.anthropic-auth-backoff.XXXXXX" 2>/dev/null) &&
+        { printf 'refresh failed\n' >"$stamp_tmp" &&
+            command chmod 600 "$stamp_tmp" &&
+            command mv -f "$stamp_tmp" "$STAMP_FILE"; } 2>/dev/null ||
+        command rm -f "${stamp_tmp:-}" 2>/dev/null
+    stamp_tmp=""
     _note "op read failed or returned nothing; keeping existing token"
     exit 0
 fi

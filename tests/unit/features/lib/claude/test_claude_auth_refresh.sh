@@ -329,6 +329,49 @@ test_refresh_backoff_tunable() {
     assert_equals "3" "$(_op_calls)" "BACKOFF=0 disables the back-off"
 }
 
+test_refresh_stamp_replaces_planted_symlink() {
+    # A symlink pre-planted at the predictable stamp path must be replaced by
+    # the rename, never written through (shared /dev/shm).
+    printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
+    printf 'victim-content' >"$TEST_TEMP_DIR/victim"
+    command chmod 644 "$TEST_TEMP_DIR/victim"
+    ln -s "$TEST_TEMP_DIR/victim" "$TEST_TEMP_DIR/token.backoff"
+    command touch -h -d '-400 seconds' "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "partial-2014" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "victim-content" "$(command cat "$TEST_TEMP_DIR/victim")" \
+        "stamp write does not follow a planted symlink"
+    assert_equals "644" "$(command stat -c '%a' "$TEST_TEMP_DIR/victim")" \
+        "symlink target's mode untouched"
+    if [ -L "$TEST_TEMP_DIR/token.backoff" ]; then
+        fail_test "stamp path is still the planted symlink"
+    else
+        pass_test "stamp path replaced by a regular file"
+    fi
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name '.anthropic-auth-backoff.*')" \
+        "stamp temp file cleaned up"
+}
+
+test_refresh_no_backoff_without_token() {
+    # No token to fall back on: a young stamp must not keep every start keyless.
+    printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
+    _stub_op "first-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "missing token file ignores the back-off"
+    assert_equals "first-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "token created despite a young stamp"
+}
+
+test_refresh_invalid_tunables_use_defaults() {
+    printf 'fresh-key-2014' >"$TEST_TEMP_DIR/token"
+    _stub_op "new-key-2014" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=abc
+    assert_equals "0" "$(_op_calls)" "non-numeric MIN_AGE falls back to the 60s default"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=-5
+    assert_equals "0" "$(_op_calls)" "negative MIN_AGE falls back to the 60s default"
+    assert_equals "0" "$REFRESH_RC" "invalid tunables still exit 0"
+}
+
 test_refresh_success_clears_stamp() {
     printf 'old-key-2014' >"$TEST_TEMP_DIR/token"
     printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
@@ -692,6 +735,9 @@ run_test test_refresh_runs_when_token_old "refresh runs once the token is older 
 run_test test_refresh_runs_when_token_mtime_in_future "refresh treats a future token mtime as stale"
 run_test test_refresh_backs_off_after_failure "refresh backs off after a failed op read, then retries"
 run_test test_refresh_backoff_tunable "CLAUDE_AUTH_REFRESH_BACKOFF tunes and disables the back-off"
+run_test test_refresh_stamp_replaces_planted_symlink "back-off stamp replaces a planted symlink instead of following it"
+run_test test_refresh_no_backoff_without_token "back-off is ignored when there is no token file"
+run_test test_refresh_invalid_tunables_use_defaults "invalid MIN_AGE falls back to the default"
 run_test test_refresh_success_clears_stamp "successful refresh clears the back-off stamp"
 run_test test_wrapper_skips_refresh_for_version_and_help "claude() skips the refresh for a lone --version/--help"
 run_test test_wrapper_refreshes_for_real_invocations "claude() refreshes for every other invocation"
