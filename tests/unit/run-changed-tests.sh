@@ -671,6 +671,26 @@ $root/tests/unit/bin/lib/keyring-swap.sh" "$out" \
     /usr/bin/rm -rf "$root"
 }
 
+# The bashrc op-cli fixtures sit outside tests/unit/ like the ones above, so
+# without a dedicated arm an edit to them alone ran no suite at push time
+# (#1990). Pin the exact set: the three suites that source them, plus the
+# delegated lib's mirror sibling and parent suite.
+test_op_cli_bashrc_fixtures_map_to_every_sourcing_suite() {
+    local out
+    if ! _load_map_to_test; then
+        fail_test "could not extract map_to_test from $RUNNER"
+        return 0
+    fi
+
+    out=$(map_to_test "tests/lib/op-cli-bashrc-fixtures.sh" | command sort)
+    assert_equals "$TESTS_DIR/unit/features/lib/bashrc/op-cli-signals.sh
+$TESTS_DIR/unit/features/lib/bashrc/op-cli-writes.sh
+$TESTS_DIR/unit/features/lib/bashrc/op-cli.sh
+$TESTS_DIR/unit/features/lib/bashrc/op-secrets-cache.sh
+$TESTS_DIR/unit/features/op-cli.sh" "$out" \
+        "the op-cli bashrc fixtures must map to the three suites that source them plus the lib's other suites"
+}
+
 # A changed script plus its own changed suite map to the same path twice; the
 # runner must run each suite once.
 test_collect_dedupes_overlapping_inputs() {
@@ -916,6 +936,7 @@ run_test test_bin_nested_maps_by_relative_path "nested bin/** script maps by its
 run_test test_evidence_matrix_fixtures_map_to_every_suite "evidence-matrix shared fixtures map to every split suite (#1381, #1464)"
 run_test test_gpg_keyring_fixtures_map_to_every_sourcing_suite "gpg keyring shared fixtures map to every suite that sources them (#1456)"
 run_test test_gpg_keyring_fixtures_mapping_follows_glob "gpg keyring shared fixtures follow the keyring-swap*.sh glob (#1456)"
+run_test test_op_cli_bashrc_fixtures_map_to_every_sourcing_suite "op-cli bashrc shared fixtures map to every suite that sources them (#1990)"
 run_test test_collect_dedupes_overlapping_inputs "runner main block runs each overlapping suite once (#1031)"
 run_test test_collect_sets_run_all "runner main block sets RUN_ALL and stops at ALL (#1031)"
 run_test test_collect_go_test_sentinel "runner main block handles the GO_TEST sentinel (#1031)"

@@ -164,6 +164,16 @@ map_to_test() {
             return
             ;;
 
+        # The bashrc op-cli suites' shared fixtures and write-run harness
+        # (#1983, #1990) → every suite that sources them. Delegating to the
+        # lib collects the whole tests/unit/features/lib/bashrc/ mirror, so a
+        # split-out sibling runs without another edit here; the extra suites
+        # it brings are fast, never a dropped one.
+        tests/lib/op-cli-bashrc-fixtures.sh)
+            map_to_test "lib/features/lib/bashrc/op-cli.sh"
+            return
+            ;;
+
         # The workflow-scripts-dir suite's root-gated ownership fragment
         # (#1913) → the one suite that sources it. Outside tests/unit/ like the
         # fixtures above, so without this arm an edit to it runs nothing.
