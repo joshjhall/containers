@@ -42,8 +42,9 @@ _scan_wrapper_name() {
 }
 
 # _scan_setup_then_run_test FILE... — print FILE:LINE for a wrapper under
-# another name: a `setup; run_test ...` one-liner, or a `setup` line whose next
-# code line (blank and comment lines skipped) is `run_test`.
+# another name: a `setup; run_test ...` one-liner, or a `setup` line (optional
+# trailing `;` or comment) whose next code line (blank and comment lines
+# skipped) is `run_test`.
 _scan_setup_then_run_test() {
     command awk '
         FNR == 1 { prev = "" }
@@ -52,7 +53,7 @@ _scan_setup_then_run_test() {
             prev = ""
             next
         }
-        prev ~ /^[[:space:]]*setup[[:space:]]*$/ && /^[[:space:]]*run_test[[:space:]]/ {
+        prev ~ /^[[:space:]]*setup[[:space:]]*;?[[:space:]]*(#.*)?$/ && /^[[:space:]]*run_test[[:space:]]/ {
             print FILENAME ":" FNR
         }
         /^[[:space:]]*(#.*)?$/ { next }
@@ -91,7 +92,8 @@ ${WRAPPER_NAME}() {
 ${WRAPPER_NAME} test_x "x"
 EOF
     # Renamed-wrapper variants the shape scan must also catch: a blank line and
-    # a comment between setup and run_test, and a one-line `setup; run_test`.
+    # a comment between setup and run_test, a one-line `setup; run_test`, and a
+    # `setup;` or `setup  # comment` line directly above run_test.
     command cat >"$scratch/variants.sh" <<'EOF'
 gapped() {
     setup
@@ -101,6 +103,14 @@ gapped() {
     teardown
 }
 oneliner() { setup; run_test "$1" "$2"; teardown; }
+semi() {
+    setup;
+    run_test "$1" "$2"
+}
+commented() {
+    setup  # init scratch
+    run_test "$1" "$2"
+}
 EOF
     local name_hits renamed_hits variant_hits
     name_hits=$(_scan_wrapper_name "$scratch" | command wc -l)
@@ -126,7 +136,9 @@ EOF
     assert_equals "$scratch/suite.sh:3" "$renamed_hits" \
         "Shape scan flags the setup→run_test pair at its run_test line"
     assert_equals "$scratch/variants.sh:5
-$scratch/variants.sh:8" "$variant_hits" \
+$scratch/variants.sh:8
+$scratch/variants.sh:11
+$scratch/variants.sh:15" "$variant_hits" \
         "Shape scan flags gapped (blank/comment) and one-line setup→run_test wrappers"
 }
 
