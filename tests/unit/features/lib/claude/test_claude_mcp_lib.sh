@@ -1064,6 +1064,12 @@ test_configure_list_multiline_headers() {
         : >"$TEST_TEMP_DIR/claude.calls"
     done
 
+    # Headers only on a later line: still a header list, still one line
+    out=$(_in_lib MCPS=$'codegraph\nb=https://b.test/|X-Key: s3cret' -- 'configure_mcp_list "$MCPS" T' 2>&1)
+    assert_equals "$CODEGRAPH_ADD" "$(_adds)" "only the first line's entry is added"
+    assert_contains "$out" "must be on one line" "the operator is told here too"
+    assert_not_contains "$(_config)$out" "s3cret" "the later line's header goes nowhere"
+
     out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n' -- 'configure_mcp_list "$MCPS" T' 2>&1)
     assert_not_contains "$out" "must be on one line" "a trailing newline alone does not warn"
 }
