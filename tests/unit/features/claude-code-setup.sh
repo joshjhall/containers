@@ -2125,8 +2125,11 @@ test_claude_env_unsets_token() {
 }
 
 test_mcp_auto_auth_checks_file() {
-    # MCP auto-auth MUST check the secure token file
-    if command grep -q '\-s /dev/shm/anthropic-auth-token' "$CLAUDE_MCP_LIB"; then
+    # MCP auto-auth MUST check the secure token file, defaulting to /dev/shm
+    # (ANTHROPIC_AUTH_TOKEN_FILE overrides it, #1999; behaviour is pinned in
+    # tests/unit/features/lib/claude/test_claude_mcp_lib.sh).
+    # shellcheck disable=SC2016  # literal parameter expansion is the needle
+    if command grep -qF -- '-s "${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"' "$CLAUDE_MCP_LIB"; then
         pass_test "MCP auto-auth checks /dev/shm/anthropic-auth-token file"
     else
         fail_test "MCP auto-auth does not check /dev/shm/anthropic-auth-token file"

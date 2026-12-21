@@ -44,6 +44,9 @@ teardown() {
 
 # Run a snippet with the lib sourced, HOME on scratch, and a clean env.
 # Extra NAME=VALUE pairs before `--` are passed through; the rest is the snippet.
+# ANTHROPIC_AUTH_TOKEN_FILE defaults to a scratch path that does not exist, so
+# the container's real /dev/shm/anthropic-auth-token never opens the auto-auth
+# gate behind a test's back (#1999); a caller's own pair overrides it.
 _in_lib() {
     local -a envs=()
     while [ "$1" != "--" ]; do
@@ -52,7 +55,7 @@ _in_lib() {
     done
     shift
     command env -i BASH_ENV= HOME="$TEST_TEMP_DIR/home" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-        MCP_REGISTRY="$MCP_REGISTRY_SRC" "${envs[@]}" \
+        MCP_REGISTRY="$MCP_REGISTRY_SRC" ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/no-token-file" "${envs[@]}" \
         bash -c '. "$1"; shift; eval "$1"' _ "$LIB_UNDER_TEST" "$1"
 }
 
@@ -830,6 +833,98 @@ test_json_object_auto_auth_suppressed() {
     assert_not_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "Mutant (opt-out ignored) is caught"
 }
 
+# No ANTHROPIC_AUTH_TOKEN and no token file: none of the three auto-auth gates
+# may write an Authorization header (#1999). The harness points the token file
+# at a missing scratch path, so this holds even in a container whose real
+# /dev/shm/anthropic-auth-token exists. CLAUDE_MCP_AUTO_AUTH is deliberately
+# left at its default (on) so only the token check can close the gate.
+test_auto_auth_needs_a_token() {
+    local entry='api=https://h.example/mcp'
+    local bare='{"name":"j","type":"http","url":"https://j.example/mcp"}'
+    local hdrs='{"name":"j","type":"http","url":"https://j.example/mcp","headers":{"X-Team":"core"}}'
+    _in_lib ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    assert_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "configure_mcp_list: no token, no header"
+
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib OBJ="$bare" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    _assert_mutant_added j
+    assert_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object without headers: no token, no header"
+
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib OBJ="$hdrs" -- 'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "JSON object headers still injected"
+    assert_equals "null" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object with headers: no token, no header"
+
+    # An empty token file is no token (-s, not -e).
+    : >"$TEST_TEMP_DIR/empty-token"
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/empty-token" ENTRY="$entry" -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null
+    assert_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Empty token file: no header"
+
+    # Mutant: the helper always reports a token.
+    # shellcheck disable=SC2016
+    _use_mutant 's/\[ -n "\${ANTHROPIC_AUTH_TOKEN:-}" \] ||/true ||/' || return
+    _in_lib ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    assert_not_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Mutant (gate always open) is caught"
+
+    _use_mutant 's/\[ -s "\${ANTHROPIC_AUTH_TOKEN_FILE/[ -e "${ANTHROPIC_AUTH_TOKEN_FILE/' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/empty-token" ENTRY="$entry" -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    assert_not_equals "null" "$(_cfg '.mcpServers.api.headers.Authorization')" "Mutant (-e for -s) is caught"
+}
+
+# A non-empty token file named by ANTHROPIC_AUTH_TOKEN_FILE opens the gate with
+# no env token, and its absence closes it: the override, not the hard-coded
+# default path, decides (#1999).
+test_auto_auth_token_file_override() {
+    local entry='api=https://h.example/mcp' with without
+    # shellcheck disable=SC2016  # literal reference is the expected value
+    local ref='Bearer ${ANTHROPIC_AUTH_TOKEN}'
+    printf 'sk-scratch' >"$TEST_TEMP_DIR/token"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" ENTRY="$entry" -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null
+    assert_equals "$ref" "$(_cfg '.mcpServers.api.headers.Authorization')" "Override file opens the gate"
+
+    # Both configure_mcp_from_json_object call sites honour it too. With the
+    # no-token cases above, a call site reverted to the hard-coded path fails
+    # here on a host without /dev/shm/anthropic-auth-token and there on one with it.
+    local bare='{"name":"j","type":"http","url":"https://j.example/mcp"}'
+    local hdrs='{"name":"j","type":"http","url":"https://j.example/mcp","headers":{"X-Team":"core"}}'
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" OBJ="$bare" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object without headers: override opens the gate"
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" OBJ="$hdrs" -- \
+        'configure_mcp_from_json_object "$OBJ"' >/dev/null
+    assert_equals "core" "$(_cfg '.mcpServers.j.headers["X-Team"]')" "JSON object headers still injected"
+    assert_equals "$ref" "$(_cfg '.mcpServers.j.headers.Authorization')" "JSON object with headers: override opens the gate"
+
+    # The helper keeps the production default when the override is unset.
+    # shellcheck disable=SC2016
+    assert_contains "$(_in_lib -- 'declare -f _mcp_auth_token_available')" \
+        '${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}' "Default token path unchanged"
+
+    # Mutant: the helper ignores the override and reads the default path. The
+    # contract is "override set -> header, override missing -> none"; the mutant
+    # gives the same answer for both (header on a host with the real /dev/shm
+    # file, none on one without), so the pair can never match the contract.
+    # shellcheck disable=SC2016
+    _use_mutant 's|"\${ANTHROPIC_AUTH_TOKEN_FILE:-/dev/shm/anthropic-auth-token}"|/dev/shm/anthropic-auth-token|' || return
+    _in_lib ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/token" ENTRY="$entry" -- \
+        'configure_mcp_list "$ENTRY" T' >/dev/null
+    _assert_mutant_added api
+    with=$(_cfg '.mcpServers.api.headers.Authorization')
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    _in_lib ENTRY="$entry" -- 'configure_mcp_list "$ENTRY" T' >/dev/null
+    without=$(_cfg '.mcpServers.api.headers.Authorization')
+    assert_not_equals "$ref|null" "$with|$without" "Mutant (override ignored) is caught"
+}
+
 test_install_default_reports_success() {
     local out want="mcp add -s user -t stdio filesystem -- npx -y @modelcontextprotocol/server-filesystem /workspace"
     out=$(_in_lib -- '_install_default_mcp filesystem; echo "rc=$?"')
@@ -930,6 +1025,8 @@ run_test test_json_object_rejects_loopback_lookalike "configure_mcp_from_json_ob
 run_test test_list_http_auto_auth_opt_out "configure_mcp_list: CLAUDE_MCP_AUTO_AUTH=false suppresses auto-auth"
 run_test test_json_object_auto_auth "configure_mcp_from_json_object: auto-auth on HTTP objects"
 run_test test_json_object_auto_auth_suppressed "configure_mcp_from_json_object: explicit auth and opt-out suppress auto-auth"
+run_test test_auto_auth_needs_a_token "Auto-auth: no token and no token file, no Authorization header"
+run_test test_auto_auth_token_file_override "Auto-auth: ANTHROPIC_AUTH_TOKEN_FILE overrides the token path"
 run_test test_install_default_reports_success "_install_default_mcp: reports add success"
 run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
