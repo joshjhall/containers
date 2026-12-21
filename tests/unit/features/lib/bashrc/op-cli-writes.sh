@@ -466,6 +466,8 @@ _run_bg_writes() {
             fi
             command sleep 0.1
         done
+        # A stuck job must not write into the next run's sandbox.
+        [ "$done" = timeout ] && kill -KILL "$pid" 2>/dev/null
     fi
     command rm -f "$TEST_TEMP_DIR/bin/mv"
     [ -e "$TEST_TEMP_DIR/mv-hit" ] && mvhit=yes

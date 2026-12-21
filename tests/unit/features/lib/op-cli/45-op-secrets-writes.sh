@@ -558,6 +558,16 @@ STUB
 # must still exit promptly. mktemp fails both the op-stderr path and the
 # no-argument fallback; other mktemp calls (fetch dir, cache tmp) still work.
 # The foreground mutant changes the timing only if that branch really ran.
+# stderrtmps=0 holds by construction here, so refused=yes (the stub marks
+# that it refused the op-stderr template) is what proves the setup applied.
+_run_single_attempt_term() {
+    local v refused=no
+    command rm -f "$TEST_TEMP_DIR/mktemp-refused"
+    v=$(_run_pid_term "$1")
+    [ -e "$TEST_TEMP_DIR/mktemp-refused" ] && refused=yes
+    printf 'refused=%s %s' "$refused" "$v"
+}
+
 test_pid_term_interrupts_single_attempt_read() {
     _prepare_mock_env
     command cat >"$MOCK_BIN_DIR/op" <<STUB
@@ -570,16 +580,16 @@ fi
 exit 1
 STUB
     command chmod +x "$MOCK_BIN_DIR/op"
-    command cat >"$MOCK_BIN_DIR/mktemp" <<'STUB'
+    command cat >"$MOCK_BIN_DIR/mktemp" <<STUB
 #!/bin/bash
-[ "$#" -eq 0 ] && exit 1
-for a in "$@"; do case "$a" in *op-stderr*) exit 1 ;; esac; done
-exec /usr/bin/mktemp "$@"
+[ "\$#" -eq 0 ] && exit 1
+for a in "\$@"; do case "\$a" in *op-stderr*) : >"$TEST_TEMP_DIR/mktemp-refused"; exit 1 ;; esac; done
+exec /usr/bin/mktemp "\$@"
 STUB
     command chmod +x "$MOCK_BIN_DIR/mktemp"
     _reset_group_term
-    assert_equals "fast=yes rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
-        "$(_run_pid_term "$TEST_SCRIPT")" \
+    assert_equals "refused=yes fast=yes rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_single_attempt_term "$TEST_SCRIPT")" \
         "TERM to the script PID mid single-attempt op read: prompt exit, temps removed"
 
     # Mutation: the single-attempt `op read` back in the foreground.
@@ -590,8 +600,8 @@ STUB
         return
     }
     _reset_group_term
-    assert_equals "fast=no rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
-        "$(_run_pid_term "$m")" \
+    assert_equals "refused=yes fast=no rc=143 cachetmps=0 stderrtmps=0 fetchdirs=0" \
+        "$(_run_single_attempt_term "$m")" \
         "Mutant (foreground single-attempt op read) is caught: cleanup blocks until op finishes"
     command rm -f "$MOCK_BIN_DIR/mktemp"
 }
