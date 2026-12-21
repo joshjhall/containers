@@ -5,6 +5,26 @@
 # directly. Callers provide MCP_REGISTRY (path to mcp-registry.sh) and, for
 # credentialed registry entries, the mcp_registry_* functions it defines.
 
+# _trim comes from claude-trim-lib.sh beside this file, shared with
+# claude-plugin-lib.sh (#2008). Sourced here too because this lib is sourced on
+# its own by tests; CLAUDE_TRIM_LIB overrides the path. Unlike
+# `echo "$x" | xargs`, _trim does not interpret quotes or backslashes, so a
+# header value like `say "hi"` or `a\b` survives.
+case "${BASH_SOURCE[0]}" in
+    */*) _claude_trim_lib="${BASH_SOURCE[0]%/*}/claude-trim-lib.sh" ;;
+    *) _claude_trim_lib="./claude-trim-lib.sh" ;;
+esac
+_claude_trim_lib="${CLAUDE_TRIM_LIB:-$_claude_trim_lib}"
+if [ ! -r "$_claude_trim_lib" ]; then
+    echo "ERROR: required library not found: $_claude_trim_lib" >&2
+    echo "       Reinstall the claude-code-setup feature, or set CLAUDE_TRIM_LIB." >&2
+    unset _claude_trim_lib
+    return 1
+fi
+# shellcheck source=claude-trim-lib.sh
+source "$_claude_trim_lib"
+unset _claude_trim_lib
+
 # True when an Anthropic token is available for MCP auto-auth: the env var, or
 # a non-empty token file. ANTHROPIC_AUTH_TOKEN_FILE overrides the file path
 # (the same override 95-claude-env.sh writes through), so tests can point it at
@@ -78,17 +98,6 @@ add_mcp_server() {
     fi
 }
 
-# Trim leading and trailing whitespace, parameter expansion only. Mirrors
-# _trim in claude-plugin-lib.sh (#943) — this lib is sourced on its own, so it
-# cannot borrow that one. Unlike `echo "$x" | xargs`, it does not interpret
-# quotes or backslashes, so a header value like `say "hi"` or `a\b` survives.
-_mcp_trim() {
-    local s="$1"
-    s="${s#"${s%%[![:space:]]*}"}"
-    s="${s%"${s##*[![:space:]]}"}"
-    command printf '%s' "$s"
-}
-
 # Strip one pair of matching outer quotes ('x' or "x") from an entry. The old
 # xargs trim did this as a side effect, and an env file passed through
 # `docker run --env-file` keeps quotes literally, so `'github'` must still
@@ -113,10 +122,10 @@ _mcp_unquote() {
 # pair is returned untouched.
 _mcp_unquote_list() {
     local s inner
-    s=$(_mcp_trim "$1")
+    s=$(_trim "$1")
     inner=$(_mcp_unquote "$s")
     if [ "$inner" != "$s" ] && [[ "$inner" != *"${s:0:1}"* ]]; then
-        _mcp_trim "$inner"
+        _trim "$inner"
     else
         command printf '%s' "$1"
     fi
@@ -140,7 +149,7 @@ inject_mcp_headers() {
     # Parse pipe-delimited headers and inject via jq
     IFS='|' read -ra HEADER_PAIRS <<<"$headers_str"
     for header_pair in "${HEADER_PAIRS[@]}"; do
-        header_pair=$(_mcp_trim "$header_pair")
+        header_pair=$(_trim "$header_pair")
         [ -z "$header_pair" ] && continue
 
         # Without a colon both expansions below return the whole segment, which
@@ -154,8 +163,8 @@ inject_mcp_headers() {
         # Split on first colon only (value may contain colons)
         local header_key="${header_pair%%:*}"
         local header_value="${header_pair#*:}"
-        header_key=$(_mcp_trim "$header_key")
-        header_value=$(_mcp_trim "$header_value")
+        header_key=$(_trim "$header_key")
+        header_value=$(_trim "$header_value")
 
         [ -z "$header_key" ] && continue
 
@@ -354,7 +363,7 @@ configure_mcp_list() {
     for mcp_entry in "${MCP_ITEMS[@]}"; do
         # Trim and drop one pair of wrapping quotes, without xargs: header
         # values after `|` must keep their inner quotes/backslashes (#1996)
-        mcp_entry=$(_mcp_trim "$(_mcp_unquote "$(_mcp_trim "$mcp_entry")")")
+        mcp_entry=$(_trim "$(_mcp_unquote "$(_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
@@ -369,7 +378,7 @@ configure_mcp_list() {
             local http_rest="${mcp_entry#*=}"
             # Split on pipe: first segment is URL, remaining are headers
             local http_url
-            http_url=$(_mcp_trim "${http_rest%%|*}")
+            http_url=$(_trim "${http_rest%%|*}")
             # Normalize URL: ensure trailing slash to avoid redirect chains
             # that strip Authorization headers (HTTPS->HTTP redirect security)
             [[ "$http_url" != */ ]] && http_url="${http_url}/"

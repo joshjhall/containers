@@ -4,7 +4,7 @@
 # Sourced by claude-setup (#1894); defines functions only. Callers provide the
 # globals TEMPLATES_DIR, CLAUDE_DIR, REFRESH_MODE and ENABLED_FEATURES_FILE, the
 # INCLUDE_* flags from enabled-features.conf, and the override/list helpers
-# (_resolve_override_list_or_file, _file_json_to_csv, _is_in_list,
+# (_resolve_override_list_or_file, _file_json_to_csv, _is_in_list, _trim,
 # _RESOLVED_FROM_FILE) from claude-plugin-lib.sh.
 #
 # The general-purpose skills/agents ship as the librarian plugins. What installs
@@ -70,7 +70,7 @@ install_buildbound_skills() {
         echo "Extra skills (CLAUDE_EXTRA_SKILLS):"
         IFS=',' read -ra EXTRA_SKILL_LIST <<<"$EXTRA_SKILLS"
         for skill_name in "${EXTRA_SKILL_LIST[@]}"; do
-            skill_name=$(echo "$skill_name" | xargs)
+            skill_name=$(_trim "$skill_name")
             [ -z "$skill_name" ] && continue
             skill_dir="$TEMPLATES_DIR/skills/$skill_name"
             target_dir="$CLAUDE_DIR/skills/$skill_name"
@@ -224,7 +224,7 @@ CLOUD_HEADER
         echo "Extra agents (CLAUDE_EXTRA_AGENTS):"
         IFS=',' read -ra EXTRA_AGENT_LIST <<<"$EXTRA_AGENTS"
         for agent_name in "${EXTRA_AGENT_LIST[@]}"; do
-            agent_name=$(echo "$agent_name" | xargs)
+            agent_name=$(_trim "$agent_name")
             [ -z "$agent_name" ] && continue
             agent_dir="$TEMPLATES_DIR/agents/$agent_name"
             target_dir="$CLAUDE_DIR/agents/$agent_name"

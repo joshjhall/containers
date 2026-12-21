@@ -29,6 +29,8 @@ CLAUDE_SETUP="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
 CLAUDE_PLUGIN_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-plugin-lib.sh"
 # The build-bound/extra skills install logic moved here from claude-setup (#1894).
 CLAUDE_SKILLS_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-skills-lib.sh"
+# The one shared _trim (#2008), sourced by the plugin lib the skills lib needs.
+CLAUDE_TRIM_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
 
 # Setup: create a fake templates dir and HOME, then extract the installation
 # section into a standalone script we can run without needing claude CLI.
@@ -130,12 +132,15 @@ EXTRA_AGENTS="${EXTRA_AGENTS:-}"
 # was passed; else keep the copy.
 # shellcheck source=/dev/null
 source "$CLAUDE_SKILLS_LIB"
+# _trim, as the production loops use it (claude-trim-lib.sh, #2008).
+# shellcheck source=/dev/null
+source "$CLAUDE_TRIM_LIB"
 
 # --- Extra Skills (additive, absent-only) ---
 if [ -n "$EXTRA_SKILLS" ]; then
     IFS=',' read -ra EXTRA_SKILL_LIST <<< "$EXTRA_SKILLS"
     for skill_name in "${EXTRA_SKILL_LIST[@]}"; do
-        skill_name=$(echo "$skill_name" | xargs)
+        skill_name=$(_trim "$skill_name")
         [ -z "$skill_name" ] && continue
         skill_dir="$TEMPLATES_DIR/skills/$skill_name"
         target_dir="$CLAUDE_DIR/skills/$skill_name"
@@ -167,7 +172,7 @@ fi
 if [ -n "$EXTRA_AGENTS" ]; then
     IFS=',' read -ra EXTRA_AGENT_LIST <<< "$EXTRA_AGENTS"
     for agent_name in "${EXTRA_AGENT_LIST[@]}"; do
-        agent_name=$(echo "$agent_name" | xargs)
+        agent_name=$(_trim "$agent_name")
         [ -z "$agent_name" ] && continue
         agent_dir="$TEMPLATES_DIR/agents/$agent_name"
         target_dir="$CLAUDE_DIR/agents/$agent_name"
@@ -201,7 +206,7 @@ if [ -d "$TEMPLATES_DIR/hooks" ]; then
 fi
 INSTALLER
     chmod +x "$TEST_TEMP_DIR/installer.sh"
-    export CLAUDE_SKILLS_LIB
+    export CLAUDE_SKILLS_LIB CLAUDE_TRIM_LIB
 }
 
 # ============================================================================
@@ -429,11 +434,13 @@ test_buildbound_refresh_rewrites() {
 # plugin-library helpers: extras install, docker-development is gated on
 # INCLUDE_DOCKER, container-environment is generated, and a second run keeps
 # every existing copy (absent-only).
+# $1/$2 override CLAUDE_EXTRA_SKILLS / CLAUDE_EXTRA_AGENTS; $3 swaps in a
+# different skills lib (a mutant copy).
 _run_real_installer() {
     env -u BASH_ENV HOME="$FAKE_HOME" PATH=/usr/bin:/bin \
         TEMPLATES_DIR="$FAKE_TEMPLATES" CLAUDE_DIR="$FAKE_HOME/.claude" \
-        PLUGIN_LIB="$CLAUDE_PLUGIN_LIB" SKILLS_LIB="$CLAUDE_SKILLS_LIB" \
-        INCLUDE_DOCKER=true CLAUDE_EXTRA_SKILLS=alpha CLAUDE_EXTRA_AGENTS=reviewer \
+        PLUGIN_LIB="$CLAUDE_PLUGIN_LIB" SKILLS_LIB="${3:-$CLAUDE_SKILLS_LIB}" \
+        INCLUDE_DOCKER=true CLAUDE_EXTRA_SKILLS="${1-alpha}" CLAUDE_EXTRA_AGENTS="${2-reviewer}" \
         bash -c 'set -euo pipefail
             REFRESH_MODE=false ENABLED_FEATURES_FILE=/nonexistent
             . "$PLUGIN_LIB"; . "$SKILLS_LIB"
@@ -460,6 +467,87 @@ test_real_install_buildbound_skills() {
     assert_contains "$second" "✓ container-environment (already installed)" "second run keeps container-environment"
     assert_contains "$second" "✓ docker-development (already installed)" "second run keeps docker-development"
     assert_contains "$second" "✓ alpha (already installed)" "second run keeps the extra skill"
+}
+
+# Extra skill/agent names are trimmed, never interpreted (#2008). The old
+# `echo "$x" | xargs` trim stripped double quotes and backslashes (so the named
+# template was "not found") and aborted the whole run on an apostrophe with
+# "unmatched single quote". The names below are padded so the trim still has
+# work to do, and each must install under its exact bytes.
+_quoted_names_skills=" it's ,  say\"hi\"  , a\\b "
+_quoted_names_agents="  o'brien ,  back\\slash  "
+
+_create_quoted_templates() {
+    # _run_real_installer sets INCLUDE_DOCKER=true, which copies this template.
+    _create_skill "docker-development"
+    _create_skill "it's"
+    _create_skill 'say"hi"'
+    _create_skill 'a\b'
+    _create_agent "o'brien"
+    _create_agent 'back\slash'
+}
+
+test_real_install_quoted_names_survive_trim() {
+    _create_quoted_templates
+
+    local out
+    out=$(_run_real_installer "$_quoted_names_skills" "$_quoted_names_agents")
+    assert_contains "$out" "INSTALLER_DONE" "an apostrophe in a name does not abort the run"
+    assert_contains "$out" "✓ it's installed" "skill with an apostrophe installs"
+    assert_contains "$out" '✓ say"hi" installed' "skill with double quotes installs"
+    assert_contains "$out" '✓ a\b installed' "skill with a backslash installs"
+    assert_contains "$out" "✓ o'brien installed" "agent with an apostrophe installs"
+    assert_contains "$out" '✓ back\slash installed' "agent with a backslash installs"
+    assert_file_exists "$FAKE_HOME/.claude/skills/it's/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/say\"hi\"/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/a\\b/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/o'brien/o'brien.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/back\\slash/back\\slash.md"
+}
+
+# The assertions above discriminate: put the old xargs trim back (on a scratch
+# copy of the lib) and the same run must not install the quoted names.
+test_real_install_quoted_names_xargs_mutant_fails() {
+    _create_quoted_templates
+
+    local mutant="$TEST_TEMP_DIR/claude-skills-lib.mutant.sh"
+    command sed -e 's/skill_name=$(_trim "$skill_name")/skill_name=$(echo "$skill_name" | xargs)/' \
+        -e 's/agent_name=$(_trim "$agent_name")/agent_name=$(echo "$agent_name" | xargs)/' \
+        "$CLAUDE_SKILLS_LIB" >"$mutant"
+    if command cmp -s "$CLAUDE_SKILLS_LIB" "$mutant"; then
+        fail_test "xargs mutation did not apply to claude-skills-lib.sh"
+        return
+    fi
+
+    local out
+    # Without an apostrophe the run survives, so the quote/backslash damage
+    # is visible on its own; the apostrophe run then proves the abort.
+    out=$(_run_real_installer ' say"hi" , a\b ' "  back\\slash  " "$mutant")
+    # Pin that the mutant run got through both loops, so the not-contains
+    # lines below prove mangling, not an earlier abort.
+    assert_contains "$out" "INSTALLER_DONE" "xargs mutant run without an apostrophe completes"
+    assert_contains "$out" "⚠ sayhi not found in templates" "xargs mutant strips the double quotes"
+    assert_not_contains "$out" '✓ say"hi" installed' "xargs mutant mangles double quotes"
+    assert_not_contains "$out" '✓ a\b installed' "xargs mutant mangles a backslash"
+    assert_not_contains "$out" '✓ back\slash installed' "xargs mutant mangles an agent backslash"
+    out=$(_run_real_installer "$_quoted_names_skills" "" "$mutant")
+    assert_not_contains "$out" "INSTALLER_DONE" "xargs mutant aborts on an apostrophe"
+    assert_contains "$out" "unmatched single quote" "the abort is xargs rejecting the apostrophe"
+}
+
+# No `xargs` trim may come back into the skills lib, and no lib may grow its
+# own private trim again: the one _trim lives in claude-trim-lib.sh (#2008).
+test_single_trim_implementation() {
+    local lib_dir="$PROJECT_ROOT/lib/features/lib/claude"
+    if command grep -nE '\|[[:space:]]*xargs' "$CLAUDE_SKILLS_LIB"; then
+        fail_test "claude-skills-lib.sh still pipes through xargs"
+    else
+        pass_test "claude-skills-lib.sh has no xargs trims"
+    fi
+    local defs
+    defs=$(command grep -lE '^_[a-z_]*trim[[:space:]]*\(\)' "$lib_dir"/*.sh "$lib_dir"/claude-setup || true)
+    assert_equals "$lib_dir/claude-trim-lib.sh" "$defs" \
+        "only claude-trim-lib.sh defines a trim function"
 }
 
 # ============================================================================
@@ -530,6 +618,9 @@ run_test test_already_installed_agents_skipped "install: already-installed agent
 run_test test_buildbound_docker_installs_then_skips "build-bound: docker-development installs then skips"
 run_test test_buildbound_refresh_rewrites "build-bound: --refresh rewrites docker-development"
 run_test test_real_install_buildbound_skills "build-bound: real install_buildbound_skills installs then keeps"
+run_test test_real_install_quoted_names_survive_trim "extras: quoted/backslashed names install verbatim (#2008)"
+run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs trim mutant fails the quoted-name run"
+run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in the skills lib"
 
 # Functional — hooks
 run_test test_hooks_install_executable "install: hooks install with executable bit restored"

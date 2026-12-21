@@ -35,13 +35,36 @@
 # ---------------------
 #   - Requires bash (arrays, ${!var} indirection, <<< herestrings).
 #   - Requires `claude` on PATH for anything that shells out. The pure parsers
-#     (_trim, _match_plugin_in_list, _plugin_status_in_list, _is_in_list,
+#     (_match_plugin_in_list, _plugin_status_in_list, _is_in_list,
 #     _file_json_to_csv, _librarian_parse_component_count) are dependency-free
 #     and unit-testable in isolation — which is how they are tested.
+#   - Requires claude-trim-lib.sh beside this file (or at CLAUDE_TRIM_LIB); it
+#     supplies _trim (#2008). Sourcing returns 1 with an error if it is absent.
 #   - Requires `jq` for the _FILE-variant overrides only.
 #   - Does NOT set -euo pipefail: the sourcing script owns its shell options.
 #     Every function returns a status rather than exiting, so a caller running
 #     under `set -e` must absorb the failures it wants to survive.
+
+# ============================================================================
+# Shared Trim (#2008)
+# ============================================================================
+# _trim lives in claude-trim-lib.sh beside this file, shared with
+# claude-mcp-lib.sh so the two cannot drift. CLAUDE_TRIM_LIB overrides the path
+# (a test running a scratch copy of this lib points it back at the real one).
+case "${BASH_SOURCE[0]}" in
+    */*) _claude_trim_lib="${BASH_SOURCE[0]%/*}/claude-trim-lib.sh" ;;
+    *) _claude_trim_lib="./claude-trim-lib.sh" ;;
+esac
+_claude_trim_lib="${CLAUDE_TRIM_LIB:-$_claude_trim_lib}"
+if [ ! -r "$_claude_trim_lib" ]; then
+    echo "ERROR: required library not found: $_claude_trim_lib" >&2
+    echo "       Reinstall the claude-code-setup feature, or set CLAUDE_TRIM_LIB." >&2
+    unset _claude_trim_lib
+    return 1
+fi
+# shellcheck source=claude-trim-lib.sh
+source "$_claude_trim_lib"
+unset _claude_trim_lib
 
 # ============================================================================
 # Component Override Helpers
@@ -137,23 +160,6 @@ _resolve_override_list() {
     # No tier resolved — use built-in defaults
     echo "$defaults"
     return 1
-}
-
-# Trim leading and trailing whitespace from a value.
-#
-# Parameter expansion only, for two reasons. It forks no process — this runs
-# once per list entry on every boot — and, unlike the `echo "$x" | xargs` idiom
-# it replaces (#943), it does not INTERPRET the value: `xargs` processes quotes
-# and backslashes, so a plugin name containing either came back mangled rather
-# than merely trimmed. Everything between the first and last non-space
-# character is preserved byte-for-byte.
-#
-# Usage: name=$(_trim "$name")
-_trim() {
-    local s="$1"
-    s="${s#"${s%%[![:space:]]*}"}"
-    s="${s%"${s##*[![:space:]]}"}"
-    command printf '%s' "$s"
 }
 
 # Check if a name is in a comma-separated list (exact match).

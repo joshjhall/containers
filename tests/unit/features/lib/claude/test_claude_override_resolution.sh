@@ -52,7 +52,9 @@ _load_production_function() {
     eval "$src"
 }
 
-_load_production_function "_trim"
+# _trim lives in its own lib since #2008; source it whole (it defines only that).
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
 _load_production_function "_classify_override_value"
 _load_production_function "_resolve_override_list"
 _load_production_function "_resolve_override_list_or_file"

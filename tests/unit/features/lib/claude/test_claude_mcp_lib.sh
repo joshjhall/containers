@@ -87,6 +87,9 @@ _use_mutant() {
         assert_equals "" "mutant does not parse: $1" "mutant is valid bash"
         return 1
     fi
+    # The lib sources claude-trim-lib.sh from its own directory (#2008), so the
+    # scratch copy needs the real one beside it.
+    command cp "$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh" "$TEST_TEMP_DIR/"
     LIB_UNDER_TEST="$m"
     : >"$TEST_TEMP_DIR/claude.calls"
     command rm -f "$TEST_TEMP_DIR/home/.claude.json"
@@ -205,7 +208,7 @@ test_inject_headers_preserves_quotes_and_backslashes() {
     assert_equals "" "$out" "No warnings or xargs errors"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/header_value=\$(_mcp_trim "\$header_value")/header_value=$(echo "$header_value" | xargs)/' || return
+    _use_mutant 's/header_value=\$(_trim "\$header_value")/header_value=$(echo "$header_value" | xargs)/' || return
     _in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' >/dev/null 2>&1
     assert_not_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (xargs trim) is caught"
     assert_equals "say hi" "$(_cfg -r '.mcpServers.srv.headers["X-Q"]')" "Mutant ran and mangled the quoted value"
@@ -232,7 +235,7 @@ test_inject_headers_trims_key_before_colon() {
     assert_equals '{"X-K":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Key trimmed before the colon"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/header_key=\$(_mcp_trim "\$header_key")/:/' || return
+    _use_mutant 's/header_key=\$(_trim "\$header_key")/:/' || return
     _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
     assert_equals '{"X-K \t":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (no key trim) is caught"
 }
@@ -518,7 +521,7 @@ test_list_http_headers_keep_quotes() {
 
     # The mutant entry has no apostrophe, so xargs succeeds and the add happens.
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
+    _use_mutant 's/mcp_entry=\$(_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY='api=https://h.example/mcp|X-Q: say "hi"' -- \
         'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
     _assert_mutant_added api
@@ -555,7 +558,7 @@ test_list_trims_entry_whitespace() {
     assert_equals "$want" "$(_adds)" "Entries trimmed of surrounding spaces and tabs"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/:/' || return
+    _use_mutant 's/mcp_entry=\$(_trim .*$/:/' || return
     local out
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
         'configure_mcp_list "$MCPS" T')
@@ -580,7 +583,7 @@ test_list_unquotes_wrapped_entry() {
     assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/"\$(_mcp_unquote "\$(_mcp_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
+    _use_mutant 's/"\$(_mcp_unquote "\$(_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
     out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
     assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
@@ -685,7 +688,7 @@ test_list_http_url_trimmed_before_pipe() {
     assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Header after a spaced pipe injected"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/http_url=\$(_mcp_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
+    _use_mutant 's/http_url=\$(_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
     assert_equals "mcp add -s user -t http api https://h.example/mcp /" "$(_adds)" "Mutant (URL untrimmed) is caught"
 }
@@ -1029,6 +1032,32 @@ test_install_default_codegraph_gated_on_binary() {
     assert_not_equals "" "$(_adds)" "Mutant (no binary gate) is caught"
 }
 
+# The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
+# libs that source it must fail loudly when it is missing — a silent miss would
+# leave _trim undefined and every entry would fail at call time instead — and
+# must honour the CLAUDE_TRIM_LIB override.
+test_trim_lib_missing_fails_loud() {
+    local lib rc out copy
+    for lib in claude-mcp-lib.sh claude-plugin-lib.sh; do
+        copy="$TEST_TEMP_DIR/lonely-$lib"
+        command cp "$PROJECT_ROOT/lib/features/lib/claude/$lib" "$copy"
+        rc=0
+        out=$(command env -i BASH_ENV= PATH=/usr/bin:/bin \
+            bash -c '. "$1" && declare -F _trim' _ "$copy" 2>&1) || rc=$?
+        assert_equals "1" "$rc" "$lib without claude-trim-lib.sh: sourcing returns 1"
+        assert_contains "$out" "required library not found: $TEST_TEMP_DIR/claude-trim-lib.sh" \
+            "$lib names the missing sibling path"
+        assert_contains "$out" "CLAUDE_TRIM_LIB" "$lib names the override variable"
+
+        rc=0
+        out=$(command env -i BASH_ENV= PATH=/usr/bin:/bin \
+            CLAUDE_TRIM_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh" \
+            bash -c '. "$1" && _trim "  a'"'"'b\\c  "' _ "$copy" 2>&1) || rc=$?
+        assert_equals "0" "$rc" "$lib with CLAUDE_TRIM_LIB set: sources cleanly"
+        assert_equals "a'b\\c" "$out" "$lib's _trim comes from the override and keeps quotes/backslashes"
+    done
+}
+
 run_test test_auth_header_writes_reference_not_token "Auth header writes the env-var reference, never the token"
 run_test test_auth_header_keeps_existing "Auth header leaves an explicit Authorization alone"
 run_test test_inject_headers_parses_pipe_list "Header injection parses pipe-delimited pairs"
@@ -1078,5 +1107,6 @@ run_test test_install_default_reports_success "_install_default_mcp: reports add
 run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
+run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report

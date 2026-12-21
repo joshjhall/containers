@@ -85,6 +85,8 @@ CLAUDE_SETUP="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
 CLAUDE_PLUGIN_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-plugin-lib.sh"
 # MCP helpers split out of claude-setup (#1894); defines functions only.
 CLAUDE_MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
+# The one shared _trim (#2008), sourced by the plugin and MCP libs.
+CLAUDE_TRIM_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
 
 # Print one shell function's definition verbatim from a script.
 #
@@ -129,10 +131,11 @@ _load_production_function() {
 # The real implementations (#787). Most now live in the shared library; only
 # install_plugin is still defined in claude-setup itself.
 _load_production_function "_plugin_status_in_list" "$CLAUDE_PLUGIN_LIB"
-# _trim before _is_in_list, which calls it (#943). These are loaded one at a
-# time by name, so a helper a loaded function depends on must be loaded too —
-# otherwise it fails at call time with "command not found" rather than at load.
-_load_production_function "_trim" "$CLAUDE_PLUGIN_LIB"
+# _trim (claude-trim-lib.sh since #2008) before _is_in_list, which calls it
+# (#943). These are loaded one at a time by name, so a helper a loaded function
+# depends on must be loaded too — otherwise it fails at call time with "command
+# not found" rather than at load.
+_load_production_function "_trim" "$CLAUDE_TRIM_LIB"
 _load_production_function "_is_in_list" "$CLAUDE_PLUGIN_LIB"
 # The _FILE tests below call the resolver; load the real one, not a mirror.
 _load_production_function "_classify_override_value" "$CLAUDE_PLUGIN_LIB"
