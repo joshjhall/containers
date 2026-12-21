@@ -264,6 +264,17 @@ test_refuse_restores_the_callers_locale() {
     ' _ "$fragment" "$RLO")
     assert_equals "C.UTF-8|1" "$after" \
         "The caller's UTF-8 locale must be back in force after fs_health_refuse returns"
+
+    # The usual production shape: LC_ALL unset, the locale coming from LANG.
+    # Unwinding the local must UNSET LC_ALL again, not leave it as C or empty.
+    after=$(command env -u LC_ALL LANG=C.UTF-8 bash -c '
+        source "$1"
+        fs_health_refuse "%q\n" "$2" 2>/dev/null
+        x=$'"'"'\xc2\x9b'"'"'
+        command printf "%s|%s" "${LC_ALL-unset}" "${#x}"
+    ' _ "$fragment" "$RLO")
+    assert_equals "unset|1" "$after" \
+        "With LC_ALL unset, fs_health_refuse must leave it unset and the LANG locale in force"
 }
 
 # ============================================================================
