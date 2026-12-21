@@ -41,14 +41,21 @@ _scan_wrapper_name() {
     [ "$rc" -le 1 ] || command printf 'SCAN-ERROR: grep exit %s\n' "$rc"
 }
 
-# _scan_setup_then_run_test FILE... — print FILE:LINE for any `setup` line
-# immediately followed by a `run_test` line (a wrapper under another name).
+# _scan_setup_then_run_test FILE... — print FILE:LINE for a wrapper under
+# another name: a `setup; run_test ...` one-liner, or a `setup` line whose next
+# code line (blank and comment lines skipped) is `run_test`.
 _scan_setup_then_run_test() {
     command awk '
         FNR == 1 { prev = "" }
-        prev ~ /^[[:space:]]*setup[[:space:]]*(;.*)?$/ && /^[[:space:]]*run_test[[:space:]]/ {
+        /(^|[{;[:space:]])setup[[:space:]]*;[[:space:]]*run_test[[:space:]]/ {
+            print FILENAME ":" FNR
+            prev = ""
+            next
+        }
+        prev ~ /^[[:space:]]*setup[[:space:]]*$/ && /^[[:space:]]*run_test[[:space:]]/ {
             print FILENAME ":" FNR
         }
+        /^[[:space:]]*(#.*)?$/ { next }
         { prev = $0 }
     ' "$@"
 }
@@ -83,9 +90,22 @@ ${WRAPPER_NAME}() {
 }
 ${WRAPPER_NAME} test_x "x"
 EOF
-    local name_hits renamed_hits
+    # Renamed-wrapper variants the shape scan must also catch: a blank line and
+    # a comment between setup and run_test, and a one-line `setup; run_test`.
+    command cat >"$scratch/variants.sh" <<'EOF'
+gapped() {
+    setup
+
+    # bracket the test
+    run_test "$1" "$2"
+    teardown
+}
+oneliner() { setup; run_test "$1" "$2"; teardown; }
+EOF
+    local name_hits renamed_hits variant_hits
     name_hits=$(_scan_wrapper_name "$scratch" | command wc -l)
     renamed_hits=$(_scan_setup_then_run_test "$scratch/suite.sh")
+    variant_hits=$(_scan_setup_then_run_test "$scratch/variants.sh")
     command rm -rf "$scratch"
 
     assert_equals "2" "${name_hits// /}" "Name scan flags the definition and the call"
@@ -105,6 +125,9 @@ EOF
         "Name scan reports a grep error (exit 2), never an empty (clean) result"
     assert_equals "$scratch/suite.sh:3" "$renamed_hits" \
         "Shape scan flags the setup→run_test pair at its run_test line"
+    assert_equals "$scratch/variants.sh:5
+$scratch/variants.sh:8" "$variant_hits" \
+        "Shape scan flags gapped (blank/comment) and one-line setup→run_test wrappers"
 }
 
 # _count_leftover_dirs MODE — run one passing test through run_test (MODE=plain)
