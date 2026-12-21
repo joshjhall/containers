@@ -94,6 +94,26 @@ test_unset_returns_defaults() {
     assert_equals "" "$ERR" "no warning when nothing was set"
 }
 
+# Quotes kept literally by `docker run --env-file`, and multi-line values, must
+# classify as the install loops will split them (#2008, #2023).
+test_classify_quoted_and_multiline() {
+    assert_equals "none" "$(_classify_override_value '"none"')" "double-quoted none is the opt-out"
+    assert_equals "none" "$(_classify_override_value " 'none' ")" "single-quoted, padded none too"
+    assert_equals "mixed" "$(_classify_override_value '"a,none"')" "none inside a quoted list is mixed"
+    assert_equals "mixed" "$(_classify_override_value "'a','none'")" "a per-entry quoted none is mixed"
+    assert_equals "mixed" "$(_classify_override_value $'a\nnone')" "none on its own line is mixed"
+    assert_equals "unset" "$(_classify_override_value '""')" "a quoted empty value is unset"
+    assert_equals "list" "$(_classify_override_value $'"a,\nb"')" "an ordinary quoted list is a list"
+    assert_equals "list" "$(_classify_override_value 'nonesuch')" "a name starting with none is a list"
+}
+
+test_mixed_warning_hides_header_value() {
+    TV='web=https://x.test/|X-Key:s3cret,none'
+    _resolve
+    assert_contains "$ERR" "TV=web=https://x.test/ mixes 'none'" "the value is shown up to its headers"
+    assert_not_contains "$ERR" "s3cret" "a header value is never printed"
+}
+
 test_runtime_list_overrides() {
     TV="x,y"
     TV_DEFAULT="p,q"
@@ -292,6 +312,8 @@ test_file_path_falls_through_on_empty() {
     assert_equals "default" "$(command cat "$_RESOLVED_FROM_FILE")" "resolved from defaults"
 }
 
+run_test test_mixed_warning_hides_header_value "mixed: the warning does not print header values (#2008)"
+run_test test_classify_quoted_and_multiline "classify: quoted and multi-line none (#2008, #2023)"
 run_test test_unset_returns_defaults "Resolve: unset returns defaults"
 run_test test_runtime_list_overrides "Resolve: runtime list overrides"
 run_test test_buildtime_list_overrides "Resolve: build-time list overrides"

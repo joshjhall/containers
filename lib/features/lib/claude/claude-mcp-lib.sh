@@ -326,9 +326,8 @@ configure_mcp_list() {
     fi
 
     local required_env_vars=""
-    # A newline separates entries too, as in _split_list (#2008): `read` stops at
-    # the first one, which would drop the later lines of a multi-line list.
-    IFS=',' read -ra MCP_ITEMS <<<"${mcp_list//$'\n'/,}"
+    # A newline separates entries too, as in _split_list (#2008)
+    IFS=',' read -ra MCP_ITEMS <<<"$(_lines_to_commas "$mcp_list")"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
         # Trim and drop one pair of wrapping quotes, without xargs: header
         # values after `|` must keep their inner quotes/backslashes (#1996)
@@ -341,7 +340,7 @@ configure_mcp_list() {
             local http_name="${mcp_entry%%=*}"
             # Validate server name: must be non-empty, alphanumeric with hyphens/underscores
             if [[ ! "$http_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-                echo "  ⚠ Skipping HTTP MCP with invalid name: '$http_name'"
+                echo "  ⚠ Skipping HTTP MCP with invalid name: '${http_name%%[|:]*}'"
                 continue
             fi
             local http_rest="${mcp_entry#*=}"
@@ -406,7 +405,9 @@ configure_mcp_list() {
             # Unknown name: passthrough as npx -y <package>
             # Validate npm package name to prevent command injection
             if [[ ! "$mcp_name" =~ ^[@a-zA-Z0-9][-a-zA-Z0-9_./@]*$ ]]; then
-                echo "  ⚠ Skipping MCP with invalid package name: '$mcp_name'"
+                # Print only up to the first `|`, `:` or space: a stray header
+                # fragment lands here, and its value may be a token (#2008)
+                echo "  ⚠ Skipping MCP with invalid package name: '${mcp_name%%[|:[:space:]]*}'"
                 continue
             fi
             local short_name

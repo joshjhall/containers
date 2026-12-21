@@ -60,18 +60,32 @@ _unquote_list() {
     fi
 }
 
+# Turn the newlines of a multi-line list (a YAML block scalar, say) into commas:
+# `read` stops at the first newline, so later lines would otherwise be lost, and
+# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open. A line break
+# next to a `|` is a wrapped MCP header (name=url|Header:Value), not a new entry,
+# so it is joined instead.
+_lines_to_commas() {
+    case "$1" in
+        *$'\n'*)
+            command printf '%s' "$1" | command sed -z \
+                -e 's/|[[:space:]]*\n[[:space:]]*/|/g' \
+                -e 's/[[:space:]]*\n[[:space:]]*|/|/g' \
+                -e 's/\n/,/g'
+            ;;
+        *) command printf '%s' "$1" ;;
+    esac
+}
+
 # Split a comma-separated list of names into clean entries, one per line: each
 # is trimmed and loses one pair of wrapping quotes; empty entries are dropped.
-# A newline separates entries too: `read` stops at the first one, so a list from
-# a YAML block scalar would otherwise lose every later line, and for the
-# CLAUDE_DISABLED_PLUGINS deny-list that means failing open.
+# A newline separates entries too.
 #
 # Usage: mapfile -t items < <(_split_list "$list")
 _split_list() {
     local -a items
-    local list item
-    list=$(_unquote_list "$1")
-    IFS=',' read -ra items <<<"${list//$'\n'/,}"
+    local item
+    IFS=',' read -ra items <<<"$(_lines_to_commas "$(_unquote_list "$1")")"
     for item in "${items[@]}"; do
         item=$(_trim "$(_unquote "$(_trim "$item")")")
         [ -z "$item" ] || command printf '%s\n' "$item"

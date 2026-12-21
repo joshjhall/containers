@@ -75,25 +75,24 @@ unset _claude_trim_lib
 #   none  — the explicit opt-out: resolve to an empty list
 #   mixed — `none` alongside other entries: refuse, fall through (never partial)
 #   list  — an ordinary list: use it verbatim
+# Parsed with _split_list, so an entry here is exactly an entry the install loops
+# see: a quoted `none` is the opt-out (#2023) and a `none` on its own line of a
+# multi-line list is refused as mixed. A quoted empty value is unset, like "".
 # Usage: kind=$(_classify_override_value "$value")
 _classify_override_value() {
     local value item has_none=0 has_other=0
-    value=$(_trim "$1")
+    local -a items
+    value=$(_trim "$(_unquote_list "$1")")
     [ -z "$value" ] && {
         command printf 'unset'
         return 0
     }
-    [ "$value" = "none" ] && {
-        command printf 'none'
-        return 0
-    }
 
-    local IFS=','
-    for item in $value; do
-        item=$(_trim "$item")
+    mapfile -t items < <(_split_list "$1")
+    for item in "${items[@]}"; do
         if [ "$item" = "none" ]; then
             has_none=1
-        elif [ -n "$item" ]; then
+        else
             has_other=1
         fi
     done
@@ -145,7 +144,8 @@ _resolve_override_list() {
                 return 0
                 ;;
             mixed)
-                echo "  ⚠ ${tier_var}=${tier_val} mixes 'none' with other entries — ignored" >&2
+                # Cut at the first `|`: MCP header values after it may be tokens
+                echo "  ⚠ ${tier_var}=${tier_val%%|*} mixes 'none' with other entries — ignored" >&2
                 ;;
             unset)
                 # Only a set-but-empty RUNTIME value warns: it is the spelling

@@ -680,7 +680,7 @@ test_list_single_quoted_json_array() {
     _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
-    assert_contains "$out" "invalid package name: ''[{\"name\":\"s\"'" "Mutant ran and comma-split the JSON as CSV"
+    assert_contains "$out" "invalid package name: ''[{\"name\"'" "Mutant ran and comma-split the JSON as CSV"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
@@ -1045,10 +1045,29 @@ test_configure_list_multiline() {
     assert_contains "$(_config)" 'say \"hi\"' "the header value keeps its inner quotes"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/<<<"\${mcp_list[^"]*"/<<<"$mcp_list"/' || return
+    _use_mutant 's/<<<"\$(_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
     _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_contains "$(_adds)" "codegraph" "Mutant (plain read) still adds the first line"
     assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
+}
+
+# A header wrapped onto its own line belongs to the entry before it, and a stray
+# header fragment must not put its value in the setup log (#2008).
+test_configure_list_wrapped_header() {
+    local list out
+    for list in $'web=https://x.test/mcp\n  |X-Key: s3cret\ncodegraph' \
+        $'web=https://x.test/mcp|\n  X-Key: s3cret\ncodegraph'; do
+        out=$(_in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T')
+        assert_equals "s3cret" "$(_cfg '.mcpServers.web.headers["X-Key"] // empty')" "wrapped header is applied"
+        assert_contains "$(_adds)" "codegraph" "the next line is still its own entry"
+        assert_not_contains "$out" "Skipping" "no line became a bogus entry"
+        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+        : >"$TEST_TEMP_DIR/claude.calls"
+    done
+
+    out=$(_in_lib MCPS='codegraph,X-Key: s3cret,|X-Key:s3cret' -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "invalid package name: 'X-Key'" "a stray fragment is reported by its name"
+    assert_not_contains "$out" "s3cret" "its value is never printed"
 }
 
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
@@ -1127,6 +1146,7 @@ run_test test_install_default_reports_failure "_install_default_mcp: reports add
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
 run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
+run_test test_configure_list_wrapped_header "configure_mcp_list: wrapped headers join, stray values stay out of the log (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report
