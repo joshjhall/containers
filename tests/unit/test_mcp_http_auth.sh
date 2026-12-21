@@ -18,54 +18,55 @@ init_test_framework
 test_suite "MCP HTTP Authentication Tests"
 
 # Setup
-CLAUDE_SETUP_CMD="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
+# MCP helpers moved out of claude-setup into a sourced lib (#1894)
+CLAUDE_MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
 
 # Test: inject_mcp_headers function exists
 test_inject_mcp_headers_exists() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "inject_mcp_headers" \
-        "claude-setup contains inject_mcp_headers function"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "inject_mcp_headers" \
+        "claude-mcp-lib.sh contains inject_mcp_headers function"
 }
 
 # Test: inject_mcp_auth_header function exists
 test_inject_mcp_auth_header_exists() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "inject_mcp_auth_header" \
-        "claude-setup contains inject_mcp_auth_header function"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "inject_mcp_auth_header" \
+        "claude-mcp-lib.sh contains inject_mcp_auth_header function"
 }
 
 # Test: Pipe-delimited header parsing variable exists
 test_pipe_delimited_headers_parsing() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "http_headers_str" \
-        "claude-setup has pipe-delimited header parsing variable"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "http_headers_str" \
+        "claude-mcp-lib.sh has pipe-delimited header parsing variable"
 }
 
 # Test: CLAUDE_MCP_AUTO_AUTH env var is referenced
 test_claude_mcp_auto_auth_referenced() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "CLAUDE_MCP_AUTO_AUTH" \
-        "claude-setup references CLAUDE_MCP_AUTO_AUTH env var"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "CLAUDE_MCP_AUTO_AUTH" \
+        "claude-mcp-lib.sh references CLAUDE_MCP_AUTO_AUTH env var"
 }
 
 # Test: jq used for mcpServers header injection
 test_jq_mcp_headers_pattern() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
+    assert_file_exists "$CLAUDE_MCP_LIB"
     # jq and mcpServers may be on different lines due to line continuation
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'mcpServers.*headers' \
-        "claude-setup writes to mcpServers headers"
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'jq --arg name' \
-        "claude-setup uses jq with server name arg"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'mcpServers.*headers' \
+        "claude-mcp-lib.sh writes to mcpServers headers"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'jq --arg name' \
+        "claude-mcp-lib.sh uses jq with server name arg"
 }
 
 # Test: Auto-auth never applies to hardcoded MCPs (figma-desktop)
 test_auto_auth_skips_hardcoded_mcps() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
+    assert_file_exists "$CLAUDE_MCP_LIB"
     # Auto-inject should only happen in the configure_mcp_list HTTP block,
     # not for hardcoded MCPs like figma-desktop.
     # Verify the lines around figma-desktop don't reference inject_mcp_auth_header
     local figma_block
-    figma_block=$(command grep -A5 'figma-desktop' "$CLAUDE_SETUP_CMD" | command head -6)
+    figma_block=$(command grep -A5 'figma-desktop' "$CLAUDE_MCP_LIB" | command head -6)
     if command grep -q 'inject_mcp_auth_header' <<<"$figma_block"; then
         fail_test "figma-desktop should not have auto-injected auth headers"
     else
@@ -75,36 +76,36 @@ test_auto_auth_skips_hardcoded_mcps() {
 
 # Test: Bearer token uses ${ANTHROPIC_AUTH_TOKEN} env var reference (not literal)
 test_bearer_token_reference_format() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
+    assert_file_exists "$CLAUDE_MCP_LIB"
     # Verify we write the env var reference, not a literal token
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'Bearer \${ANTHROPIC_AUTH_TOKEN}' \
+    assert_file_contains "$CLAUDE_MCP_LIB" 'Bearer \${ANTHROPIC_AUTH_TOKEN}' \
         "Auth header uses \${ANTHROPIC_AUTH_TOKEN} env var reference"
 }
 
 # Test: HTTP MCP URLs are normalized with trailing slash
 test_http_url_trailing_slash_normalization() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
+    assert_file_exists "$CLAUDE_MCP_LIB"
     # Verify URL normalization to avoid redirect chains stripping auth headers
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'http_url.*/' \
-        "claude-setup normalizes HTTP MCP URLs with trailing slash"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'http_url.*/' \
+        "claude-mcp-lib.sh normalizes HTTP MCP URLs with trailing slash"
 }
 
 # Test: HTTP name validation regex exists in source
 test_http_name_validation_exists() {
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'Skipping HTTP MCP with invalid name' \
-        "claude-setup validates HTTP MCP server names"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'Skipping HTTP MCP with invalid name' \
+        "claude-mcp-lib.sh validates HTTP MCP server names"
 }
 
 # Test: HTTP URL scheme validation exists in source
 test_http_url_scheme_validation_exists() {
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'URL must be https:// or http://localhost' \
-        "claude-setup validates HTTP MCP URL schemes"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'URL must be https:// or http://localhost' \
+        "claude-mcp-lib.sh validates HTTP MCP URL schemes"
 }
 
 # Test: HTTP URL localhost restriction exists in source
 test_http_url_localhost_restriction_exists() {
-    assert_file_contains "$CLAUDE_SETUP_CMD" 'host\.docker\.internal' \
-        "claude-setup restricts http:// to localhost patterns"
+    assert_file_contains "$CLAUDE_MCP_LIB" 'host\.docker\.internal' \
+        "claude-mcp-lib.sh restricts http:// to localhost patterns"
 }
 
 # Functional test: valid HTTP MCP names pass the regex

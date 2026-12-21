@@ -229,13 +229,13 @@ test_claude_setup_has_skills_section() {
 
     # Verify it handles the build-bound skills
     assert_command_in_container "$image" \
-        "grep -q 'container-environment' /usr/local/bin/claude-setup && echo 'found'" \
+        "grep -q 'container-environment' /usr/local/lib/claude/claude-skills-lib.sh && echo 'found'" \
         "found"
     assert_command_in_container "$image" \
-        "grep -q 'cloud-infrastructure' /usr/local/bin/claude-setup && echo 'found'" \
+        "grep -q 'cloud-infrastructure' /usr/local/lib/claude/claude-skills-lib.sh && echo 'found'" \
         "found"
     assert_command_in_container "$image" \
-        "grep -q 'docker-development' /usr/local/bin/claude-setup && echo 'found'" \
+        "grep -q 'docker-development' /usr/local/lib/claude/claude-skills-lib.sh && echo 'found'" \
         "found"
 }
 
@@ -246,7 +246,7 @@ test_claude_setup_no_stamp_machinery() {
     # grep returns 1 (no match) → invert to 'gone' so the assertion passes only
     # when the stamp machinery is absent.
     assert_command_in_container "$image" \
-        "grep -q '_bundled_needs_sync\\|template-stamp\\|STAGED_STAMP' /usr/local/bin/claude-setup || echo 'gone'" \
+        "grep -q '_bundled_needs_sync\\|template-stamp\\|STAGED_STAMP' /usr/local/bin/claude-setup /usr/local/lib/claude/claude-skills-lib.sh || echo 'gone'" \
         "gone"
 }
 
@@ -335,7 +335,7 @@ test_claude_setup_has_override_helpers() {
         "found"
 
     assert_command_in_container "$image" \
-        "grep -q '_is_in_list' /usr/local/bin/claude-setup && echo 'found'" \
+        "grep -q '_is_in_list' /usr/local/lib/claude/claude-skills-lib.sh && echo 'found'" \
         "found"
 
     assert_command_in_container "$image" \
@@ -345,7 +345,7 @@ test_claude_setup_has_override_helpers() {
     # CLAUDE_LIBRARIAN_PLUGINS replaced the per-agent CLAUDE_AGENTS override for
     # the migrated artifacts (now installed as librarian plugins).
     assert_command_in_container "$image" \
-        "grep -q 'CLAUDE_LIBRARIAN_PLUGINS' /usr/local/bin/claude-setup && echo 'found'" \
+        "grep -q 'CLAUDE_LIBRARIAN_PLUGINS' /usr/local/lib/claude/claude-plugin-lib.sh && echo 'found'" \
         "found"
 }
 

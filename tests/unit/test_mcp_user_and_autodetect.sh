@@ -21,6 +21,8 @@ test_suite "MCP Extra MCPs and Auto-detect Tests"
 DOCKERFILE="$PROJECT_ROOT/Dockerfile"
 SETUP_SCRIPT="$PROJECT_ROOT/lib/features/claude-code-setup.sh"
 CLAUDE_SETUP_CMD="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
+# MCP helpers moved out of claude-setup into a sourced lib (#1894)
+CLAUDE_MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
 
 # Test: INCLUDE_MCP_SERVERS fully removed from Dockerfile
 test_mcp_servers_removed_from_dockerfile() {
@@ -36,51 +38,52 @@ test_mcp_servers_removed_from_dockerfile() {
 # Test: CLAUDE_USER_MCPS removed from claude-setup (deprecated)
 test_user_mcps_deprecated() {
     assert_file_exists "$CLAUDE_SETUP_CMD"
-    if command grep -q 'CLAUDE_USER_MCPS' "$CLAUDE_SETUP_CMD"; then
-        fail_test "CLAUDE_USER_MCPS still present in claude-setup (deprecated)"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    if command grep -q 'CLAUDE_USER_MCPS' "$CLAUDE_SETUP_CMD" "$CLAUDE_MCP_LIB"; then
+        fail_test "CLAUDE_USER_MCPS still present in claude-setup/claude-mcp-lib.sh (deprecated)"
     else
-        pass_test "CLAUDE_USER_MCPS removed from claude-setup"
+        pass_test "CLAUDE_USER_MCPS removed from claude-setup and claude-mcp-lib.sh"
     fi
 }
 
 # Test: CLAUDE_AUTO_DETECT_MCPS referenced in claude-setup command
 test_auto_detect_mcps_in_setup() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "CLAUDE_AUTO_DETECT_MCPS" \
-        "claude-setup references CLAUDE_AUTO_DETECT_MCPS"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "CLAUDE_AUTO_DETECT_MCPS" \
+        "claude-mcp-lib.sh references CLAUDE_AUTO_DETECT_MCPS"
 }
 
 # Test: derive_mcp_name_from_package function exists
 test_derive_mcp_name_function_exists() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "derive_mcp_name_from_package" \
-        "claude-setup contains derive_mcp_name_from_package"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "derive_mcp_name_from_package" \
+        "claude-mcp-lib.sh contains derive_mcp_name_from_package"
 }
 
 # Test: configure_mcp_list function exists
 test_configure_mcp_list_function_exists() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "configure_mcp_list" \
-        "claude-setup contains configure_mcp_list"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "configure_mcp_list" \
+        "claude-mcp-lib.sh contains configure_mcp_list"
 }
 
 # Test: Auto-detection uses git remote inspection
 test_auto_detect_uses_git_remotes() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "git.*remote" \
-        "claude-setup inspects git remotes"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "github" \
-        "claude-setup checks for github in remotes"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "gitlab" \
-        "claude-setup checks for gitlab in remotes"
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "git.*remote" \
+        "claude-mcp-lib.sh inspects git remotes"
+    assert_file_contains "$CLAUDE_MCP_LIB" "github" \
+        "claude-mcp-lib.sh checks for github in remotes"
+    assert_file_contains "$CLAUDE_MCP_LIB" "gitlab" \
+        "claude-mcp-lib.sh checks for gitlab in remotes"
 }
 
 # Test: Auto-detection gates on token env vars
 test_auto_detect_gates_on_tokens() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "GITHUB_TOKEN" \
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "GITHUB_TOKEN" \
         "Auto-detection checks GITHUB_TOKEN"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "GITLAB_TOKEN" \
+    assert_file_contains "$CLAUDE_MCP_LIB" "GITLAB_TOKEN" \
         "Auto-detection checks GITLAB_TOKEN"
 }
 
@@ -93,19 +96,19 @@ test_unknown_mcp_build_time_passthrough() {
 
 # Test: configure_mcp_list handles passthrough for unknown names
 test_configure_mcp_list_passthrough_logic() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "Passthrough" \
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "Passthrough" \
         "configure_mcp_list has passthrough logic for unknown names"
 }
 
 # Test: configure_mcp_list supports name=url HTTP MCP syntax
 test_http_mcp_support() {
-    assert_file_exists "$CLAUDE_SETUP_CMD"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "HTTP MCP" \
+    assert_file_exists "$CLAUDE_MCP_LIB"
+    assert_file_contains "$CLAUDE_MCP_LIB" "HTTP MCP" \
         "configure_mcp_list has HTTP MCP support"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "http://" \
+    assert_file_contains "$CLAUDE_MCP_LIB" "http://" \
         "configure_mcp_list checks for http:// URLs"
-    assert_file_contains "$CLAUDE_SETUP_CMD" "https://" \
+    assert_file_contains "$CLAUDE_MCP_LIB" "https://" \
         "configure_mcp_list checks for https:// URLs"
 }
 

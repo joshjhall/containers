@@ -27,6 +27,8 @@ test_suite "claude-setup Template Installation Tests"
 
 CLAUDE_SETUP="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
 CLAUDE_PLUGIN_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-plugin-lib.sh"
+# The build-bound/extra skills install logic moved here from claude-setup (#1894).
+CLAUDE_SKILLS_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-skills-lib.sh"
 
 # Setup: create a fake templates dir and HOME, then extract the installation
 # section into a standalone script we can run without needing claude CLI.
@@ -123,14 +125,11 @@ REFRESH_MODE=false
 EXTRA_SKILLS="${EXTRA_SKILLS:-}"
 EXTRA_AGENTS="${EXTRA_AGENTS:-}"
 
-# _buildbound_needs_install — verbatim copy of the production gate (claude-setup):
-# (re)write when the target is absent or --refresh was passed; else keep the copy.
-_buildbound_needs_install() {
-    local target_dir="$1"
-    [ ! -d "$target_dir" ] && return 0
-    [ "$REFRESH_MODE" = "true" ] && return 0
-    return 1
-}
+# _buildbound_needs_install — the REAL production gate, sourced from
+# claude-skills-lib.sh (#1894): (re)write when the target is absent or --refresh
+# was passed; else keep the copy.
+# shellcheck source=/dev/null
+source "$CLAUDE_SKILLS_LIB"
 
 # --- Extra Skills (additive, absent-only) ---
 if [ -n "$EXTRA_SKILLS" ]; then
@@ -202,6 +201,7 @@ if [ -d "$TEMPLATES_DIR/hooks" ]; then
 fi
 INSTALLER
     chmod +x "$TEST_TEMP_DIR/installer.sh"
+    export CLAUDE_SKILLS_LIB
 }
 
 # ============================================================================
@@ -212,7 +212,7 @@ test_cp_uses_recursive_flag() {
     # Every cp that copies from a template dir variable into a target dir must use -r.
     # Match: cp "$skill_dir"/* or cp "$agent_dir"/* or cp "$TEMPLATES_DIR/skills/...
     local bare_cp_lines
-    bare_cp_lines=$(command grep -nE 'cp "\$(skill_dir|agent_dir|TEMPLATES_DIR)' "$CLAUDE_SETUP" | command grep -v 'cp -r' || true)
+    bare_cp_lines=$(command grep -nE 'cp "\$(skill_dir|agent_dir|TEMPLATES_DIR)' "$CLAUDE_SETUP" "$CLAUDE_SKILLS_LIB" | command grep -v 'cp -r' || true)
 
     assert_empty "$bare_cp_lines" \
         "All cp commands for template dirs should use -r flag"
@@ -220,33 +220,37 @@ test_cp_uses_recursive_flag() {
 
 test_skill_cp_is_recursive() {
     # The CLAUDE_EXTRA_SKILLS additive loop copies a skill dir.
-    assert_file_contains "$CLAUDE_SETUP" 'cp -r "$skill_dir"' \
+    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -r "$skill_dir"' \
         "Skill installation uses cp -r"
 }
 
 test_agent_cp_is_recursive() {
     # The CLAUDE_EXTRA_AGENTS additive loop copies an agent dir.
-    assert_file_contains "$CLAUDE_SETUP" 'cp -r "$agent_dir"' \
+    assert_file_contains "$CLAUDE_SKILLS_LIB" 'cp -r "$agent_dir"' \
         "Agent installation uses cp -r"
 }
 
 test_production_has_buildbound_gate() {
-    # The functional tests inline a copy of _buildbound_needs_install. Guard
-    # against drift: production must define the function and gate a build-bound
-    # install on it. If these break, the inline test copy may silently diverge.
-    assert_file_contains "$CLAUDE_SETUP" '_buildbound_needs_install()' \
-        "claude-setup defines _buildbound_needs_install"
-    assert_file_contains "$CLAUDE_SETUP" 'if ! _buildbound_needs_install "$target_dir"' \
-        "claude-setup gates a build-bound install on _buildbound_needs_install"
-    assert_file_contains "$CLAUDE_SETUP" 'REFRESH_MODE' \
-        "claude-setup honors a --refresh / REFRESH_MODE branch"
+    # Production must define the gate and use it for a build-bound install, and
+    # claude-setup must still call the installer and set the --refresh flag.
+    assert_file_contains "$CLAUDE_SKILLS_LIB" '_buildbound_needs_install()' \
+        "claude-skills-lib defines _buildbound_needs_install"
+    assert_file_contains "$CLAUDE_SKILLS_LIB" 'if ! _buildbound_needs_install "$target_dir"' \
+        "claude-skills-lib gates a build-bound install on _buildbound_needs_install"
+    assert_file_contains "$CLAUDE_SETUP" '--refresh) REFRESH_MODE=true' \
+        "claude-setup maps --refresh to REFRESH_MODE"
+    if command grep -qE '^[[:space:]]+install_buildbound_skills$' "$CLAUDE_SETUP"; then
+        pass_test "claude-setup calls install_buildbound_skills"
+    else
+        fail_test "claude-setup never calls install_buildbound_skills"
+    fi
 }
 
 test_no_stamp_machinery() {
     # The #574 content-stamp re-sync was removed in favor of the librarian
     # version pin. None of its machinery should remain.
     local hits
-    hits=$(command grep -nE '_bundled_needs_sync|STAGED_STAMP|INSTALLED_STAMP|\.template-stamp' "$CLAUDE_SETUP" || true)
+    hits=$(command grep -nE '_bundled_needs_sync|STAGED_STAMP|INSTALLED_STAMP|\.template-stamp' "$CLAUDE_SETUP" "$CLAUDE_SKILLS_LIB" || true)
     assert_empty "$hits" \
         "claude-setup should no longer reference the #574 stamp machinery"
 }
@@ -421,6 +425,43 @@ test_buildbound_refresh_rewrites() {
         "--refresh rewrites the build-bound skill despite it already existing"
 }
 
+# The real install_buildbound_skills (#1894), driven end to end with the real
+# plugin-library helpers: extras install, docker-development is gated on
+# INCLUDE_DOCKER, container-environment is generated, and a second run keeps
+# every existing copy (absent-only).
+_run_real_installer() {
+    env -u BASH_ENV HOME="$FAKE_HOME" PATH=/usr/bin:/bin \
+        TEMPLATES_DIR="$FAKE_TEMPLATES" CLAUDE_DIR="$FAKE_HOME/.claude" \
+        PLUGIN_LIB="$CLAUDE_PLUGIN_LIB" SKILLS_LIB="$CLAUDE_SKILLS_LIB" \
+        INCLUDE_DOCKER=true CLAUDE_EXTRA_SKILLS=alpha CLAUDE_EXTRA_AGENTS=reviewer \
+        bash -c 'set -euo pipefail
+            REFRESH_MODE=false ENABLED_FEATURES_FILE=/nonexistent
+            . "$PLUGIN_LIB"; . "$SKILLS_LIB"
+            install_buildbound_skills
+            echo INSTALLER_DONE' 2>&1
+}
+
+test_real_install_buildbound_skills() {
+    _create_skill "alpha"
+    _create_skill "docker-development"
+    _create_agent "reviewer"
+
+    local first second
+    first=$(_run_real_installer)
+    assert_contains "$first" "INSTALLER_DONE" "install_buildbound_skills survives set -e"
+    assert_contains "$first" "✓ alpha installed" "extra skill installed"
+    assert_contains "$first" "✓ reviewer installed" "extra agent installed"
+    assert_contains "$first" "✓ docker-development installed" "docker-development installed under INCLUDE_DOCKER"
+    assert_file_exists "$FAKE_HOME/.claude/skills/container-environment/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/docker-development/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/reviewer/reviewer.md"
+
+    second=$(_run_real_installer)
+    assert_contains "$second" "✓ container-environment (already installed)" "second run keeps container-environment"
+    assert_contains "$second" "✓ docker-development (already installed)" "second run keeps docker-development"
+    assert_contains "$second" "✓ alpha (already installed)" "second run keeps the extra skill"
+}
+
 # ============================================================================
 # Functional: hooks install (executable bit restored, idempotent)
 # ============================================================================
@@ -488,6 +529,7 @@ run_test test_already_installed_agents_skipped "install: already-installed agent
 # Functional — build-bound docker-development (absent-only)
 run_test test_buildbound_docker_installs_then_skips "build-bound: docker-development installs then skips"
 run_test test_buildbound_refresh_rewrites "build-bound: --refresh rewrites docker-development"
+run_test test_real_install_buildbound_skills "build-bound: real install_buildbound_skills installs then keeps"
 
 # Functional — hooks
 run_test test_hooks_install_executable "install: hooks install with executable bit restored"

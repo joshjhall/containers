@@ -504,6 +504,12 @@ log_message "Installing shared plugin library..."
 install -d -m 755 /usr/local/lib/claude
 install -m 644 /tmp/build-scripts/features/lib/claude/claude-plugin-lib.sh \
     /usr/local/lib/claude/claude-plugin-lib.sh
+# claude-setup's MCP and build-bound-skills sections, split out in #1894. Sourced
+# only by claude-setup; installed beside the plugin library it already loads.
+install -m 644 /tmp/build-scripts/features/lib/claude/claude-mcp-lib.sh \
+    /usr/local/lib/claude/claude-mcp-lib.sh
+install -m 644 /tmp/build-scripts/features/lib/claude/claude-skills-lib.sh \
+    /usr/local/lib/claude/claude-skills-lib.sh
 
 # A Claude Code self-update mid-session can silently de-register the librarian
 # marketplace and uninstall its plugins. claude-setup already repairs that, but
@@ -609,7 +615,7 @@ fi
 log_feature_summary \
     --feature "Claude Code Setup" \
     --tools "claude,claude-setup,claude-plugins-repair,claude-auth-watcher,bash-language-server" \
-    --paths "/usr/local/bin/claude,/usr/local/bin/claude-setup,/usr/local/bin/claude-plugins-repair,/usr/local/lib/claude/claude-plugin-lib.sh,/usr/local/bin/claude-auth-watcher,/opt/librarian,/etc/container/first-startup/30-claude-code-setup.sh,/etc/container/startup/35-claude-auth-watcher.sh,/etc/container/lock/claude-setup.lock,~/.claude/settings.json" \
+    --paths "/usr/local/bin/claude,/usr/local/bin/claude-setup,/usr/local/bin/claude-plugins-repair,/usr/local/lib/claude/claude-plugin-lib.sh,/usr/local/lib/claude/claude-mcp-lib.sh,/usr/local/lib/claude/claude-skills-lib.sh,/usr/local/bin/claude-auth-watcher,/opt/librarian,/etc/container/first-startup/30-claude-code-setup.sh,/etc/container/startup/35-claude-auth-watcher.sh,/etc/container/lock/claude-setup.lock,~/.claude/settings.json" \
     --env "ENABLE_LSP_TOOL,ANTHROPIC_AUTH_TOKEN,ANTHROPIC_MODEL,CLAUDE_CHANNEL,CLAUDE_EXTRA_PLUGINS,CLAUDE_EXTRA_MCPS,CLAUDE_EXTRA_SKILLS,CLAUDE_EXTRA_AGENTS,CLAUDE_AUTO_DETECT_MCPS,CLAUDE_MCP_AUTO_AUTH,CLAUDE_AUTH_WATCHER_TIMEOUT,CLAUDE_PLUGINS,CLAUDE_MCPS,CLAUDE_SKILLS,LIBRARIAN_REF,CLAUDE_LIBRARIAN_PLUGINS" \
     --commands "claude,claude-setup,claude-plugins-repair,claude-auth-watcher" \
     --next-steps "Run 'claude' to authenticate. Setup runs automatically after auth (via watcher). Manual: 'claude-setup'."

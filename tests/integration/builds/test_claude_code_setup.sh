@@ -164,7 +164,7 @@ test_figma_mcp() {
 
     # Verify Docker host URL is used
     assert_command_in_container "$image" \
-        "grep -q 'host.docker.internal:3845' /usr/local/bin/claude-setup && echo 'has docker host'" \
+        "grep -q 'host.docker.internal:3845' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has docker host'" \
         "has docker host"
 }
 
@@ -179,7 +179,7 @@ test_extra_mcp_config() {
 
     # Verify MCP registry is used for extra MCP configuration
     assert_command_in_container "$image" \
-        "grep -q 'mcp_registry_is_registered' /usr/local/bin/claude-setup && echo 'has registry'" \
+        "grep -q 'mcp_registry_is_registered' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has registry'" \
         "has registry"
 }
 
@@ -189,7 +189,7 @@ test_mcp_idempotency() {
 
     # Verify claude-setup has MCP server existence check
     assert_command_in_container "$image" \
-        "grep -q 'has_mcp_server' /usr/local/bin/claude-setup && echo 'is idempotent'" \
+        "grep -q 'has_mcp_server' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'is idempotent'" \
         "is idempotent"
 }
 
@@ -242,7 +242,7 @@ test_extra_mcps_installed() {
 
     # Verify claude-setup has extra MCP configuration logic
     assert_command_in_container "$image" \
-        "grep -q 'mcp_registry_is_registered' /usr/local/bin/claude-setup && echo 'has registry'" \
+        "grep -q 'mcp_registry_is_registered' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has registry'" \
         "has registry"
 }
 
@@ -442,12 +442,12 @@ test_mcp_passthrough_logic() {
 
     # Verify derive_mcp_name_from_package function exists
     assert_command_in_container "$image" \
-        "grep -q 'derive_mcp_name_from_package' /usr/local/bin/claude-setup && echo 'has derive func'" \
+        "grep -q 'derive_mcp_name_from_package' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has derive func'" \
         "has derive func"
 
     # Verify passthrough logic for unknown packages
     assert_command_in_container "$image" \
-        "grep -q 'Passthrough' /usr/local/bin/claude-setup && echo 'has passthrough'" \
+        "grep -q 'Passthrough' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has passthrough'" \
         "has passthrough"
 }
 
@@ -457,17 +457,17 @@ test_http_mcp_auth_injection() {
 
     # Verify inject_mcp_headers function exists in claude-setup
     assert_command_in_container "$image" \
-        "grep -q 'inject_mcp_headers' /usr/local/bin/claude-setup && echo 'has inject headers'" \
+        "grep -q 'inject_mcp_headers' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has inject headers'" \
         "has inject headers"
 
     # Verify inject_mcp_auth_header function exists
     assert_command_in_container "$image" \
-        "grep -q 'inject_mcp_auth_header' /usr/local/bin/claude-setup && echo 'has inject auth'" \
+        "grep -q 'inject_mcp_auth_header' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has inject auth'" \
         "has inject auth"
 
     # Verify CLAUDE_MCP_AUTO_AUTH is checked
     assert_command_in_container "$image" \
-        "grep -q 'CLAUDE_MCP_AUTO_AUTH' /usr/local/bin/claude-setup && echo 'has auto auth'" \
+        "grep -q 'CLAUDE_MCP_AUTO_AUTH' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has auto auth'" \
         "has auto auth"
 }
 
@@ -477,12 +477,12 @@ test_pipe_delimited_headers() {
 
     # Verify pipe-delimited header parsing
     assert_command_in_container "$image" \
-        "grep -q 'http_headers_str' /usr/local/bin/claude-setup && echo 'has header parsing'" \
+        "grep -q 'http_headers_str' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has header parsing'" \
         "has header parsing"
 
     # Verify jq is used for header injection into ~/.claude.json
     assert_command_in_container "$image" \
-        "grep -q 'jq.*mcpServers' /usr/local/bin/claude-setup && echo 'has jq injection'" \
+        "grep -q 'mcpServers\[\$name\]' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has jq injection'" \
         "has jq injection"
 }
 
@@ -550,12 +550,12 @@ test_auto_detect_logic() {
 
     # Verify auto-detect environment variable
     assert_command_in_container "$image" \
-        "grep -q 'CLAUDE_AUTO_DETECT_MCPS' /usr/local/bin/claude-setup && echo 'has auto detect'" \
+        "grep -q 'CLAUDE_AUTO_DETECT_MCPS' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has auto detect'" \
         "has auto detect"
 
     # Verify git remote inspection
     assert_command_in_container "$image" \
-        "grep -q 'git.*remote' /usr/local/bin/claude-setup && echo 'has git remote check'" \
+        "grep -q 'git.*remote' /usr/local/lib/claude/claude-mcp-lib.sh && echo 'has git remote check'" \
         "has git remote check"
 }
 

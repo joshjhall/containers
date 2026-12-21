@@ -4,9 +4,10 @@
 # secret exported into claude's env) to the with-op-secrets wrapper, and leaves
 # current or custom entries alone.
 #
-# add_mcp_server and _match_mcp_server_in_list are extracted verbatim from
-# claude-setup (which runs top-level setup when sourced) and driven against a
-# stub `claude` that records calls and serves a canned `mcp list`.
+# add_mcp_server and _match_mcp_server_in_list are sourced from
+# claude-mcp-lib.sh (split out of claude-setup in #1894; functions only) and
+# driven against a stub `claude` that records calls and serves a canned
+# `mcp list`.
 
 set -euo pipefail
 
@@ -14,17 +15,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../framework.sh"
 init_test_framework
 test_suite "claude-setup MCP secret migration (#1870)"
 
-SETUP_SRC="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
+MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
 REGISTRY_SRC="$PROJECT_ROOT/lib/features/lib/claude/mcp-registry.sh"
 
 setup() {
     TEST_TEMP_DIR="$TEST_SCRATCH_BASE/mcp-migration-$$-$RANDOM"
     command mkdir -p "$TEST_TEMP_DIR/bin"
-    FUNCS="$TEST_TEMP_DIR/funcs.sh"
-    {
-        command sed -n '/^_match_mcp_server_in_list() {$/,/^}$/p' "$SETUP_SRC"
-        command sed -n '/^add_mcp_server() {$/,/^}$/p' "$SETUP_SRC"
-    } >"$FUNCS"
+    FUNCS="$MCP_LIB"
     # Stub claude: `mcp list` prints $TEST_TEMP_DIR/list; every call is logged.
     {
         printf '#!/bin/bash\n'
@@ -61,7 +58,7 @@ _run_add() {
 }
 
 test_extraction_applies() {
-    assert_file_contains "$FUNCS" "add_mcp_server() {" "add_mcp_server extracted"
+    assert_file_contains "$FUNCS" "add_mcp_server() {" "claude-mcp-lib defines add_mcp_server"
     assert_file_contains "$FUNCS" "mcp_registry_entry_is_stale" "migration check present"
 }
 
@@ -104,17 +101,14 @@ test_current_entry_untouched() {
 }
 
 # The github/gitlab auto-detect gate must fire on OP_*_TOKEN_REF alone, since
-# shells no longer export the resolved token (#1870). The two DETECTED_* blocks
-# are extracted verbatim and driven with a stub add_mcp_server.
+# shells no longer export the resolved token (#1870). The real
+# _add_detected_forge_mcps is driven with a stub add_mcp_server.
 _run_gate() {
-    local gate="$TEST_TEMP_DIR/gate.sh"
-    command sed -n '/^    if \[ "\$DETECTED_GITHUB" = "true" \]; then$/,/^    fi$/p;/^    if \[ "\$DETECTED_GITLAB" = "true" \]; then$/,/^    fi$/p' \
-        "$SETUP_SRC" >"$gate"
     env -i BASH_ENV='' PATH=/usr/bin:/bin "$@" bash -c '
-        . "$1"
+        . "$1"; . "$2"
         add_mcp_server() { printf "%s\n" "ADD:$1"; }
         DETECTED_GITHUB=true DETECTED_GITLAB=true
-        . "$2"' _ "$REGISTRY_SRC" "$gate" 2>/dev/null |
+        _add_detected_forge_mcps' _ "$REGISTRY_SRC" "$MCP_LIB" 2>/dev/null |
         command grep '^ADD:' | command paste -sd';' -
 }
 
@@ -157,7 +151,7 @@ test_missing_entry_added() {
         "Unconfigured server: plain add"
 }
 
-run_test_with_setup test_extraction_applies "add_mcp_server extracted from claude-setup"
+run_test_with_setup test_extraction_applies "add_mcp_server sourced from claude-mcp-lib"
 run_test_with_setup test_stale_entry_is_readded "Stale credentialed entry is re-added (mutation-checked)"
 run_test_with_setup test_current_entry_untouched "Current / custom entries untouched"
 run_test_with_setup test_missing_entry_added "Missing entry is added"
