@@ -701,6 +701,22 @@ $TESTS_DIR/unit/features/op-cli.sh" "$out" \
         "the op-cli bashrc fixtures must map to the three suites that source them plus the lib's other suites"
 }
 
+# The claude-mcp-lib harness sits outside tests/unit/ too (#2030). Compare with
+# the suites that really source it, so a new one the glob misses fails here.
+test_claude_mcp_lib_fixtures_map_to_every_sourcing_suite() {
+    local out sourcing
+    if ! _load_map_to_test; then
+        fail_test "could not extract map_to_test from $RUNNER"
+        return 0
+    fi
+
+    sourcing=$(command grep -rlE '^source .*/claude-mcp-lib-fixtures\.sh"' "$TESTS_DIR/unit" | LC_ALL=C command sort)
+    assert_contains "$sourcing" "test_claude_mcp_lib.sh" "the scan finds the sourcing suites"
+    out=$(map_to_test "tests/lib/claude-mcp-lib-fixtures.sh" | LC_ALL=C command sort)
+    assert_equals "$sourcing" "$out" \
+        "the claude-mcp-lib fixtures must map to exactly the suites that source them"
+}
+
 # A changed script plus its own changed suite map to the same path twice; the
 # runner must run each suite once.
 test_collect_dedupes_overlapping_inputs() {
@@ -947,6 +963,7 @@ run_test test_evidence_matrix_fixtures_map_to_every_suite "evidence-matrix share
 run_test test_gpg_keyring_fixtures_map_to_every_sourcing_suite "gpg keyring shared fixtures map to every suite that sources them (#1456)"
 run_test test_gpg_keyring_fixtures_mapping_follows_glob "gpg keyring shared fixtures follow the keyring-swap*.sh glob (#1456)"
 run_test test_op_cli_bashrc_fixtures_map_to_every_sourcing_suite "op-cli bashrc shared fixtures map to every suite that sources them (#1990)"
+run_test test_claude_mcp_lib_fixtures_map_to_every_sourcing_suite "claude-mcp-lib shared fixtures map to every suite that sources them (#2030)"
 run_test test_collect_dedupes_overlapping_inputs "runner main block runs each overlapping suite once (#1031)"
 run_test test_collect_sets_run_all "runner main block sets RUN_ALL and stops at ALL (#1031)"
 run_test test_collect_go_test_sentinel "runner main block handles the GO_TEST sentinel (#1031)"
@@ -973,7 +990,9 @@ $TESTS_DIR/unit/features/lib/claude/test_auth_token_file_readers.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_auth_consumers.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_auth_refresh.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_buildbound_rules.sh
+$TESTS_DIR/unit/features/lib/claude/test_claude_mcp_autodetect.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_mcp_lib.sh
+$TESTS_DIR/unit/features/lib/claude/test_claude_mcp_list_splitting.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_op_gate.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_override_resolution.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_plugins_repair.sh
