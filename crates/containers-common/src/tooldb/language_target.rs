@@ -266,6 +266,8 @@ mod tests {
             ]),
         );
         assert_eq!(pick(std::slice::from_ref(&v), "3.4.0").as_deref(), Some("1.0.0"));
+        // Each edge rejects alone once, so neither can be ignored.
+        assert_eq!(pick(std::slice::from_ref(&v), "2.6.0"), None);
         assert_eq!(pick(&[v], "4.0.10"), None);
     }
 
