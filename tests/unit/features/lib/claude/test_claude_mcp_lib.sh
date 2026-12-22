@@ -614,6 +614,10 @@ test_list_unquotes_whole_list() {
     assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Padded single-quoted whole list resolves both entries"
 
     : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS='" codegraph,codegraph "' -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Whole list padded inside its quotes resolves both entries"
+
+    : >"$TEST_TEMP_DIR/claude.calls"
     _in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD;$CODEGRAPH_ADD" "$(_adds)" "Per-entry quoting with matching ends still resolves"
 
@@ -679,12 +683,25 @@ test_list_single_quoted_json_array() {
     _in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$want" "$(_adds)" "Single-quoted JSON array is detected and parsed"
 
+    # Padding inside the quotes must go too, or the value starts with a space,
+    # not `[`. A comma list can't show this: its entries are trimmed again (#2015).
+    local padded="' ${json:1:${#json}-2} '"
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="$padded" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_equals "$want" "$(_adds)" "JSON array padded inside its quotes is detected and parsed"
+
     local out
     # shellcheck disable=SC2016
     _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
     assert_contains "$out" "invalid package name: '(hidden)'" "Mutant ran and comma-split the JSON as CSV"
+
+    # shellcheck disable=SC2016
+    _use_mutant 's/^        _trim "\$inner"$/        command printf "%s" "$inner"/' trim || return
+    out=$(_in_lib MCPS="$padded" -- 'configure_mcp_list "$MCPS" T')
+    assert_equals "" "$(_adds)" "Mutant (inner padding kept): JSON not detected, nothing added"
+    assert_contains "$out" "invalid package name: '(hidden)'" "Mutant ran and comma-split the padded JSON as CSV"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
