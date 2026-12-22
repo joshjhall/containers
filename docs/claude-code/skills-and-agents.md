@@ -288,10 +288,10 @@ docker build --build-arg CLAUDE_LIBRARIAN_PLUGINS=none ...
 ```
 
 `none` is the only spelling for "no defaults", as a build arg or at runtime.
-An empty value (`""`) is treated as unset and installs the defaults; a runtime
-`""` logs a warning pointing at `none`. A `_FILE` variant holding `[]` also
-means "no defaults". Before #1316 a runtime `""` disabled the defaults — that
-is a breaking change.
+An empty value (`""`), or one with no entries (`,`), is treated as unset and
+installs the defaults; at runtime it logs a warning pointing at `none`. A
+`_FILE` variant holding `[]` also means "no defaults". Before #1316 a runtime
+`""` disabled the defaults — that is a breaking change.
 
 - `container-environment` always installs (dynamically generated)
 - Conditional skills (`docker-development`, `cloud-infrastructure`) require both

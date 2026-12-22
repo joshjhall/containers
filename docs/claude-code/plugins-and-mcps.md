@@ -89,6 +89,7 @@ do not count as entries: `none,` and `, none` mean `none`.
 `none` works the same as a build arg and at runtime. An empty value is treated
 as unset at both: build time cannot distinguish an empty `--build-arg` from an
 unpassed one, and compose files often forward an unset host variable as `""`.
+A value with no entries, such as `,` or `'',''`, is treated the same way.
 A `CLAUDE_PLUGINS_FILE` holding `[]` is another way to say "no defaults".
 
 > **Breaking change (#1316):** a runtime `-e CLAUDE_PLUGINS=""` used to
@@ -208,6 +209,10 @@ variable.
 Unlike the other plugin lists, a stray `none` does not discard the value:
 `workflow,none` logs a warning and still denies `workflow`. `none` on its own
 denies nothing.
+
+The value may span several lines. As in the other plugin, skill and agent
+lists, a newline or a stray `|` separates names just as a comma does, so no
+line is dropped.
 
 Like the other plugin lists, a `CLAUDE_DISABLED_PLUGINS_FILE` pointing at a JSON
 array is supported and takes precedence over the env var.
@@ -396,6 +401,9 @@ of surrounding whitespace, is sent as-is. Do not quote them. A value written
 as `Authorization: "Bearer x"` sends `"Bearer x"`, quotes included, and the
 server will most likely reject it. A value wrapped in one matching pair of
 quotes logs a warning that names the header and server but not the value.
+
+Write a list that contains headers on one line. In a multi-line MCP list with a
+`|`, only the first line is used, and a warning is logged.
 
 ### GitHub/GitLab Auto-detection
 

@@ -60,15 +60,16 @@ _unquote_list() {
     fi
 }
 
-# Turn the newlines of a multi-line list (a YAML block scalar, say) into commas:
-# `read` stops at the first newline, so later lines would otherwise be lost, and
-# for the CLAUDE_DISABLED_PLUGINS deny-list that means failing open.
+# Turn the newlines of a multi-line MCP list (a YAML block scalar, say) into
+# commas: `read` stops at the first newline, so later lines would otherwise be
+# lost.
 #
 # Except when the list carries MCP headers (name=url|Header:Value). There a line
 # break may be a wrapped header or a new entry, and guessing wrong sends one
 # server's token to another or hands it to npx as a package name. So only the
 # first line is used, as before #2008, with a warning that prints no values.
-_lines_to_commas() {
+# MCP lists only: in a list of names this rule would drop entries (#2026).
+_mcp_lines_to_commas() {
     local s="$1"
     # A trailing newline alone is not a second line
     [[ "$s" == *$'\n'* ]] && s=$(_trim "$s")
@@ -81,19 +82,35 @@ _lines_to_commas() {
     esac
 }
 
-# Split a comma-separated list of names into clean entries, one per line: each
-# is trimmed and loses one pair of wrapping quotes; empty entries are dropped.
-# A newline separates entries too (see _lines_to_commas).
-#
-# Usage: mapfile -t items < <(_split_list "$list")
-_split_list() {
+# Print the entries of a single-line comma-separated list, one per line: each is
+# trimmed and loses one pair of wrapping quotes; empty entries are dropped.
+_split_commas() {
     local -a items
     local item
-    IFS=',' read -ra items <<<"$(_lines_to_commas "$(_unquote_list "$1")")"
+    IFS=',' read -ra items <<<"$1"
     for item in "${items[@]}"; do
         item=$(_trim "$(_unquote "$(_trim "$item")")")
         [ -z "$item" ] || command printf '%s\n' "$item"
     done
+}
+
+# Split a list of plugin, skill or agent names into clean entries, one per line.
+# Newlines and `|` separate entries as commas do: no such name contains either,
+# and for the CLAUDE_DISABLED_PLUGINS deny-list a dropped line or an entry like
+# `|workflow` that matches nothing means failing open (#2026).
+# Not for MCP lists, where `|` introduces a header: use _split_mcp_list.
+#
+# Usage: mapfile -t items < <(_split_list "$list")
+_split_list() {
+    local s
+    s=$(_unquote_list "$1")
+    _split_commas "${s//[$'\n|']/,}"
+}
+
+# _split_list for a CLAUDE_MCPS / CLAUDE_EXTRA_MCPS value, whose entries may
+# carry |Header:Value parts. Multi-line rules: see _mcp_lines_to_commas.
+_split_mcp_list() {
+    _split_commas "$(_mcp_lines_to_commas "$(_unquote_list "$1")")"
 }
 
 # Name of an MCP list entry for a log line, or `(hidden)`. A header value split

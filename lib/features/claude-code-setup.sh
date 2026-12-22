@@ -381,10 +381,10 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
     if [ -n "$EXTRA_MCPS_TO_INSTALL" ]; then
         log_message "Installing extra MCP server packages..."
         source /tmp/build-scripts/features/lib/claude/mcp-registry.sh
-        # _split_list: the same list parsing claude-setup does at runtime (#2008)
+        # _split_mcp_list: the same list parsing claude-setup does at runtime (#2008)
         source /tmp/build-scripts/features/lib/claude/claude-trim-lib.sh
 
-        mapfile -t EXTRA_MCP_LIST < <(_split_list "$EXTRA_MCPS_TO_INSTALL")
+        mapfile -t EXTRA_MCP_LIST < <(_split_mcp_list "$EXTRA_MCPS_TO_INSTALL")
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
             if ! mcp_registry_is_registered "$mcp_name"; then
                 # Name only: an HTTP entry (name=url|Header:Value) can hold a token

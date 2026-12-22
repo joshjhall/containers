@@ -560,6 +560,18 @@ test_split_list() {
     assert_equals "" "$(_split_list '')" "an empty list yields nothing"
     assert_equals $'a\nb\nc' "$(_split_list $'a,\n  b\nc\n')" "entries after a newline are kept"
     assert_equals $'a\nb' "$(_split_list $'"a,\nb"\n')" "a quoted multi-line list is unwrapped"
+    assert_equals $'a\nb\nc' "$(_split_list $'a|\n|b|c' 2>&1)" "a stray | separates names, without a warning"
+}
+
+# In an MCP list `|` belongs to its entry, and headers limit it to one line.
+test_split_mcp_list() {
+    # shellcheck source=/dev/null
+    source "$CLAUDE_TRIM_LIB"
+    assert_equals $'a\nw=https://x.test/|K: v' "$(_split_mcp_list "'a', w=https://x.test/|K: v")" \
+        "a header stays in its entry"
+    assert_equals $'a\nb' "$(_split_mcp_list $'"a\nb"')" "without headers a newline separates entries"
+    assert_equals 'w=https://x.test/|K: v' "$(_split_mcp_list $'w=https://x.test/|K: v\nb' 2>/dev/null)" \
+        "with headers only the first line is used"
 }
 
 # Print the production loop over array $2 in file $1, from its mapfile line to
@@ -606,13 +618,30 @@ test_list_loops_parse_entries() {
     done
 }
 
-# An HTTP entry can carry a token; the build log gets its name only.
+# An HTTP entry can carry a token; the build log gets its name only. The whole
+# log is compared, so a loop that stops early fails too (#2026).
 test_build_loop_log_hides_headers() {
-    local out
+    local out frag list='web=https://x.test/|Authorization: Bearer s3cret'
+    local want="LOG[Unknown MCP server 'web' - will be resolved at runtime via npx]"
+    for frag in 'X-Key:s3cret' 'Bearer s3cret' '|X-Key:s3cret' 's3cret==' 'ab+s3cret' \
+        's3cret"' '-s3cret' '_s3cret' 's3cret|X-Other: v' 's3cret==https://y.test'; do
+        list+=",$frag"
+        want+=$'\n'"LOG[Unknown MCP server '(hidden)' - will be resolved at runtime via npx]"
+    done
     out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
-        EXTRA_MCPS_TO_INSTALL 'web=https://x.test/|Authorization: Bearer s3cret,X-Key:s3cret,Bearer s3cret,|X-Key:s3cret,s3cret==,ab+s3cret,s3cret",-s3cret,_s3cret,s3cret|X-Other: v,s3cret==https://y.test' | command grep '^LOG')
-    assert_contains "$out" "Unknown MCP server 'web'" "the entry is logged by name"
-    assert_not_contains "$out" "s3cret" "no header value or stray fragment is"
+        EXTRA_MCPS_TO_INSTALL "$list" | command grep '^LOG')
+    assert_equals "$want" "$out" "web is named and every fragment is logged as (hidden)"
+}
+
+# The production MCP loops must use the MCP splitter: the name splitter would
+# cut a header off its entry and treat it as a server of its own (#2026).
+test_mcp_loops_keep_headers() {
+    local entry='web=https://x.test/|X-Key: v' out
+    out=$(_run_loop "$CLAUDE_SETUP" DEFAULT_MCP_ITEMS MCP_LIST "a,$entry")
+    assert_equals "GOT[a]"$'\n'"GOT[$entry]"$'\n'"LOOP_DONE" "$out" "claude-setup loop"
+    out=$(_run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
+        EXTRA_MCPS_TO_INSTALL "a,$entry")
+    assert_equals "GOT[a]"$'\n'"GOT[$entry]"$'\n'"LOOP_DONE" "$out" "build loop"
 }
 
 # The build loop needs the lib sourced before it; the extracted loop above has
@@ -721,8 +750,10 @@ run_test test_real_install_quoted_names_survive_trim "extras: quoted/backslashed
 run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs trim mutant fails the quoted-name run"
 run_test test_real_install_wrapped_quotes_stripped "extras: env-file wrapping quotes come off (#2008)"
 run_test test_split_list "trim: _split_list entry parsing"
+run_test test_split_mcp_list "trim: _split_mcp_list keeps headers, first line only (#2026)"
 run_test test_list_loops_parse_entries "loops: plugin/MCP loops parse padded and quoted lists (#2008)"
 run_test test_build_loop_log_hides_headers "loops: build log omits MCP header values (#2008)"
+run_test test_mcp_loops_keep_headers "loops: MCP loops keep headers in their entry (#2026)"
 run_test test_build_loop_sources_trim_lib "loops: build loop sources the trim lib first"
 run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in any claude script"
 run_test test_installer_ships_trim_lib "trim: claude-code-setup.sh installs claude-trim-lib.sh"

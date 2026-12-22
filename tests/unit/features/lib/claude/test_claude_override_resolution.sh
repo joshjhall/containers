@@ -108,6 +108,34 @@ test_classify_quoted_and_multiline() {
     assert_equals "list" "$(_classify_override_value 'nonesuch')" "a name starting with none is a list"
 }
 
+# `none` is the only opt-out, so a value naming nothing is unset (#2026).
+test_classify_no_entries_is_unset() {
+    local val
+    for val in ',' "'',''" ' , "" ,' $',\n,' '|'; do
+        assert_equals "unset" "$(_classify_override_value "$val")" "[$val] has no entries"
+    done
+}
+
+test_no_entries_installs_defaults_and_warns() {
+    for TV in ',' "'',''"; do
+        _resolve
+        assert_equals "d1,d2" "$OUT" "[$TV] falls through to the defaults"
+        assert_equals "1" "$RC" "rc 1: no override is active"
+        assert_contains "$ERR" "TV is empty or has no entries" "[$TV] warns"
+        assert_contains "$ERR" "TV=none" "the warning points at none"
+    done
+}
+
+# A header is part of its MCP entry, so it is never read as a `none` entry, and
+# neither is a line that _split_mcp_list drops (#2026).
+test_mcps_variable_uses_mcp_splitter() {
+    local val out
+    for val in 'web=https://x.test/|none' $'web=https://x.test/|K:v\nnone'; do
+        out=$(X_MCPS="$val" _resolve_override_list X_MCPS "$DEFAULTS" 2>&1)
+        assert_equals "$val" "$out" "[$val] is an ordinary MCP list"
+    done
+}
+
 test_mixed_warning_hides_header_value() {
     # With and without a `|` before the value
     for TV in 'web=https://x.test/|X-Key:s3cret,none' 'X-Key: s3cret,none' 's3cret==,none'; do
@@ -128,12 +156,11 @@ test_mixed_warning_shows_plain_names() {
 
 # Classifying a value and then splitting it must warn once, not twice.
 test_multiline_header_list_warns_once() {
-    TV=$'web=https://x.test/|X-Key:v\nb'
-    _resolve
-    assert_equals "$TV" "$OUT" "the list is resolved unchanged"
-    assert_equals "" "$ERR" "classifying the value does not warn"
-    ERR=$(_split_list "$OUT" 2>&1 >/dev/null)
-    assert_contains "$ERR" "must be on one line" "splitting it does"
+    local val=$'web=https://x.test/|X-Key:v\nb' out err
+    out=$(X_MCPS="$val" _resolve_override_list X_MCPS "$DEFAULTS" 2>&1)
+    assert_equals "$val" "$out" "the list is resolved unchanged, without a warning"
+    err=$(_split_mcp_list "$out" 2>&1 >/dev/null)
+    assert_contains "$err" "must be on one line" "splitting it does"
 }
 
 test_runtime_list_overrides() {
@@ -369,6 +396,9 @@ run_test test_mixed_warning_hides_header_value "mixed: the warning does not prin
 run_test test_mixed_warning_shows_plain_names "mixed: the warning shows a plain list as written"
 run_test test_multiline_header_list_warns_once "multi-line header list: only the split warns"
 run_test test_classify_quoted_and_multiline "classify: quoted and multi-line none (#2008, #2023)"
+run_test test_classify_no_entries_is_unset "classify: a value with no entries is unset (#2026)"
+run_test test_no_entries_installs_defaults_and_warns "no entries: defaults plus a warning (#2026)"
+run_test test_mcps_variable_uses_mcp_splitter "*_MCPS: classified with the MCP splitter (#2026)"
 run_test test_unset_returns_defaults "Resolve: unset returns defaults"
 run_test test_runtime_list_overrides "Resolve: runtime list overrides"
 run_test test_buildtime_list_overrides "Resolve: build-time list overrides"

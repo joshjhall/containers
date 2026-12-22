@@ -827,6 +827,24 @@ test_deny_list_takes_precedence_over_allow_list() {
     _mock_cleanup
 }
 
+# A stray `|` must not drop a line or hide a name: that fails open (#2026).
+test_deny_list_survives_stray_pipe() {
+    local name
+    for DISABLED_PLUGINS in $'dev-core\n|workflow' $'dev-core|\nworkflow' $'"dev-core\n| workflow"'; do
+        for name in dev-core workflow; do
+            if _plugin_is_denied "$name"; then
+                pass_test "$name is denied by [$DISABLED_PLUGINS]"
+            else
+                fail_test "$name is not denied by [$DISABLED_PLUGINS]"
+            fi
+        done
+        if _plugin_is_denied "review-audit"; then
+            fail_test "review-audit is denied although it is not in [$DISABLED_PLUGINS]"
+        fi
+    done
+    DISABLED_PLUGINS=""
+}
+
 # Deny must suppress INSTALL too, not only the re-enable branch: `claude plugin
 # install` enables as a side effect, so a fresh ~/.claude volume would otherwise
 # silently reinstate the plugin the operator killed.
@@ -2502,6 +2520,7 @@ run_test test_install_plugin_succeeds_first_try "Retry: a clean install is not r
 run_test test_enable_and_install_share_retry_shape "Retry: enable and install share the retry shape"
 
 run_test test_deny_list_takes_precedence_over_allow_list "Deny-list: beats CLAUDE_PLUGINS (#789)"
+run_test test_deny_list_survives_stray_pipe "Deny-list survives a stray | in a multi-line value (#2026)"
 run_test test_deny_list_suppresses_install_when_absent "Deny-list: suppresses install, not just re-enable"
 run_test test_deny_list_skip_is_logged "Deny-list: the skip is logged, not silent"
 run_test test_deny_list_warns_but_does_not_disable "Deny-list: warns on an enabled plugin, never disables"

@@ -71,25 +71,21 @@ unset _claude_trim_lib
 # ============================================================================
 
 # Classify one override tier's value (#1316). Prints exactly one word:
-#   unset — empty or whitespace-only: fall through to the next tier
+#   unset — empty, whitespace-only, or no entries at all (`,` or `'',''`, #2026):
+#           fall through to the next tier; `none` is the only opt-out
 #   none  — the explicit opt-out: resolve to an empty list
 #   mixed — `none` alongside other entries: refuse, fall through (never partial),
 #           except for the deny-list, which keeps its other entries
 #   list  — an ordinary list: use it verbatim
-# Parsed with _split_list, so an entry here is exactly an entry the install loops
+# Parsed with the splitter the install loops use for that list ($2: _split_list,
+# the default, or _split_mcp_list), so an entry here is exactly an entry they
 # see: a quoted `none` is the opt-out (#2023) and a `none` on its own line of a
-# multi-line list is refused as mixed. A quoted empty value is unset, like "".
-# Usage: kind=$(_classify_override_value "$value")
+# multi-line list is refused as mixed.
+# Usage: kind=$(_classify_override_value "$value" [splitter])
 _classify_override_value() {
-    local value item has_none=0 has_other=0
+    local splitter="${2:-_split_list}" item has_none=0 has_other=0
     local -a items
-    value=$(_trim "$(_unquote_list "$1")")
-    [ -z "$value" ] && {
-        command printf 'unset'
-        return 0
-    }
-
-    mapfile -t items < <(_split_list "$1" 2>/dev/null)
+    mapfile -t items < <("$splitter" "$1" 2>/dev/null)
     for item in "${items[@]}"; do
         if [ "$item" = "none" ]; then
             has_none=1
@@ -101,8 +97,10 @@ _classify_override_value() {
         command printf 'mixed'
     elif [ "$has_none" -eq 1 ]; then
         command printf 'none'
-    else
+    elif [ "$has_other" -eq 1 ]; then
         command printf 'list'
+    else
+        command printf 'unset'
     fi
 }
 
@@ -112,8 +110,9 @@ _classify_override_value() {
 # (persist-feature-flags.sh writes the __UNSET__ sentinel when the build arg was
 # unset or empty), then the built-in defaults. `none` is the ONLY way to ask for
 # no defaults; it means the same at build time and runtime (#1316). An empty
-# value is treated as unset at every tier — build time cannot tell "not passed"
-# from "passed empty", so runtime must not give "" a different meaning.
+# value, or one with no entries (`,`), is treated as unset at every tier — build
+# time cannot tell "not passed" from "passed empty", so runtime must not give ""
+# a different meaning.
 # A tier mixing `none` with entries is refused, except in CLAUDE_DISABLED_PLUGINS:
 # refusing a deny-list would let every plugin in it run, so there the `none` is
 # ignored and the list is used (#2008).
@@ -130,14 +129,17 @@ _resolve_override_list() {
     local default_val="${!default_var:-}"
     [ "$default_val" = "__UNSET__" ] && default_val=""
 
-    local tier_var tier_val kind shown
+    local tier_var tier_val kind shown splitter=_split_list
+    case "$var_name" in
+        *_MCPS) splitter=_split_mcp_list ;;
+    esac
     for tier_var in "$var_name" "$default_var"; do
         if [ "$tier_var" = "$var_name" ]; then
             tier_val="$runtime_val"
         else
             tier_val="$default_val"
         fi
-        kind=$(_classify_override_value "$tier_val")
+        kind=$(_classify_override_value "$tier_val" "$splitter")
         case "$kind" in
             none)
                 echo ""
@@ -163,10 +165,10 @@ _resolve_override_list() {
                 echo "  ⚠ ${tier_var}=${shown} mixes 'none' with other entries — ignored" >&2
                 ;;
             unset)
-                # Only a set-but-empty RUNTIME value warns: it is the spelling
+                # Only a set-but-entryless RUNTIME value warns: it is the spelling
                 # that used to mean "no defaults" and now does not.
                 if [ "$tier_var" = "$var_name" ] && [ -n "${!var_name+x}" ]; then
-                    echo "  ⚠ ${var_name} is empty — treated as unset; use ${var_name}=none to install no defaults" >&2
+                    echo "  ⚠ ${var_name} is empty or has no entries — treated as unset; use ${var_name}=none to install no defaults" >&2
                 fi
                 ;;
         esac

@@ -1048,7 +1048,7 @@ test_configure_list_multiline() {
     assert_contains "$(_adds)" "https://x.test/mcp" "the second line's entry is added"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/<<<"\$(_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
+    _use_mutant 's/<<<"\$(_mcp_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
     _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_contains "$(_adds)" "codegraph" "Mutant (plain read) still adds the first line"
     assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
@@ -1107,7 +1107,7 @@ test_default_path_rejection_is_not_numbered() {
     local out
     # shellcheck disable=SC2016
     out=$(_in_lib MCPS='pkg-a,pkg-b,bad$x' -- '
-        mapfile -t items < <(_split_list "$MCPS")
+        mapfile -t items < <(_split_mcp_list "$MCPS")
         for item in "${items[@]}"; do _install_default_mcp "$item"; done')
     assert_contains "$out" "Passthrough: pkg-b" "The entries before the bad one are installed"
     assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "The bad entry is reported"
