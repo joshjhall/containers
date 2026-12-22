@@ -142,6 +142,9 @@ pub enum InstallMethodKind {
     BinaryTarball,
     /// Defer to the host package manager (apt/apk/dnf).
     PackageManager,
+    /// Defer to a language's own package manager (gem, pip, npm, cargo). The
+    /// language is the one the version's `requires[]` names.
+    LanguagePackageManager,
     /// Compile from source.
     SourceBuild,
     /// Forward-compatibility fallback for a kind this build doesn't know.
@@ -157,6 +160,7 @@ impl InstallMethodKind {
             Self::ScriptInstaller => "script-installer",
             Self::BinaryTarball => "binary-tarball",
             Self::PackageManager => "package-manager",
+            Self::LanguagePackageManager => "language-package-manager",
             Self::SourceBuild => "source-build",
             Self::Unknown => "unknown",
         }
@@ -390,6 +394,7 @@ mod tests {
             "script-installer",
             "binary-tarball",
             "package-manager",
+            "language-package-manager",
             "source-build"
         ]"#;
         let kinds: Vec<InstallMethodKind> = serde_json::from_str(json).unwrap();
@@ -399,6 +404,7 @@ mod tests {
                 InstallMethodKind::ScriptInstaller,
                 InstallMethodKind::BinaryTarball,
                 InstallMethodKind::PackageManager,
+                InstallMethodKind::LanguagePackageManager,
                 InstallMethodKind::SourceBuild,
             ]
         );
@@ -416,6 +422,7 @@ mod tests {
             InstallMethodKind::ScriptInstaller,
             InstallMethodKind::BinaryTarball,
             InstallMethodKind::PackageManager,
+            InstallMethodKind::LanguagePackageManager,
             InstallMethodKind::SourceBuild,
         ] {
             let json = serde_json::to_string(&kind).unwrap();

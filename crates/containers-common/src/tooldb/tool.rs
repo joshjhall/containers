@@ -5,6 +5,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use super::LanguageTarget;
 use crate::version::{TagPrefix, VersionStyle};
 
 /// Top-level catalog entry for a tool.
@@ -79,6 +80,10 @@ pub struct Tool {
     /// Install-order constraints relative to other tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordering: Option<Ordering>,
+    /// Language this tool targets, and the config setting that records it
+    /// (e.g., rubocop's `TargetRubyVersion`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_target: Option<LanguageTarget>,
     /// Advisory pointers to related/successor tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternatives: Option<Vec<Alternative>>,
@@ -376,6 +381,39 @@ mod tests {
             !serde_json::to_string(&rust).unwrap().contains("version_args"),
             "an absent field must not serialize",
         );
+    }
+
+    /// `language_target` parses, round-trips, and rejects unknown keys at both
+    /// levels; an absent one must serialize without the key, as above.
+    #[test]
+    fn parses_and_round_trips_language_target() {
+        let value = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "rubocop",
+            "display_name": "RuboCop",
+            "kind": "cli",
+            "activity": { "score": "active", "scanned_at": "2026-01-01T00:00:00Z" },
+            "language_target": {
+                "tool": "ruby",
+                "config": {
+                    "file": ".rubocop.yml",
+                    "key": "AllCops.TargetRubyVersion",
+                    "format": "{major}.{minor}"
+                }
+            }
+        });
+        let tool: Tool = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&tool).unwrap(), value);
+
+        for pointer in ["/language_target", "/language_target/config"] {
+            let mut bad = value.clone();
+            bad.pointer_mut(pointer).unwrap()["made_up_field"] = true.into();
+            let err = serde_json::from_value::<Tool>(bad).unwrap_err().to_string();
+            assert!(err.contains("made_up_field"), "{pointer}: {err}");
+        }
+
+        let rust: Tool = serde_json::from_str(RUST_INDEX).unwrap();
+        assert!(!serde_json::to_string(&rust).unwrap().contains("language_target"));
     }
 
     #[test]

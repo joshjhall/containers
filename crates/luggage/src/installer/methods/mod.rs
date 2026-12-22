@@ -10,8 +10,9 @@
 //! [`InstallMethodKind::ScriptInstaller`],
 //! [`InstallMethodKind::BinaryTarball`], and
 //! [`InstallMethodKind::SourceBuild`] are wired up; `package-manager`
-//! returns [`crate::LuggageError::NotImplemented`] and ships in a follow-up
-//! issue per #405's decomposition note.
+//! and `language-package-manager` return
+//! [`crate::LuggageError::NotImplemented`] and ship in follow-up issues per
+//! #405's decomposition note.
 //!
 //! The catalog-driven layout the methods share — cache dirs, env, `bin_root`
 //! symlinks (#806) — lives in [`layout`] rather than in either method, so the
@@ -281,7 +282,7 @@ pub struct MethodContext<'a> {
 /// # Errors
 ///
 /// - [`LuggageError::NotImplemented`] for a kind that is valid but not yet
-///   wired up (`package-manager`).
+///   wired up (`package-manager`, `language-package-manager`).
 /// - [`LuggageError::Catalog`] when the entry carries no `method_kind`, or
 ///   one this build doesn't recognise. Both are catalog defects rather
 ///   than missing luggage features, and both are reported rather than
@@ -297,6 +298,9 @@ pub fn dispatch(
         Some(InstallMethodKind::PackageManager) => {
             Err(LuggageError::NotImplemented("install method kind `package-manager` not yet wired"))
         }
+        Some(InstallMethodKind::LanguagePackageManager) => Err(LuggageError::NotImplemented(
+            "install method kind `language-package-manager` not yet wired",
+        )),
         Some(InstallMethodKind::SourceBuild) => source_build::run(ctx),
         Some(InstallMethodKind::Unknown) => Err(LuggageError::Catalog(format!(
             "install method `{method_name}` declares a `method_kind` this build of luggage \
@@ -354,8 +358,10 @@ mod tests {
     /// coverage below.
     #[test]
     fn dispatch_unwired_kinds_return_not_implemented() {
-        #[allow(clippy::single_element_loop)] // one unwired kind left; the next joins this list
-        for (kind, needle) in [(InstallMethodKind::PackageManager, "package-manager")] {
+        for (kind, needle) in [
+            (InstallMethodKind::PackageManager, "`package-manager`"),
+            (InstallMethodKind::LanguagePackageManager, "`language-package-manager`"),
+        ] {
             let runner = RecordingRunner::new();
             let env = BTreeMap::new();
             let cache_dirs = BTreeMap::new();

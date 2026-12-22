@@ -482,6 +482,7 @@ mod tests {
                 .collect(),
             ),
             ordering: None,
+            language_target: None,
             alternatives: None,
             system_package: None,
             available: Some(vec![
