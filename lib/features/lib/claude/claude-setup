@@ -688,7 +688,7 @@ if [ "$RESOLVED_FROM" = "file" ]; then
 else
     MCP_LIST="$MCP_RESULT"
     if [ -n "$MCP_LIST" ]; then
-        mapfile -t DEFAULT_MCP_ITEMS < <(_split_list "$MCP_LIST")
+        mapfile -t DEFAULT_MCP_ITEMS < <(_split_mcp_list "$MCP_LIST")
         for mcp_item in "${DEFAULT_MCP_ITEMS[@]}"; do
             _install_default_mcp "$mcp_item"
         done

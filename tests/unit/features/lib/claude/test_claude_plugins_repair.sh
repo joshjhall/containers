@@ -513,7 +513,7 @@ test_quoted_plugin_list_resolves() {
 test_quoted_deny_list_still_denies() {
     local deny
     for deny in "'workflow'" '"workflow,review-audit"' "\"review-audit\", 'workflow'" \
-        $'review-audit,\n  workflow\n'; do
+        $'review-audit,\n  workflow\n' $'review-audit\n|workflow' $'review-audit|\nworkflow'; do
         setup
         _set_all_status "absent"
         _run_with_lists repair "dev-core,review-audit,workflow" "$deny" >/dev/null || true
