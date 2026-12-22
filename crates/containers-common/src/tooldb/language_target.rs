@@ -129,12 +129,18 @@ impl ConfigTarget {
 ///
 /// `tool_style` orders the tool's own versions; `language_style` parses the
 /// constraints, which are written in the language's version style.
+/// `language_version` must have been parsed under that same style: versions
+/// of different styles never match, so a mismatch excludes every version that
+/// constrains the language.
 ///
 /// A version with no `requires` edge on `language` is unconstrained, so it
 /// is compatible. Edges marked `required: false` never exclude a version.
 /// An edge narrowed by `platforms` counts on every platform, because no host
-/// is known here. Semver matching applies, so a prerelease language version
-/// satisfies only a constraint that names a prerelease.
+/// is known here.
+///
+/// A prerelease language version follows [`Constraint::matches`]: a semver
+/// comparator admits it only when the constraint names a prerelease of the
+/// same `major.minor.patch`, while `*`, `any` and a missing edge admit it.
 ///
 /// A prerelease of the tool itself is picked only when no stable version is
 /// compatible, so a catalogued `2.0.0-rc.1` never displaces `1.93.0`.
