@@ -16,7 +16,7 @@
 - [Assertions must discriminate](assertions-must-discriminate.md) — exit codes and substring fragments pass for the wrong reason
 - [Mutation checks on scratch copies](mutation-checks-on-scratch-copies.md) — prove a guard by mutating a mktemp copy, never sed -i/cp over a tracked file +…
 - [Rebase before blaming your own change](rebase-before-blaming-your-change.md) — a CI failure in files your branch never touched usually means main
-- [BASH_ENV breaks PATH stubs](bash-env-breaks-path-stubs.md) — /etc/bash_env rebuilds PATH, resets GIT_CONFIG_COUNT and leaks log_message (masks CI-only lib-load failures), `flock -c` leaks locks to orphans; "drumknott locked" is usually a failed ping
+- [BASH_ENV breaks PATH stubs](bash-env-breaks-path-stubs.md) — /etc/bash_env + /etc/profile + /etc/bash.bashrc rebuild PATH (stubs dropped; probe shells run real gh, leak a PAT), reset GIT_CONFIG_COUNT, leak log_message; `flock -c` leaks locks; "drumknott locked" is usually a failed ping
 - [FUSE scratch breaks write-then-read](fuse-scratch-breaks-write-then-read.md) — test scratch AND cargo target/ on the FUSE-mounted repo lose coherency
 - [git env leak breaks worktree tests](git-env-leak-breaks-worktree-tests.md) — GIT_DIR leaks into pre-push hook
 - [Shellcheck policy + bash deprecation](shellcheck-policy-and-bash-deprecation.md) — Enforced at --severity=warning
@@ -39,7 +39,7 @@
 
 - [Review harness & golem internals](index-review-harness-golem.md) — open when driving golems, the ship-issue/next-issue review harness, PR/merge automation, or host monitors (33)
 - [Filesystem, virtiofs, FUSE & case-sensitivity](index-filesystem-mounts.md) — open on wedged files, EBADF/ELOOP, stale symlinks, case-shadowed paths, or env leaking across process boundaries (8)
-- [CI & test-framework gotchas](index-ci-test-gotchas.md) — open when a test or CI job fails oddly, flakes, or passes suspiciously (37)
+- [CI & test-framework gotchas](index-ci-test-gotchas.md) — open when a test or CI job fails oddly, flakes, or passes suspiciously (38)
 - [Dependencies, advisories & version pinning](index-deps-security.md) — open when handling osv/cargo-deny advisories, version pins, auto-patch, checksums or signatures (14)
 - [Luggage, catalog, evidence & containers-db](index-luggage-catalog-evidence.md) — open when touching luggage install methods, the vendored catalog, evidence runs, or containers-db schema (15)
 - [Container runtime, entrypoint, Zed & permissions](index-runtime-devcontainer.md) — open when debugging the entrypoint, UID handling, Zed/devcontainer startup, cron or logging inside the image (11)

@@ -40,3 +40,4 @@ Sub-index of [MEMORY.md](MEMORY.md): open when a test or CI job fails oddly, fla
 - [ubuntu-26.04 runner breakage](bash53-null-cd-breaks-stripped-path-tests.md) — bash 5.3 errors on `cd ""` (stripped-PATH tests); shellcheck 0.11 adds SC2232 on `sudo command`
 - [cargo injects SSL_CERT_DIR](cargo-injects-ssl-cert-dir.md) — empty SSL_CERT_FILE alone does not simulate a no-CA host under `cargo test`; empty both
 - [yq missing-key tag compare](yq-missing-key-tag-compare.md) — `(.k|tag) != "!!null"` selects an ABSENT key; test optional fields with has() + a passing no-field run
+- [Command-prefix fixer rewrites strings](command-prefix-fixer-rewrites-strings.md) — pre-commit fixer turns `| tr` into `| command tr` inside quoted expected-output strings; never run it on extensionless setup-* (breaks verbatim _LEGACY_SNIPPET)
