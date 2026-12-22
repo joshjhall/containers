@@ -970,6 +970,7 @@ test_feature_lib_mapping_emits_mirrored_suites() {
     assert_equals "$TESTS_DIR/unit/features/claude-code-setup.sh
 $TESTS_DIR/unit/features/lib/claude/startup-scripts.sh
 $TESTS_DIR/unit/features/lib/claude/test_auth_token_file_readers.sh
+$TESTS_DIR/unit/features/lib/claude/test_claude_auth_consumers.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_auth_refresh.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_buildbound_rules.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_mcp_lib.sh
