@@ -103,6 +103,13 @@ any crate without a prebuilt binary. All are `--locked` and pinned to a
   checksum in `lib/checksums.json`)
 - mold (Linux fast linker; tarball from `rui314/mold/releases`, `MOLD_VERSION`)
 
+### Via pre-built binary (in golang-dev.sh)
+
+- golangci-lint (tarball from `golangci/golangci-lint/releases`,
+  `GOLANGCI_LINT_VERSION`, Tier 2 pinned checksum in `lib/checksums.json`). It
+  refuses modules that target a newer Go minor than the one it was built with,
+  so check for a matching release before moving `GO_VERSION` to a new minor
+
 ### Via npm install -g (in node-dev.sh)
 
 - typescript
@@ -170,6 +177,7 @@ any crate without a prebuilt binary. All are `--locked` and pinned to a
   *second* uv pin, independent of the dev-tools.sh one; both are tracked
 - cargo-* extensions, bacon, sccache, tokei, just, mdbook, taplo-cli (rust-dev.sh)
 - cargo-nextest, cargo-llvm-cov, cargo-machete (rust-dev.sh)
+- golangci-lint (golang-dev.sh)
 - mold linker (rust-dev.sh; checked against `rui314/mold` GitHub releases)
 
 ✅ **CI template pins:**

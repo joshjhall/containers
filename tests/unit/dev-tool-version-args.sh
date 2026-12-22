@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests: every tool *_VERSION read by dev-tools.sh / rust-dev.sh is a
-# Dockerfile ARG, so a consumer can pin it from compose build.args (#1798).
+# Unit tests: every tool *_VERSION read by dev-tools.sh / rust-dev.sh /
+# golang-dev.sh is a Dockerfile ARG, so a consumer can pin it from compose build.args (#1798).
 #
 # The scripts read overrides as VAR="${VAR:-default}", but Docker drops a
 # build arg the Dockerfile never declares — silently, with no error. Before
@@ -103,7 +103,14 @@ test_rust_dev_vars_forwarded() {
     assert_empty "$out" "rust-dev.sh *_VERSION vars must be forwarded: $out"
 }
 
-# Guards the extractor itself: if the regex ever stopped matching, both checks
+test_golang_dev_vars_forwarded() {
+    local out
+    out="$(check_forwarded "$PROJECT_ROOT/lib/features/golang-dev.sh" "$DOCKERFILE" \
+        "/tmp/build-scripts/features/golang-dev.sh")"
+    assert_empty "$out" "golang-dev.sh *_VERSION vars must be forwarded: $out"
+}
+
+# Guards the extractor itself: if the regex ever stopped matching, the checks
 # above would pass vacuously over an empty var list.
 test_extractor_finds_known_vars() {
     local dev rust
@@ -112,6 +119,8 @@ test_extractor_finds_known_vars() {
     assert_contains "$dev" "RUMDL_VERSION" "extractor finds RUMDL_VERSION in dev-tools.sh"
     assert_contains "$dev" "DPRINT_VERSION" "extractor finds DPRINT_VERSION in dev-tools.sh"
     assert_contains "$rust" "CARGO_MACHETE_VERSION" "extractor finds CARGO_MACHETE_VERSION in rust-dev.sh"
+    assert_contains "$(_script_version_vars "$PROJECT_ROOT/lib/features/golang-dev.sh")" \
+        "GOLANGCI_LINT_VERSION" "extractor finds GOLANGCI_LINT_VERSION in golang-dev.sh"
     assert_greater_than "$(printf '%s\n' "$dev" | command wc -l)" 25 "dev-tools.sh has >25 version vars"
     assert_greater_than "$(printf '%s\n' "$rust" | command wc -l)" 15 "rust-dev.sh has >15 version vars"
 }
@@ -232,6 +241,7 @@ test_override_still_verified() {
 
 run_test "test_dev_tools_vars_forwarded" "dev-tools.sh: every *_VERSION is an empty-default ARG before its RUN"
 run_test "test_rust_dev_vars_forwarded" "rust-dev.sh: every *_VERSION is an empty-default ARG before its RUN"
+run_test "test_golang_dev_vars_forwarded" "golang-dev.sh: every *_VERSION is an empty-default ARG before its RUN"
 run_test "test_extractor_finds_known_vars" "extractor finds the known version vars (no vacuous pass)"
 run_test "test_fixture_clean_passes" "fixture: fully forwarded passes"
 run_test "test_fixture_missing_arg_fails" "fixture: missing ARG fails"

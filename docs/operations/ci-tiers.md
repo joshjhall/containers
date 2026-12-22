@@ -323,7 +323,7 @@ either added to the matrix or marked.
 | Disposition | Suites | Why |
 | --- | --- | --- |
 | Merge tier | `minimal`, `python_dev`, `node_dev`, `polyglot`, `bindfs`, `mise`, `setup_commands` | Covered by a published variant |
-| Scheduled | `java_dev`, `r_dev`, `rust_golang`, `cloud_ops`, `production` | Variant parked for v5 (#508) |
+| Scheduled | `java_dev`, `r_dev`, `rust_golang`, `golang_dev`, `cloud_ops`, `production` | Variant parked for v5 (#508) |
 | Scheduled | `android`, `kotlin`, `node_current`, `luggage_rust`, `claude_code_setup`, `claude_skills_agents` | Build images of their own that no merge-tier variant matches |
 | Local-only | `docker_socket` | Mounts the host Docker socket into a root-started container |
 | Local-only | `kubernetes_deployment` | Needs `--privileged` Docker-in-Docker for kind |

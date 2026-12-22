@@ -494,6 +494,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     if [ "${INCLUDE_R_DEV}" = "true" ]; then \
     /tmp/build-scripts/features/r-dev.sh; \
     fi
+# golang-dev version override: same empty-default contract as rust-dev above (#1798).
+ARG GOLANGCI_LINT_VERSION=
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "${INCLUDE_GOLANG_DEV}" = "true" ]; then \

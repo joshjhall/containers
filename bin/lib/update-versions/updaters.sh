@@ -582,6 +582,9 @@ update_version() {
                 mold)
                     sed_inplace "s/MOLD_VERSION=\"\${MOLD_VERSION:-[^}]*}\"/MOLD_VERSION=\"\${MOLD_VERSION:-$latest}\"/" "$script_path" || return "$RC_UPDATE_FAILED"
                     ;;
+                golangci-lint)
+                    sed_inplace "s/GOLANGCI_LINT_VERSION=\"\${GOLANGCI_LINT_VERSION:-[^}]*}\"/GOLANGCI_LINT_VERSION=\"\${GOLANGCI_LINT_VERSION:-$latest}\"/" "$script_path" || return "$RC_UPDATE_FAILED"
+                    ;;
                 sccache)
                     sed_inplace "s/SCCACHE_VERSION=\"\${SCCACHE_VERSION:-[^}]*}\"/SCCACHE_VERSION=\"\${SCCACHE_VERSION:-$latest}\"/" "$script_path" || return "$RC_UPDATE_FAILED"
                     ;;

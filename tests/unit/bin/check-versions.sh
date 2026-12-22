@@ -573,6 +573,19 @@ test_offline_sweep_survives_failed_fetches() {
     fi
 }
 
+# golangci-lint (#2040): dropping its registration would silently stop the
+# weekly bump, so pin the row to the version in golang-dev.sh.
+test_golangci_lint_registered() {
+    local dir rc row pinned
+    dir=$(command mktemp -d)
+    rc=$(run_offline_sweep "$dir")
+    row=$(jq -r '.tools[] | select(.tool == "golangci-lint") | "\(.current) \(.file)"' "$dir/out.json" 2>/dev/null)
+    command rm -rf "$dir"
+    pinned=$(command sed -nE 's/^GOLANGCI_LINT_VERSION=.*:-([^}]*)\}"$/\1/p' "$PROJECT_ROOT/lib/features/golang-dev.sh")
+    assert_not_empty "$pinned" "read the pin (sweep rc=$rc)"
+    assert_equals "$pinned golang-dev.sh" "$row" "golangci-lint row matches its pin"
+}
+
 # The static ccache pin (#1611) lives in a workflow env block, not a feature
 # script: it must be registered from evidence-run.yml with the committed
 # version, so the updater dispatch (keyed on the file) can find it.
@@ -778,6 +791,7 @@ run_test test_extract_action_version_sha_pinned "extract_action_version reads ve
 run_test test_extract_action_version_sha_pinned_no_v "extract_action_version handles un-prefixed comment version"
 run_test test_extract_action_version_plain_tags "extract_action_version normalizes plain tags"
 run_test test_ccache_registered_from_evidence_workflow "ccache is registered from evidence-run.yml with its pinned version"
+run_test test_golangci_lint_registered "golangci-lint is registered from golang-dev.sh with its pinned version"
 run_test test_extract_action_version_branch_passthrough "extract_action_version passes branch refs through"
 
 # Generate test report

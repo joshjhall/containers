@@ -1,36 +1,57 @@
+# golangci-lint v2 configuration (https://golangci-lint.run/docs/configuration/)
+version: "2"
+
 linters:
   enable:
-    - gofmt
-    - golint
-    - govet
+    - copyloopvar
     - errcheck
-    - staticcheck
-    - ineffassign
+    - gochecknoglobals
+    - gochecknoinits
     - goconst
+    - gocritic
     - gocyclo
+    - gosec
+    - govet
+    - ineffassign
     - misspell
-    - unparam
     - nakedret
     - prealloc
-    - scopelint
-    - gocritic
-    - gochecknoinits
-    - gochecknoglobals
-    - gosec
+    - revive
+    - staticcheck
+    - unparam
+  settings:
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+    gocyclo:
+      min-complexity: 15
+    misspell:
+      locale: US
+  # Presets and paths match what v1 excluded by default.
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gocyclo
+          - errcheck
+          - gosec
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 
-linters-settings:
-  gocyclo:
-    min-complexity: 15
-  goconst:
-    min-len: 3
-    min-occurrences: 3
-  misspell:
-    locale: US
-
-issues:
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gocyclo
-        - errcheck
-        - gosec
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
