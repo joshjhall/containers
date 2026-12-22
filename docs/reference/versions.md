@@ -106,7 +106,9 @@ any crate without a prebuilt binary. All are `--locked` and pinned to a
 ### Via pre-built binary (in golang-dev.sh)
 
 - golangci-lint (tarball from `golangci/golangci-lint/releases`,
-  `GOLANGCI_LINT_VERSION`, Tier 2 pinned checksum in `lib/checksums.json`)
+  `GOLANGCI_LINT_VERSION`, Tier 2 pinned checksum in `lib/checksums.json`). It
+  refuses modules that target a newer Go minor than the one it was built with,
+  so check for a matching release before moving `GO_VERSION` to a new minor
 
 ### Via npm install -g (in node-dev.sh)
 
