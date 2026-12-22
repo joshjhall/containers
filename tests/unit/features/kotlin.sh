@@ -355,6 +355,39 @@ test_kotlin_permissions() {
     fi
 }
 
+# Runs the real Kotlin/Native install block from kotlin.sh with downloads
+# stubbed. Prints every install step, then the final KOTLIN_NATIVE_HOME.
+#   $1 - return code for verify_download
+_run_kotlin_native_block() {
+    local block
+    block=$(/usr/bin/sed -n '/^KOTLIN_NATIVE_HOME=""$/,/^fi$/p' \
+        "$PROJECT_ROOT/lib/features/kotlin.sh")
+    /usr/bin/env -u BASH_ENV /bin/bash -c "
+        set -euo pipefail
+        KOTLIN_NATIVE_AVAILABLE=true KOTLIN_NATIVE_ARCH=linux-x86_64 KOTLIN_VERSION=0.0.0 ARCH=amd64
+        log_message() { :; }
+        log_warning() { :; }
+        log_command() { echo \"step: \$1\"; }
+        command() { :; } # the block only uses it for curl
+        verify_download() { return $1; }
+        $block
+        echo \"home=\$KOTLIN_NATIVE_HOME\"
+    "
+}
+
+# Test: a rejected Kotlin/Native download is skipped entirely
+test_kotlin_native_verification_failure() {
+    assert_equals "home=" "$(_run_kotlin_native_block 1)" \
+        "Rejected Kotlin/Native is not installed and KOTLIN_NATIVE_HOME is cleared"
+
+    local accepted
+    accepted=$(_run_kotlin_native_block 2)
+    assert_contains "$accepted" "step: Extracting Kotlin/Native" \
+        "Unverified (TOFU) Kotlin/Native is still installed"
+    assert_contains "$accepted" "home=/opt/kotlin-native" \
+        "KOTLIN_NATIVE_HOME is kept when Kotlin/Native is installed"
+}
+
 # Run all tests
 run_test test_kotlin_version_validation "Kotlin version validation works"
 run_test test_kotlin_installation_structure "Kotlin installation structure is correct"
@@ -366,6 +399,7 @@ run_test test_kotlin_aliases_helpers "Kotlin aliases and helpers are defined"
 run_test test_java_prerequisite "Java prerequisite check works"
 run_test test_kotlin_permissions "Kotlin directories have correct permissions"
 run_test test_kotlin_verification "Kotlin verification script works"
+run_test test_kotlin_native_verification_failure "Kotlin/Native is skipped when verification fails"
 
 # Generate test report
 generate_report
