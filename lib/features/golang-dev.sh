@@ -73,6 +73,15 @@ source /tmp/build-scripts/features/lib/install-github-release.sh
 # ============================================================================
 GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-2.16.0}"
 
+# The shipped .golangci.yml is in v2 format, which no other major can load.
+case "$GOLANGCI_LINT_VERSION" in
+    2.*) ;;
+    *)
+        log_error "GOLANGCI_LINT_VERSION must be a 2.x release (got '${GOLANGCI_LINT_VERSION}')"
+        exit 1
+        ;;
+esac
+
 # Start logging
 log_feature_start "Golang Development Tools"
 

@@ -138,6 +138,25 @@ test_golangci_install_pinned() {
         "$PROJECT_ROOT/lib/checksums.json")" "both architectures have a pinned checksum"
 }
 
+# Test: a version override from another major fails the build (#2040)
+test_golangci_major_guard() {
+    local guard version rc
+    guard="$(command awk '/^case "\$GOLANGCI_LINT_VERSION" in/ {on=1}
+        on {print} on && /^esac/ {exit}' "$PROJECT_ROOT/lib/features/golang-dev.sh")"
+    assert_not_empty "$guard" "found the version guard"
+
+    for version in 2.16.0 1.64.8 3.0.0 latest; do
+        rc=0
+        GOLANGCI_LINT_VERSION="$version" bash -c "log_error() { :; }
+$guard" || rc=$?
+        if [ "$version" = "2.16.0" ]; then
+            assert_equals "0" "$rc" "$version is accepted"
+        else
+            assert_equals "1" "$rc" "$version is rejected"
+        fi
+    done
+}
+
 # Test: startup warns about a golangci-lint in GOPATH/bin hiding the pinned one
 test_golangci_shadow_warning() {
     local script="$PROJECT_ROOT/lib/features/lib/golang/35-golang-dev-setup.sh"
@@ -376,6 +395,7 @@ run_test test_go_dev_tools "Go development tools"
 run_test test_gopls_config "Gopls configuration"
 run_test test_golangci_config "Golangci-lint configuration"
 run_test test_golangci_install_pinned "Golangci-lint pinned install"
+run_test test_golangci_major_guard "Golangci-lint major version guard"
 run_test test_golangci_shadow_warning "Golangci-lint shadow warning"
 run_test test_delve_debugger "Delve debugger"
 run_test test_air_config "Air configuration"
