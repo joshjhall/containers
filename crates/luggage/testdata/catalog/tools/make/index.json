@@ -14,11 +14,13 @@
   "validation_tiers": {
     "tier1": {
       "available": true,
-      "notes": "Alpine archive is signed by alpine-keys. Trust is rooted in apk's configuration."
+      "notes": "Distro archives are signed. Trust is rooted in the host package manager's configuration."
     }
   },
   "system_package": {
     "platforms": {
+      "debian": { "name": "make" },
+      "ubuntu": { "name": "make" },
       "alpine": { "name": "make" }
     }
   }
