@@ -156,14 +156,34 @@ load_ruby_config_template() {
     command cat "$template_file"
 }
 
+# Print the installed Ruby's MAJOR.MINOR (e.g., 4.0). Asks the binary rather than
+# RUBY_VERSION: ruby.sh owns that default, and a copy here could drift from it.
+ruby_target_version() {
+    local full_version
+    full_version=$(/usr/local/bin/ruby -e 'print RUBY_VERSION') || {
+        log_error "Could not run ruby to determine its version" >&2
+        return 1
+    }
+
+    if ! [[ "$full_version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+        log_error "Unexpected Ruby version: '$full_version'" >&2
+        return 1
+    fi
+
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
 # RSpec configuration from template
 log_message "Creating .rspec from template"
 load_ruby_config_template "config/rspec.tmpl" >/etc/ruby-dev-templates/.rspec ||
     log_warning "Template missing: rspec.tmpl"
 
 # Rubocop configuration from template
-log_message "Creating .rubocop.yml from template"
-load_ruby_config_template "config/rubocop.yml.tmpl" >/etc/ruby-dev-templates/.rubocop.yml ||
+# A failed version lookup aborts the build here (set -e).
+RUBY_TARGET_VERSION=$(ruby_target_version)
+log_message "Creating .rubocop.yml from template (Ruby ${RUBY_TARGET_VERSION})"
+load_ruby_config_template "config/rubocop.yml.tmpl" |
+    command sed "s/__RUBY_TARGET_VERSION__/${RUBY_TARGET_VERSION}/g" >/etc/ruby-dev-templates/.rubocop.yml ||
     log_warning "Template missing: rubocop.yml.tmpl"
 
 # ============================================================================
