@@ -1128,10 +1128,11 @@ test_configure_list_header_comma_tail() {
     assert_not_contains "$out" "def123" "default path prints nothing of it"
 
     # Still accepted: a package before the headers, a short name or URL after
-    out=$(_in_lib MCPS='some-pkg,web=https://x.test/|K:v,codegraph,b=https://b.test/' -- "$run" 2>&1)
+    out=$(_in_lib MCPS='some-pkg,web=https://x.test/|K:v,codegraph,b=https://b.test/,c=http://localhost:1/' -- "$run" 2>&1)
     assert_contains "$(_adds)" "npx -y some-pkg" "a package before the headers is added"
     assert_contains "$(_adds)" "$CODEGRAPH_ADD" "a registered name after them is added"
     assert_contains "$(_adds)" "http b https://b.test/" "a name=url after them is added"
+    assert_contains "$(_adds)" "http c http://localhost:1/" "a local http:// name=url after them is added"
     assert_not_contains "$out" "Skipping" "nothing is skipped"
 
     # The documented way to send a comma
