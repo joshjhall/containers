@@ -405,6 +405,27 @@ quotes logs a warning that names the header and server but not the value.
 Write a list that contains headers on one line. In a multi-line MCP list with a
 `|`, only the first line is used, and a warning is logged.
 
+A header value in a list cannot contain a comma, because the comma ends the
+entry and cuts the value short. There is no escape for it. After an entry with
+headers, a bare name is therefore accepted only if it is a registered short
+name. Any other bare name may be the rest of a header value, so it is skipped
+with a warning that does not show it. List npm packages before the first entry
+with headers. After a comma, `name=url` always starts a new server.
+
+To send a header value that contains a comma, use an object in a JSON file and
+point `CLAUDE_EXTRA_MCPS_FILE` (or `CLAUDE_MCPS_FILE`) at it:
+
+```json
+[
+  {
+    "name": "web",
+    "type": "http",
+    "url": "https://example.com/mcp",
+    "headers": { "Accept": "application/json,text/plain" }
+  }
+]
+```
+
 ### GitHub/GitLab Auto-detection
 
 At first startup, git remotes under `/workspace/` are inspected. If

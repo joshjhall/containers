@@ -284,10 +284,13 @@ configure_mcp_from_json_object() {
 # ============================================================================
 # MCP Helper: Configure a comma-separated list of MCPs (registry + passthrough)
 # ============================================================================
+# $3 is true when the caller split the list itself and an earlier entry had
+# headers (see _maybe_header_tail)
 configure_mcp_list() {
     local mcp_list
     mcp_list=$(_unquote_list "$1")
     local label="$2"
+    local headers_seen="${3:-false}" after_headers
 
     [ -z "$mcp_list" ] && return 0
 
@@ -339,6 +342,8 @@ configure_mcp_list() {
         # per call, where it would always read 1 (#2008)
         entry_label=""
         [ "${#MCP_ITEMS[@]}" -gt 1 ] && entry_label=" entry $entry_no"
+        after_headers="$headers_seen"
+        [[ "$mcp_entry" == *"|"* ]] && headers_seen=true
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
         # Format: name=url or name=url|Header1:Value1|Header2:Value2
@@ -407,6 +412,10 @@ configure_mcp_list() {
             if [ -n "$env_docs" ]; then
                 required_env_vars="${required_env_vars:+$required_env_vars, }${mcp_name}: ${env_docs}"
             fi
+        elif _maybe_header_tail "$mcp_entry" "$after_headers"; then
+            # Not echoed, and never handed to npx: it may be part of a secret
+            echo "  ⚠ Skipping MCP${entry_label}: it follows an entry with headers and may be part of a header value (not shown)"
+            echo "    List npm packages before entries with headers. A header value with a comma needs the JSON file form (CLAUDE_EXTRA_MCPS_FILE)."
         else
             # Unknown name: passthrough as npx -y <package>
             # Validate npm package name to prevent command injection
@@ -436,6 +445,7 @@ configure_mcp_list() {
 # MCP Helper: Install one default MCP (CLAUDE_MCPS entry)
 # ============================================================================
 # Special-case filesystem and figma-desktop; others go through configure_mcp_list
+# $2 is true when an earlier entry of the list had headers (#2025)
 _install_default_mcp() {
     local mcp_name="$1"
     case "$mcp_name" in
@@ -457,7 +467,7 @@ _install_default_mcp() {
             ;;
         *)
             # Delegate to configure_mcp_list for registry/passthrough resolution
-            configure_mcp_list "$mcp_name" "Default MCP server"
+            configure_mcp_list "$mcp_name" "Default MCP server" "${2:-false}"
             ;;
     esac
 }

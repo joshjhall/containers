@@ -592,9 +592,10 @@ _run_loop() {
         "$3=$4" bash -c 'set -euo pipefail
             . "$TRIM_LIB"
             install_plugin() { echo "GOT[$1]"; }
-            _install_default_mcp() { echo "GOT[$1]"; }
+            _install_default_mcp() { echo "GOT[$1]${SHOW_SEEN:+ seen=$2}"; }
             mcp_registry_is_registered() { echo "GOT[$1]"; return 1; }
             log_message() { [ -z "${SHOW_LOG:-}" ] || echo "LOG[$1]"; }
+            log_warning() { log_message "$1"; }
             eval "$LOOP"
             echo LOOP_DONE' 2>&1
 }
@@ -623,14 +624,31 @@ test_list_loops_parse_entries() {
 test_build_loop_log_hides_headers() {
     local out frag list='web=https://x.test/|Authorization: Bearer s3cret'
     local want="LOG[Unknown MCP server 'web' - will be resolved at runtime via npx]"
-    for frag in 'X-Key:s3cret' 'Bearer s3cret' '|X-Key:s3cret' 's3cret==' 'ab+s3cret' \
-        's3cret"' '-s3cret' '_s3cret' 's3cret|X-Other: v' 's3cret==https://y.test'; do
+    # s3cret and s3cret/plain have the shape of a package name (#2025)
+    for frag in 's3cret' 's3cret/plain' 'X-Key:s3cret' 'Bearer s3cret' '|X-Key:s3cret' 's3cret==' \
+        'ab+s3cret' 's3cret"' '-s3cret' '_s3cret' 's3cret|X-Other: v'; do
         list+=",$frag"
-        want+=$'\n'"LOG[Unknown MCP server '(hidden)' - will be resolved at runtime via npx]"
+        want+=$'\n'"LOG[Ignoring an MCP entry that follows one with headers and may be part of a header value (not shown)]"
     done
+    list+=",s3cret==https://y.test"
+    want+=$'\n'"LOG[Unknown MCP server '(hidden)' - will be resolved at runtime via npx]"
     out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
         EXTRA_MCPS_TO_INSTALL "$list" | command grep '^LOG')
-    assert_equals "$want" "$out" "web is named and every fragment is logged as (hidden)"
+    assert_equals "$want" "$out" "web is named and no fragment is logged"
+
+    # Without headers before it, a package is still named
+    out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
+        EXTRA_MCPS_TO_INSTALL "some-pkg,web=https://x.test/|K: v" | command grep '^LOG')
+    assert_contains "$out" "Unknown MCP server 'some-pkg'" "a package before the headers is named"
+}
+
+# claude-setup passes entries on one at a time, so its loop must say when an
+# earlier one had headers (#2025).
+test_default_mcp_loop_tracks_headers() {
+    local out
+    out=$(SHOW_SEEN=1 _run_loop "$CLAUDE_SETUP" DEFAULT_MCP_ITEMS MCP_LIST 'a,w=https://x.test/|K:b,c,d')
+    assert_equals $'GOT[a] seen=false\nGOT[w=https://x.test/|K:b] seen=false\nGOT[c] seen=true\nGOT[d] seen=true\nLOOP_DONE' \
+        "$out" "every entry after the headers is flagged, none before"
 }
 
 # The production MCP loops must use the MCP splitter: the name splitter would
@@ -750,6 +768,7 @@ run_test test_real_install_quoted_names_survive_trim "extras: quoted/backslashed
 run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs trim mutant fails the quoted-name run"
 run_test test_real_install_wrapped_quotes_stripped "extras: env-file wrapping quotes come off (#2008)"
 run_test test_split_list "trim: _split_list entry parsing"
+run_test test_default_mcp_loop_tracks_headers "claude-setup: MCP loop flags entries after headers (#2025)"
 run_test test_split_mcp_list "trim: _split_mcp_list keeps headers, first line only (#2026)"
 run_test test_list_loops_parse_entries "loops: plugin/MCP loops parse padded and quoted lists (#2008)"
 run_test test_build_loop_log_hides_headers "loops: build log omits MCP header values (#2008)"
