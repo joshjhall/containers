@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Behavioural tests for claude-mcp-lib.sh (split out of claude-setup in #1894):
-# the HTTP-MCP header helpers, forge auto-detection (opt-out, remote detection
-# and token gating, #1997), and the main entry points configure_mcp_list /
-# configure_mcp_from_json_object / _install_default_mcp (#1980).
+# the HTTP-MCP header helpers and the main entry points configure_mcp_list /
+# configure_mcp_from_json_object / _install_default_mcp (#1980). Forge
+# auto-detection is in test_claude_mcp_autodetect.sh, list splitting in
+# test_claude_mcp_list_splitting.sh and the shared harness in
+# tests/lib/claude-mcp-lib-fixtures.sh (#2030).
 #
 # These source the lib and drive the real functions against a scratch $HOME and
 # a stub `claude` that records its argv, so a moved-but-broken body cannot pass
@@ -15,100 +17,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../framework.sh"
 init_test_framework
 test_suite "claude-mcp-lib behaviour (#1894)"
 
-MCP_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-mcp-lib.sh"
-MCP_REGISTRY_SRC="$PROJECT_ROOT/lib/features/lib/claude/mcp-registry.sh"
-
-setup() {
-    TEST_TEMP_DIR="$TEST_SCRATCH_BASE/mcp-lib-$$-$RANDOM"
-    command mkdir -p "$TEST_TEMP_DIR/home" "$TEST_TEMP_DIR/bin"
-    LIB_UNDER_TEST="$MCP_LIB"
-    # Stub claude: every call is logged one-per-line; `mcp list` serves
-    # $TEST_TEMP_DIR/list; `mcp add` fails while $TEST_TEMP_DIR/add_fails exists.
-    {
-        printf '#!/bin/bash\n'
-        printf 'echo "$*" >>"%s/claude.calls"\n' "$TEST_TEMP_DIR"
-        printf '[ "$1 $2" = "mcp list" ] && command cat "%s/list"\n' "$TEST_TEMP_DIR"
-        printf '[ "$1 $2" = "mcp add" ] && [ -f "%s/add_fails" ] && { echo boom; exit 1; }\n' "$TEST_TEMP_DIR"
-        # Like the real CLI, a successful add leaves a ~/.claude.json behind.
-        printf '[ "$1 $2" = "mcp add" ] && [ ! -f "$HOME/.claude.json" ] && echo "{}" >"$HOME/.claude.json"\n'
-        printf 'exit 0\n'
-    } >"$TEST_TEMP_DIR/bin/claude"
-    command chmod +x "$TEST_TEMP_DIR/bin/claude"
-    : >"$TEST_TEMP_DIR/list"
-    : >"$TEST_TEMP_DIR/claude.calls"
-}
-
-teardown() {
-    command rm -rf "${TEST_TEMP_DIR:-}" 2>/dev/null || true
-}
-
-# Run a snippet with the lib sourced, HOME on scratch, and a clean env.
-# Extra NAME=VALUE pairs before `--` are passed through; the rest is the snippet.
-# ANTHROPIC_AUTH_TOKEN_FILE defaults to a scratch path that does not exist, so
-# the container's real /dev/shm/anthropic-auth-token never opens the auto-auth
-# gate behind a test's back (#1999); a caller's own pair overrides it.
-_in_lib() {
-    local -a envs=()
-    while [ "$1" != "--" ]; do
-        envs+=("$1")
-        shift
-    done
-    shift
-    command env -i BASH_ENV= HOME="$TEST_TEMP_DIR/home" PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-        MCP_REGISTRY="$MCP_REGISTRY_SRC" ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/no-token-file" "${envs[@]}" \
-        bash -c '. "$1"; shift; eval "$1"' _ "$LIB_UNDER_TEST" "$1"
-}
-
-# The stub's `mcp add` calls, `;`-joined (list/remove probes dropped).
-_adds() {
-    command grep '^mcp add' "$TEST_TEMP_DIR/claude.calls" | command paste -sd';' -
-}
-
-# jq query against the scratch ~/.claude.json ("" when it does not exist).
-# Leading jq flags (e.g. -c, -cS) may precede the filter.
-_cfg() {
-    [ -f "$TEST_TEMP_DIR/home/.claude.json" ] || return 0
-    command jq -r "$@" "$TEST_TEMP_DIR/home/.claude.json"
-}
-
-# Point _in_lib at a sed mutant of a scratch copy of the lib and wipe the
-# previous run's calls/config. $2 = trim mutates claude-trim-lib.sh, which the
-# lib sources from its own directory (#2008), instead of the lib itself.
-# Returns 1 (after failing the test) when sed errors, the expression changes
-# nothing, or the mutant no longer parses, so a stale or malformed mutation
-# can't pass vacuously (a lib that fails to source would satisfy every
-# assert_not_equals below for the wrong reason).
-_use_mutant() {
-    local trim_src="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
-    local lib="$TEST_TEMP_DIR/mutant-lib.sh" trim="$TEST_TEMP_DIR/claude-trim-lib.sh"
-    local src="$MCP_LIB" m="$lib"
-    [ "${2:-}" = "trim" ] && src="$trim_src" m="$trim"
-    command cp "$MCP_LIB" "$lib"
-    command cp "$trim_src" "$trim"
-    if ! command sed -e "$1" "$src" >"$m" || command cmp -s "$src" "$m"; then
-        assert_equals "" "mutation did not apply: $1" "mutation applies"
-        return 1
-    fi
-    if ! command bash -n "$m" 2>/dev/null; then
-        assert_equals "" "mutant does not parse: $1" "mutant is valid bash"
-        return 1
-    fi
-    LIB_UNDER_TEST="$lib"
-    : >"$TEST_TEMP_DIR/claude.calls"
-    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
-}
-
-_config() {
-    command cat "$TEST_TEMP_DIR/home/.claude.json"
-}
-
-# A mutant assertion on a _cfg value passes vacuously when the mutant run never
-# reached `mcp add` (no ~/.claude.json, so _cfg prints ""). Pin that it did, so
-# the not-equals proves the mutated line changed the config, not that the run
-# died earlier (#1996). $1 is the server name as it appears in the add argv.
-_assert_mutant_added() {
-    assert_contains "$(_adds)" " $1 " "Mutant run still reached mcp add for $1"
-}
+# shellcheck source=tests/lib/claude-mcp-lib-fixtures.sh
+source "$PROJECT_ROOT/tests/lib/claude-mcp-lib-fixtures.sh"
 
 # The header must be the literal ${ANTHROPIC_AUTH_TOKEN} reference: Claude Code
 # expands it at request time. Writing the value would persist the token to disk.
@@ -267,150 +177,11 @@ test_inject_headers_warns_on_quote_wrapped_value() {
     assert_equals "" "$out" "Mutant (warning removed) is caught"
 }
 
-# Opt-out must return before scanning /workspace or adding any forge MCP.
-test_autodetect_opt_out() {
-    local out
-    out=$(_in_lib CLAUDE_AUTO_DETECT_MCPS=false MCP_REGISTRY="$PROJECT_ROOT/lib/features/lib/claude/mcp-registry.sh" -- \
-        '_add_detected_forge_mcps() { echo ADDED; }; autodetect_forge_mcps; echo "rc=$?"')
-    assert_equals "rc=0" "$out" "CLAUDE_AUTO_DETECT_MCPS=false skips detection entirely"
-}
-
-test_autodetect_missing_registry() {
-    local out
-    out=$(_in_lib MCP_REGISTRY="$TEST_TEMP_DIR/no-registry.sh" -- \
-        '_add_detected_forge_mcps() { echo ADDED; }; autodetect_forge_mcps; echo "rc=$?"')
-    assert_equals "rc=0" "$out" "A missing MCP registry skips detection entirely"
-}
-
-# ----------------------------------------------------------------------------
-# autodetect_forge_mcps positive path (#1997): real remote detection, token
-# gating and registry args over scratch git repos. The lib scans a hardcoded
-# /workspace, so the snippet shadows `find` with a function that rewrites that
-# one root to $WS and passes everything else through; a mutant that scans a
-# different root therefore finds nothing.
-# ----------------------------------------------------------------------------
-
-GH_ADD="mcp add -s user -t stdio github -- /usr/local/bin/with-op-secrets GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- npx -y @modelcontextprotocol/server-github"
-GL_ADD="mcp add -s user -t stdio gitlab -- /usr/local/bin/with-op-secrets GITLAB_PERSONAL_ACCESS_TOKEN=GITLAB_TOKEN -- npx -y @modelcontextprotocol/server-gitlab"
-# shellcheck disable=SC2016  # expanded inside the _in_lib snippet
-AUTODETECT='find() { if [ "$1" = /workspace ]; then shift; set -- "$WS" "$@"; fi; command find "$@"; }; autodetect_forge_mcps'
-
-# git with a clean env, so a GIT_DIR leaked by a hook can't redirect it.
-_git() {
-    command env -i HOME="$TEST_TEMP_DIR/home" PATH=/usr/bin:/bin git "$@"
-}
-
-# _ws_repo <path under $WS> <origin url>
-_ws_repo() {
-    local d="$TEST_TEMP_DIR/ws/$1"
-    command mkdir -p "$d"
-    _git -C "$d" init -q
-    _git -C "$d" remote add origin "$2"
-}
-
-# A github.com repo plus a self-hosted GitLab repo nested at the scan's
-# -maxdepth 4 limit (ws/group/sub/proj/.git), so the `gitlab\.` alternative
-# is exercised; test_autodetect_depth_bound pins the limit itself.
-_forge_repos() {
-    _ws_repo app "git@github.com:acme/app.git"
-    _ws_repo group/sub/proj "https://gitlab.example.org/group/sub/proj.git"
-}
-
-_autodetect() {
-    _in_lib WS="$TEST_TEMP_DIR/ws" "$@" -- "$AUTODETECT"
-}
-
-test_autodetect_adds_both_forges_with_tokens() {
-    _forge_repos
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "github + self-hosted gitlab remotes with tokens add both registry MCPs"
-
-    _use_mutant 's/^                DETECTED_GITHUB=true$/                :/' || return
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GL_ADD" "$(_adds)" "Mutant (github remote never detected) is caught"
-
-    # shellcheck disable=SC2016
-    _use_mutant 's/gitlab\\.com|gitlab\\./gitlab\\.com/' || return
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GH_ADD" "$(_adds)" "Mutant (self-hosted gitlab not matched) is caught"
-}
-
-test_autodetect_no_tokens_adds_nothing() {
-    _forge_repos
-    local out
-    out=$(_autodetect)
-    assert_equals "" "$(_adds)" "Detected forges without tokens add no MCP"
-    assert_contains "$out" "GitHub remote but GITHUB_TOKEN not set" "github skip is reported"
-    assert_contains "$out" "GitLab remote but GITLAB_TOKEN not set" "gitlab skip is reported"
-
-    # shellcheck disable=SC2016
-    _use_mutant 's/if \[ -n "\${GITHUB_TOKEN:-}" \] || \[ -n "\${OP_GITHUB_TOKEN_REF:-}" \]; then/if true; then/' || return
-    _autodetect >/dev/null
-    assert_equals "$GH_ADD" "$(_adds)" "Mutant (github token gate removed) is caught"
-}
-
-test_autodetect_gates_each_forge_on_its_own_token() {
-    _forge_repos
-    _autodetect GITHUB_TOKEN=gh-x >/dev/null
-    assert_equals "$GH_ADD" "$(_adds)" "Only GITHUB_TOKEN set: github added, gitlab skipped"
-
-    # shellcheck disable=SC2016
-    _use_mutant 's/if \[ -n "\${GITLAB_TOKEN:-}" \] || \[ -n "\${OP_GITLAB_TOKEN_REF:-}" \]; then/if true; then/' || return
-    _autodetect GITHUB_TOKEN=gh-x >/dev/null
-    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "Mutant (gitlab token gate removed) is caught"
-}
-
-# Shells no longer export resolved tokens (#1870), so an OP_*_TOKEN_REF alone
-# must open each forge's gate.
-test_autodetect_op_refs_open_the_gate() {
-    _forge_repos
-    _autodetect OP_GITHUB_TOKEN_REF=op://v/gh/token OP_GITLAB_TOKEN_REF=op://v/gl/token >/dev/null
-    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "OP_*_TOKEN_REF alone adds both registry MCPs"
-
-    # shellcheck disable=SC2016
-    _use_mutant 's/ || \[ -n "\${OP_GITHUB_TOKEN_REF:-}" \]//' || return
-    _autodetect OP_GITHUB_TOKEN_REF=op://v/gh/token OP_GITLAB_TOKEN_REF=op://v/gl/token >/dev/null
-    assert_equals "$GL_ADD" "$(_adds)" "Mutant (OP_GITHUB_TOKEN_REF branch dropped) is caught"
-}
-
-# The scan reaches ws/a/b/c/.git (depth 4) but not ws/x/y/z/w/.git (depth 5).
-test_autodetect_depth_bound() {
-    _ws_repo a/b/c "git@github.com:acme/at-limit.git"
-    _ws_repo x/y/z/w "https://gitlab.com/acme/too-deep.git"
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GH_ADD" "$(_adds)" "Repo at depth 4 detected, repo at depth 5 ignored"
-
-    # An empty add list is also what a run that died early leaves, so pin
-    # that the mutant ran to completion.
-    local out
-    _use_mutant 's/find \/workspace -maxdepth 4 /find \/workspace -maxdepth 3 /' || return
-    out=$(_in_lib WS="$TEST_TEMP_DIR/ws" GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y -- "$AUTODETECT; echo rc=\$?")
-    assert_contains "$out" "rc=0" "Mutant (depth narrowed to 3) ran to completion"
-    assert_equals "" "$(_adds)" "Mutant (depth narrowed to 3) is caught"
-
-    _use_mutant 's/find \/workspace -maxdepth 4 /find \/workspace -maxdepth 5 /' || return
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GH_ADD;$GL_ADD" "$(_adds)" "Mutant (depth widened to 5) is caught"
-}
-
-test_autodetect_ignores_non_forge_remote() {
-    _ws_repo app "git@bitbucket.org:acme/app.git"
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "" "$(_adds)" "A non-forge remote adds no MCP even with tokens set"
-
-    # shellcheck disable=SC2016
-    _use_mutant "s/grep -qi 'github\\\\.com'/grep -qi 'bucket'/" || return
-    _autodetect GITHUB_TOKEN=gh-x GITLAB_TOKEN=gl-y >/dev/null
-    assert_equals "$GH_ADD" "$(_adds)" "Mutant (github matcher widened) is caught"
-}
-
 # ----------------------------------------------------------------------------
 # configure_mcp_list / configure_mcp_from_json_object / _install_default_mcp
 # (#1980). Each case asserts on the stub's recorded `mcp add` argv and the
 # scratch ~/.claude.json, then re-runs against a mutant to prove it bites.
 # ----------------------------------------------------------------------------
-
-CODEGRAPH_ADD="mcp add -s user -t stdio codegraph -- /usr/local/bin/codegraph serve --mcp"
 
 test_list_registry_short_name() {
     _in_lib -- 'configure_mcp_list codegraph T' >/dev/null
@@ -1056,148 +827,6 @@ test_install_default_codegraph_gated_on_binary() {
     assert_not_equals "" "$(_adds)" "Mutant (no binary gate) is caught"
 }
 
-# A list from a YAML block scalar spans lines; every entry must be configured,
-# as the build loop installs all of them (#2008).
-test_configure_list_multiline() {
-    local list=$'codegraph\n  web=https://x.test/mcp\n'
-    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
-    assert_contains "$(_adds)" "codegraph" "the first line's entry is added"
-    assert_contains "$(_adds)" "https://x.test/mcp" "the second line's entry is added"
-
-    # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/<<<"\$(_mcp_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
-    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
-    assert_contains "$(_adds)" "codegraph" "Mutant (plain read) still adds the first line"
-    assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
-}
-
-# With headers in the list a line break is ambiguous (wrapped value or new
-# entry?), so only the first line counts: a later line must not leak its value
-# into another server's headers, an npx package or the log (#2008).
-test_configure_list_multiline_headers() {
-    local rest out
-    for rest in $'b=https://b.test/|X-Key: s3cret' 's3cret' '|X-Key: s3cret' 'c,d s3cret'; do
-        out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n'"$rest" -- 'configure_mcp_list "$MCPS" T' 2>&1)
-        assert_equals '{"X-Key":"mine"}' "$(_cfg -c '.mcpServers.a.headers')" "server a gets only its own header"
-        assert_not_contains "$(_config)$(_adds)$out" "s3cret" "the later line's value goes nowhere"
-        assert_contains "$out" "must be on one line" "the operator is told"
-        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
-        : >"$TEST_TEMP_DIR/claude.calls"
-    done
-
-    # Headers only on a later line: still a header list, still one line
-    out=$(_in_lib MCPS=$'codegraph\nb=https://b.test/|X-Key: s3cret' -- 'configure_mcp_list "$MCPS" T' 2>&1)
-    assert_equals "$CODEGRAPH_ADD" "$(_adds)" "only the first line's entry is added"
-    assert_contains "$out" "must be on one line" "the operator is told here too"
-    assert_not_contains "$(_config)$out" "s3cret" "the later line's header goes nowhere"
-
-    out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n' -- 'configure_mcp_list "$MCPS" T' 2>&1)
-    assert_not_contains "$out" "must be on one line" "a trailing newline alone does not warn"
-}
-
-# A stray header fragment must not put its value in the setup log (#2008).
-test_configure_list_stray_header_redacted() {
-    local out frag n=0 rejected
-    # One fragment at a time: each must be rejected, by number, and unprinted.
-    for frag in 'X-Key: s3cret' '|X-Key:s3cret' 'Bearer s3cret' 's3cret tail' 's3cret|X-Other: v' \
-        's3cret:tail' 's3cret==' 'ab+s3cret' 's3cret"' '-s3cret' '_s3cret' '.s3cret' \
-        'X-Url: s3cret=https://y.test' 'Token s3cret=https://y.test' 's3cret+ab=https://y.test' \
-        's3cret|X-Url: v=https://y.test' '-s3cret=https://y.test'; do
-        n=$((n + 1))
-        # shellcheck disable=SC2016
-        out=$(_in_lib MCPS="codegraph,$frag" -- 'configure_mcp_list "$MCPS" T')
-        rejected=$(command printf '%s\n' "$out" | command grep -c "entry 2 with invalid .*name: '(hidden)'" || true)
-        assert_equals "1" "$rejected" "[$frag] is rejected by its position"
-        assert_not_contains "$out" "s3cret" "[$frag] is never printed"
-    done
-    assert_equals "17" "$n" "every fragment ran"
-
-    # A rejected entry that does read as a name is still named.
-    # shellcheck disable=SC2016
-    out=$(_in_lib MCPS='my.server=https://y.test' -- 'configure_mcp_list "$MCPS" T')
-    assert_contains "$out" "Skipping HTTP MCP with invalid name: 'my.server'" "a name-shaped server name is shown"
-}
-
-# A comma inside a header value splits it. The rest can look like a package name
-# (`def123`, `text/plain`) and must not be printed or given to npx (#2025).
-test_configure_list_header_comma_tail() {
-    local out tail value json
-    # shellcheck disable=SC2016  # snippets for the inner bash
-    local run='configure_mcp_list "$MCPS" T'
-    # shellcheck disable=SC2016
-    local run_default='_install_default_mcp "$MCPS" true'
-
-    for value in 'X-Key:abc,def123' 'Accept:application/json,text/plain' 'X-Key:abc,zz9,def123'; do
-        tail="${value##*,}"
-        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
-        : >"$TEST_TEMP_DIR/claude.calls"
-        out=$(_in_lib MCPS="web=https://x.test/|$value" -- "$run" 2>&1)
-        assert_equals "mcp add -s user -t http web https://x.test/" "$(_adds)" "[$value] only web is added"
-        assert_not_contains "$out" "$tail" "[$value] the tail is not printed"
-        assert_not_contains "$out" "zz9" "[$value] nor is a middle part"
-        assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the operator is told"
-    done
-
-    # The entry with the headers is itself refused: its tail still is too
-    for value in 'web=http://remote.test/' 'my.server=https://x.test/'; do
-        : >"$TEST_TEMP_DIR/claude.calls"
-        out=$(_in_lib MCPS="$value|X-Key:abc,def123" -- "$run" 2>&1)
-        assert_equals "" "$(_adds)" "[$value] nothing is added"
-        assert_not_contains "$out" "def123" "[$value] the tail is not printed"
-        assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the tail is refused"
-    done
-
-    # CLAUDE_MCPS path: one entry per call, the caller passes the state. A
-    # leading `[` must not be read as a JSON list there.
-    for value in 'def123' '["def123"]'; do
-        : >"$TEST_TEMP_DIR/claude.calls"
-        out=$(_in_lib MCPS="$value" -- "$run_default" 2>&1)
-        assert_equals "" "$(_adds)" "[$value] default path adds nothing"
-        assert_not_contains "$out" "def123" "[$value] default path prints nothing of it"
-        assert_contains "$out" "Skipping MCP: it follows an entry with headers" "[$value] default path tells the operator"
-    done
-
-    # Still accepted: a package before the headers, a short name or URL after
-    out=$(_in_lib MCPS='some-pkg,web=https://x.test/|K:v,codegraph,b=https://b.test/,c=http://localhost:1/' -- "$run" 2>&1)
-    assert_contains "$(_adds)" "npx -y some-pkg" "a package before the headers is added"
-    assert_contains "$(_adds)" "$CODEGRAPH_ADD" "a registered name after them is added"
-    assert_contains "$(_adds)" "http b https://b.test/" "a name=url after them is added"
-    assert_contains "$(_adds)" "http c http://localhost:1/" "a local http:// name=url after them is added"
-    assert_not_contains "$out" "Skipping" "nothing is skipped"
-
-    # The documented way to send a comma
-    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
-    json='[{"name":"web","type":"http","url":"https://x.test/","headers":{"Accept":"application/json,text/plain"}},"some-pkg"]'
-    : >"$TEST_TEMP_DIR/claude.calls"
-    _in_lib MCPS="$json" -- "$run" >/dev/null 2>&1
-    assert_equals "application/json,text/plain" "$(_cfg '.mcpServers.web.headers.Accept')" "a JSON object keeps the comma"
-    assert_contains "$(_adds)" "npx -y some-pkg" "a JSON string is an entry of its own"
-
-    _use_mutant 's/&& headers_seen=true/\&\& :/' || return
-    _in_lib MCPS='web=https://x.test/|X-Key:abc,def123' -- "$run" >/dev/null 2>&1
-    assert_contains "$(_adds)" "npx -y def123" "Mutant (headers not tracked) is caught"
-    # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/ "\${2:-false}"$//' || return
-    _in_lib MCPS='def123' -- "$run_default" >/dev/null 2>&1
-    assert_contains "$(_adds)" "npx -y def123" "Mutant (default path drops the state) is caught"
-    _use_mutant 's/ && "$headers_seen" != "true" \]\]/ ]]/' || return
-    _in_lib MCPS='["def123"]' -- "$run_default" >/dev/null 2>&1
-    assert_contains "$(_adds)" "npx -y def123" "Mutant (JSON list after headers) is caught"
-}
-
-# claude-setup hands CLAUDE_MCPS to _install_default_mcp one entry at a time, so
-# a number counted per call would report every entry as the first.
-test_default_path_rejection_is_not_numbered() {
-    local out
-    # shellcheck disable=SC2016
-    out=$(_in_lib MCPS='pkg-a,pkg-b,bad$x' -- '
-        mapfile -t items < <(_split_mcp_list "$MCPS")
-        for item in "${items[@]}"; do _install_default_mcp "$item"; done')
-    assert_contains "$out" "Passthrough: pkg-b" "The entries before the bad one are installed"
-    assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "The bad entry is reported"
-    assert_not_contains "$out" "entry 1" "It is not reported as entry 1"
-}
-
 # The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
 # libs that source it must fail loudly when it is missing — a silent miss would
 # leave _trim undefined and every entry would fail at call time instead — and
@@ -1236,14 +865,6 @@ run_test test_inject_headers_preserves_quotes_and_backslashes "Header injection 
 run_test test_inject_headers_blank_segments_and_tabs "Header injection skips blank segments silently and trims tabs"
 run_test test_inject_headers_trims_key_before_colon "Header injection trims whitespace before the colon"
 run_test test_inject_headers_warns_on_quote_wrapped_value "Header injection warns on quote-wrapped values without echoing them"
-run_test test_autodetect_opt_out "Forge auto-detect honours CLAUDE_AUTO_DETECT_MCPS=false"
-run_test test_autodetect_missing_registry "Forge auto-detect skips when the registry is missing"
-run_test test_autodetect_adds_both_forges_with_tokens "Forge auto-detect: github + gitlab remotes with tokens"
-run_test test_autodetect_no_tokens_adds_nothing "Forge auto-detect: no token, no add"
-run_test test_autodetect_gates_each_forge_on_its_own_token "Forge auto-detect: each forge gated on its own token"
-run_test test_autodetect_op_refs_open_the_gate "Forge auto-detect: OP_*_TOKEN_REF alone opens the gate"
-run_test test_autodetect_depth_bound "Forge auto-detect: scan stops at depth 4"
-run_test test_autodetect_ignores_non_forge_remote "Forge auto-detect: non-forge remote ignored"
 
 run_test test_list_registry_short_name "configure_mcp_list: registry short name"
 run_test test_list_npx_passthrough "configure_mcp_list: unknown package passes through via npx"
@@ -1273,11 +894,6 @@ run_test test_install_default_reports_success "_install_default_mcp: reports add
 run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
-run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
-run_test test_configure_list_multiline_headers "configure_mcp_list: header lists use the first line only (#2008)"
-run_test test_configure_list_stray_header_redacted "configure_mcp_list: stray header values stay out of the log (#2008)"
-run_test test_configure_list_header_comma_tail "configure_mcp_list: the tail of a header value split at a comma is refused (#2025)"
-run_test test_default_path_rejection_is_not_numbered "default MCP path: a rejected entry gets no misleading number (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report

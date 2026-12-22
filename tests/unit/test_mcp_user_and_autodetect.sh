@@ -4,9 +4,10 @@
 # Static analysis tests validate source patterns exist.
 # Functional tests run derive_mcp_name_from_package in subshells to verify
 # real name-derivation behavior with scoped/unscoped npm packages.
-# configure_mcp_list's passthrough/HTTP/registry paths and forge auto-detection
-# (opt-out, remote detection and token gating) are covered behaviourally in
-# tests/unit/features/lib/claude/test_claude_mcp_lib.sh (#1980, #1997).
+# configure_mcp_list's passthrough/HTTP/registry paths are covered behaviourally
+# in tests/unit/features/lib/claude/test_claude_mcp_lib.sh (#1980), and forge
+# auto-detection (opt-out, remote detection and token gating) in
+# test_claude_mcp_autodetect.sh beside it (#1997).
 
 set -euo pipefail
 

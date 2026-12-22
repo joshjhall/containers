@@ -174,6 +174,18 @@ map_to_test() {
             return
             ;;
 
+        # The claude-mcp-lib suites' shared harness (#2030) → every suite that
+        # sources it, by glob so another split-out sibling runs without an edit.
+        tests/lib/claude-mcp-lib-fixtures.sh)
+            local match
+            for match in "${TESTS_DIR}/unit/features/lib/claude"/test_claude_mcp_*.sh; do
+                if [ -f "$match" ]; then
+                    echo "$match"
+                fi
+            done
+            return
+            ;;
+
         # The workflow-scripts-dir suite's root-gated ownership fragment
         # (#1913) → the one suite that sources it. Outside tests/unit/ like the
         # fixtures above, so without this arm an edit to it runs nothing.
