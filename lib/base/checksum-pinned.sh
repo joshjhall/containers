@@ -94,7 +94,8 @@ lookup_pinned_checksum() {
 # Returns:
 #   0 if verification succeeds
 #   1 if no checksum is pinned (fall through to next tier)
-#   2 if a checksum is pinned but doesn't match (hard fail — possible tampering)
+#   2 if a checksum is pinned but doesn't match (hard fail — possible tampering),
+#     or the database exists but can't be read, so a pin can't be ruled out
 verify_pinned_checksum() {
     local type="$1"
     local name="$2"
@@ -103,6 +104,13 @@ verify_pinned_checksum() {
     local arch="${5:-}"
 
     log_message "📌 TIER 2: Checking pinned checksums database"
+
+    # lookup_pinned_checksum can't tell an unreadable database from a missing
+    # entry. -e also rejects an empty file; a missing jq fails here too.
+    if [ -f "$CHECKSUMS_DB" ] && ! jq -e 'type == "object"' "$CHECKSUMS_DB" >/dev/null 2>&1; then
+        log_error "Cannot read pinned checksums database: $CHECKSUMS_DB (invalid JSON, or jq unavailable)"
+        return 2
+    fi
 
     local expected
     expected=$(lookup_pinned_checksum "$type" "$name" "$version" "$arch")

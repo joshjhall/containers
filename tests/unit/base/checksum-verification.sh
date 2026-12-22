@@ -425,71 +425,74 @@ test_verify_pinned_checksum_no_pin() {
 
 # Helper: run verify_download against a DB that pins version 1.0.0 of "pinned"
 # (as both a language and a tool) to a hash the file does not have. Tier 3 is
-# stubbed to pass and leave a marker, so a fall-through is visible. Sourcing
+# stubbed to leave a marker, so a fall-through is visible. Sourcing
 # checksum-pinned.sh resets CHECKSUMS_DB, so it is set again afterwards.
 #   $1 - category, $2 - version to verify
+#   $3 - Tier 3 result: 0 (would pass) or 1 (unavailable, so Tier 4 is next)
+#   $4 - optional database content, replacing the default
 _run_verify_download_with_bad_pin() {
     local wrong="0000000000000000000000000000000000000000000000000000000000000000"
     local pin="{\"pinned\":{\"versions\":{\"1.0.0\":{\"sha256\":\"$wrong\"}}}}"
+    local db="{\"languages\":$pin,\"tools\":$pin}"
+    command rm -f "$TEST_TEMP_DIR/tier3-called" "$TEST_TEMP_DIR/tofu-downloads.log"
     echo "tampered download" >"$TEST_TEMP_DIR/pinned.tgz"
-    echo "{\"languages\":$pin,\"tools\":$pin}" >"$TEST_TEMP_DIR/checksums.json"
+    printf '%s' "${4-$db}" >"$TEST_TEMP_DIR/checksums.json"
 
     _run_checksum_subshell "
         export CHECKSUMS_DB='$TEST_TEMP_DIR/checksums.json'
         export REQUIRE_VERIFIED_DOWNLOADS=false
         export BUILD_LOG_DIR='$TEST_TEMP_DIR'
-        verify_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; }
-        verify_tool_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; }
+        verify_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; return $3; }
+        verify_tool_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; return $3; }
         verify_download '$1' 'pinned' '$2' '$TEST_TEMP_DIR/pinned.tgz'
     "
 }
 
-_assert_tier2_mismatch_hard_fails() {
-    local category="$1"
-    local exit_code=0
-    _run_verify_download_with_bad_pin "$category" "1.0.0" || exit_code=$?
-
-    assert_equals "1" "$exit_code" "$category Tier 2 mismatch returns 1 (hard fail)"
-    assert_file_not_exists "$TEST_TEMP_DIR/tier3-called" \
-        "$category Tier 2 mismatch never reaches Tier 3"
-    assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
-        "$category Tier 2 mismatch never reaches Tier 4 TOFU"
-}
-
-test_language_tier2_mismatch_hard_fails() {
-    _assert_tier2_mismatch_hard_fails "language"
-}
-
-test_tool_tier2_mismatch_hard_fails() {
-    _assert_tier2_mismatch_hard_fails "tool"
-}
-
-test_unpinned_version_falls_through_to_tier3() {
-    # A pin for 1.0.0 says nothing about 2.0.0.
-    local category exit_code
-    for category in language tool; do
-        command rm -f "$TEST_TEMP_DIR/tier3-called"
+# Asserts Tier 2 rejects the download whether Tier 3 would pass it or would
+# hand it on to Tier 4.
+#   $1 - category, $2 - optional database content
+_assert_tier2_hard_fails() {
+    local category="$1" tier3_rc exit_code
+    shift
+    for tier3_rc in 0 1; do
         exit_code=0
-        _run_verify_download_with_bad_pin "$category" "2.0.0" || exit_code=$?
-        assert_equals "0" "$exit_code" "$category without a pin is verified by a later tier"
-        assert_file_exists "$TEST_TEMP_DIR/tier3-called" "$category without a pin reaches Tier 3"
+        _run_verify_download_with_bad_pin "$category" "1.0.0" "$tier3_rc" "$@" || exit_code=$?
+
+        assert_equals "1" "$exit_code" "$category hard-fails at Tier 2 (Tier 3 would return $tier3_rc)"
+        assert_file_not_exists "$TEST_TEMP_DIR/tier3-called" \
+            "$category never reaches Tier 3 (Tier 3 would return $tier3_rc)"
+        assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
+            "$category never reaches Tier 4 TOFU (Tier 3 would return $tier3_rc)"
     done
 }
 
-test_unpinned_version_falls_through_to_tier4() {
-    echo "unpinned tool" >"$TEST_TEMP_DIR/unpinned.tgz"
-    echo '{"languages":{},"tools":{"pinned":{"versions":{"1.0.0":{"sha256":"abc"}}}}}' \
-        >"$TEST_TEMP_DIR/checksums.json"
+test_language_tier2_mismatch_hard_fails() {
+    _assert_tier2_hard_fails "language"
+}
 
-    local exit_code=0
-    _run_checksum_subshell "
-        export CHECKSUMS_DB='$TEST_TEMP_DIR/checksums.json'
-        export REQUIRE_VERIFIED_DOWNLOADS=false
-        export BUILD_LOG_DIR='$TEST_TEMP_DIR'
-        verify_download 'tool' 'pinned' '2.0.0' '$TEST_TEMP_DIR/unpinned.tgz'
-    " || exit_code=$?
+test_tool_tier2_mismatch_hard_fails() {
+    _assert_tier2_hard_fails "tool"
+}
 
-    assert_equals "2" "$exit_code" "a version with no pin still falls through to TOFU (2)"
+test_unreadable_pin_database_hard_fails() {
+    _assert_tier2_hard_fails "tool" '{"tools": {'
+    _assert_tier2_hard_fails "tool" ''
+}
+
+test_unpinned_version_falls_through() {
+    # A pin for 1.0.0 says nothing about 2.0.0.
+    local category exit_code
+    for category in language tool; do
+        exit_code=0
+        _run_verify_download_with_bad_pin "$category" "2.0.0" 0 || exit_code=$?
+        assert_equals "0" "$exit_code" "$category without a pin is verified by Tier 3"
+        assert_file_exists "$TEST_TEMP_DIR/tier3-called" "$category without a pin reaches Tier 3"
+
+        exit_code=0
+        _run_verify_download_with_bad_pin "$category" "2.0.0" 1 || exit_code=$?
+        assert_equals "2" "$exit_code" "$category without a pin or Tier 3 falls through to TOFU (2)"
+        assert_file_exists "$TEST_TEMP_DIR/tofu-downloads.log" "$category TOFU acceptance is logged"
+    done
 }
 
 # ============================================================================
@@ -1009,8 +1012,8 @@ run_test test_verify_pinned_checksum_mismatch "verify_pinned_checksum returns 2 
 run_test test_verify_pinned_checksum_no_pin "verify_pinned_checksum returns 1 when no checksum is pinned"
 run_test test_language_tier2_mismatch_hard_fails "Language Tier 2 mismatch hard-fails, never Tier 3 or TOFU"
 run_test test_tool_tier2_mismatch_hard_fails "Tool Tier 2 mismatch hard-fails, never Tier 3 or TOFU"
-run_test test_unpinned_version_falls_through_to_tier3 "Unpinned version falls through to Tier 3"
-run_test test_unpinned_version_falls_through_to_tier4 "Unpinned version falls through to Tier 4"
+run_test test_unreadable_pin_database_hard_fails "Unreadable pin database hard-fails, never Tier 3 or TOFU"
+run_test test_unpinned_version_falls_through "Unpinned version falls through to Tier 3, then Tier 4"
 
 # Tier architecture (static analysis)
 run_test test_verify_download_skips_tier1_for_tools "verify_download skips tier 1 for tools"

@@ -69,7 +69,8 @@ Cryptographic proof using the publisher's signing key. Highest security.
 
 SHA256 checksums stored in `lib/checksums.json`, tracked in git. Updated weekly
 by the `auto-patch` workflow. Lookup uses `jq` when available. A mismatch is a hard
-failure, so a stale pin breaks the build until it is corrected.
+failure, so a stale pin breaks the build until it is corrected. So is a database
+that exists but can't be read, because a pin can't be ruled out.
 
 ### Tier 3 — Published Checksums
 
@@ -147,6 +148,8 @@ convention, which `verify_download` translates:
 | `0`  | Checksum matched                                             |
 | `1`  | No checksum available (fall through to the next tier)        |
 | `2`  | Checksum mismatch (hard fail — `verify_download` returns `1`) |
+
+`verify_pinned_checksum` also returns `2` when `checksums.json` can't be read.
 
 ## Change Protocol
 

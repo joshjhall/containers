@@ -250,7 +250,7 @@ verify_download() {
     if [ "$_t2_rc" -eq 0 ]; then
         return 0 # Tier 2 passed
     elif [ "$_t2_rc" -eq 2 ]; then
-        return 1 # Checksum mismatch — hard fail
+        return 1 # Checksum mismatch or unreadable database — hard fail
     fi
     # _t2_rc=1 means no pinned checksum — fall through to Tier 3
 
