@@ -978,6 +978,7 @@ $TESTS_DIR/unit/features/lib/claude/test_claude_override_resolution.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_plugins_repair.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_setup_install.sh
 $TESTS_DIR/unit/features/lib/claude/test_claude_setup_librarian_boot.sh
+$TESTS_DIR/unit/features/lib/claude/test_claude_trim_lib.sh
 $TESTS_DIR/unit/features/lib/claude/test_mcp_secret_migration.sh" "$out" \
         "a claude lib file must map to the parent suite and every mirrored suite"
 }
