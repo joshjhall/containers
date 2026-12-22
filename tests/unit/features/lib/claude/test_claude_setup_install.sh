@@ -593,7 +593,10 @@ _run_loop() {
             . "$TRIM_LIB"
             install_plugin() { echo "GOT[$1]"; }
             _install_default_mcp() { echo "GOT[$1]${SHOW_SEEN:+ seen=$2}"; }
-            mcp_registry_is_registered() { echo "GOT[$1]"; return 1; }
+            mcp_registry_is_registered() { echo "GOT[$1]"; [ "$1" = "${REGISTERED:-}" ]; }
+            mcp_registry_get_package_type() { echo npm; }
+            mcp_registry_get_npm_package() { echo "pkg-$1"; }
+            log_command() { echo "RUN[${*:2}]"; }
             log_message() { [ -z "${SHOW_LOG:-}" ] || echo "LOG[$1]"; }
             log_warning() { log_message "$1"; }
             eval "$LOOP"
@@ -623,7 +626,8 @@ test_list_loops_parse_entries() {
 # log is compared, so a loop that stops early fails too (#2026).
 test_build_loop_log_hides_headers() {
     local out frag list='web=https://x.test/|Authorization: Bearer s3cret'
-    local want="LOG[Unknown MCP server 'web' - will be resolved at runtime via npx]"
+    local want_web="LOG[Unknown MCP server 'web' - will be resolved at runtime via npx]"
+    local want="$want_web"
     # s3cret and s3cret/plain have the shape of a package name (#2025)
     for frag in 's3cret' 's3cret/plain' 'X-Key:s3cret' 'Bearer s3cret' '|X-Key:s3cret' 's3cret==' \
         'ab+s3cret' 's3cret"' '-s3cret' '_s3cret' 's3cret|X-Other: v'; do
@@ -640,6 +644,11 @@ test_build_loop_log_hides_headers() {
     out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
         EXTRA_MCPS_TO_INSTALL "some-pkg,web=https://x.test/|K: v" | command grep '^LOG')
     assert_contains "$out" "Unknown MCP server 'some-pkg'" "a package before the headers is named"
+
+    # A registered name after headers is still installed, not taken for a tail
+    out=$(SHOW_LOG=1 REGISTERED=known _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
+        EXTRA_MCPS_TO_INSTALL "web=https://x.test/|K: v,known" | command grep -E '^(LOG|RUN)')
+    assert_equals "$want_web"$'\nRUN[npm install -g --silent pkg-known]' "$out" "a registered name after the headers is installed"
 }
 
 # claude-setup passes entries on one at a time, so its loop must say when an
