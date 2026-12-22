@@ -6,7 +6,9 @@ The 4-tier checksum verification system provides progressive security for all
 binary downloads during container builds. Every language runtime and tool
 download passes through this pipeline. A tier that has nothing to check against
 falls through to the next. A Tier 2 or Tier 3 checksum that doesn't match fails
-verification immediately and never reaches a later tier.
+verification immediately and never reaches a later tier. Tier 1 is different: a
+signature that fails to verify is treated like a missing one and falls through to
+Tier 2.
 
 ```text
 verify_download()
