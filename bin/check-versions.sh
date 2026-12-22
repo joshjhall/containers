@@ -375,6 +375,9 @@ extract_all_versions() {
     _add_feature_version DIVE_VERSION "dive" "docker.sh"
     _add_feature_version LAZYDOCKER_VERSION "lazydocker" "docker.sh"
 
+    # Go dev tools from golang-dev.sh
+    _add_feature_version GOLANGCI_LINT_VERSION "golangci-lint" "golang-dev.sh"
+
     # Kotlin dev tools from kotlin-dev.sh
     _add_feature_version KTLINT_VERSION "ktlint" "kotlin-dev.sh"
     _add_feature_version DETEKT_VERSION "detekt" "kotlin-dev.sh"
@@ -559,6 +562,7 @@ main() {
             sccache) check_crates_io "sccache" ;;
             taplo-cli) check_crates_io "taplo-cli" ;;
             mold) check_github_release "mold" "rui314/mold" ;;
+            golangci-lint) check_github_release "golangci-lint" "golangci/golangci-lint" ;;
             cargo-binstall) check_github_release "cargo-binstall" "cargo-bins/cargo-binstall" ;;
             zoxide) check_github_release "zoxide" "ajeetdsouza/zoxide" ;;
             cosign) check_github_release "cosign" "sigstore/cosign" ;;

@@ -1928,6 +1928,23 @@
           "added": "2026-12-13"
         }
       }
+    },
+    "golangci-lint": {
+      "versions": {
+        "2.16.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758",
+              "url": "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz"
+            },
+            "arm64": {
+              "sha256": "528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066",
+              "url": "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-arm64.tar.gz"
+            }
+          },
+          "added": "2026-12-22"
+        }
+      }
     }
   },
   "metadata": {

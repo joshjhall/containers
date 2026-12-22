@@ -1479,6 +1479,10 @@ EOF
 HYPERFINE_CARGO_VERSION="${HYPERFINE_CARGO_VERSION:-1.20.0}"
 CARGO_BINSTALL_VERSION="${CARGO_BINSTALL_VERSION:-1.20.0}"
 EOF
+    command cat >"$test_dir/lib/features/golang-dev.sh" <<'EOF'
+#!/bin/bash
+GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-2.16.0}"
+EOF
     # cargo-binstall is pinned in BOTH rust.sh and rust-dev.sh, which must stay
     # in sync (tests/unit/cargo-install-policy.sh).
     command cat >"$test_dir/lib/features/rust.sh" <<'EOF'
@@ -1493,6 +1497,7 @@ EOF
     {"tool": "hyperfine", "current": "1.20.0", "latest": "1.21.0", "file": "dev-tools.sh", "status": "outdated"},
     {"tool": "jsonc-parser", "current": "3.3.1", "latest": "3.4.0", "file": "dev-tools.sh", "status": "outdated"},
     {"tool": "corepack", "current": "0.36.0", "latest": "0.37.0", "file": "node.sh", "status": "outdated"},
+    {"tool": "golangci-lint", "current": "2.16.0", "latest": "2.17.0", "file": "golang-dev.sh", "status": "outdated"},
     {"tool": "cargo-binstall", "current": "1.20.0", "latest": "1.24.0", "file": "rust-dev.sh", "status": "outdated"}
   ]
 }
@@ -1524,6 +1529,11 @@ EOF
         echo "    corepack: COREPACK_VERSION was not rewritten to 0.37.0"
         ok=false
     }
+    command grep -q 'GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-2.17.0}"' \
+        "$test_dir/lib/features/golang-dev.sh" || {
+        echo "    golangci-lint: GOLANGCI_LINT_VERSION was not rewritten to 2.17.0"
+        ok=false
+    }
     # The sibling cargo pin must be untouched by the hyperfine bump.
     command grep -q 'HYPERFINE_CARGO_VERSION="${HYPERFINE_CARGO_VERSION:-1.20.0}"' \
         "$test_dir/lib/features/rust-dev.sh" || {
@@ -1542,7 +1552,7 @@ EOF
     done
 
     command rm -rf "$test_dir"
-    assert_true "$ok" "hyperfine, jsonc-parser, sd, corepack, and cargo-binstall rewrite their own pins and nothing else"
+    assert_true "$ok" "hyperfine, jsonc-parser, sd, corepack, golangci-lint, and cargo-binstall rewrite their own pins and nothing else"
 }
 
 test_gemfile_case_rewrites_triage_pin() {
@@ -1751,7 +1761,7 @@ run_test test_sed_metachar_version_refused_before_write "sed metacharacters in a
 run_test test_exit_code_contract "Exit-code contract: 2 on skipped updates (real and dry), 0 on clean runs"
 run_test test_dry_run_reports_missing_case_without_writing "Dry run reports a missing updater case without writing"
 run_test test_dry_run_short_circuits_network_and_binary "Dry run skips pin_action's network call and the luggage binary probe"
-run_test test_new_cases_rewrite_their_pins "hyperfine, jsonc-parser, sd, corepack, and cargo-binstall rewrite their own pins"
+run_test test_new_cases_rewrite_their_pins "hyperfine, jsonc-parser, sd, corepack, golangci-lint, and cargo-binstall rewrite their own pins"
 run_test test_gemfile_case_rewrites_triage_pin "gitlab-triage rewrites the Gemfile pin, not the lock"
 run_test test_unknown_gemfile_tool_returns_no_updater_case "unknown Gemfile tool reports a missing updater case"
 run_test test_failed_rewrite_exits_three "Failed rewrite exits 3 (fatal), not 2 (tolerated)"

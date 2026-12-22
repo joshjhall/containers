@@ -65,6 +65,14 @@ source /tmp/build-scripts/base/apt-utils.sh
 # Source path utilities for secure PATH management
 source /tmp/build-scripts/base/path-utils.sh
 
+# Source GitHub release installer (golangci-lint; includes checksum verification)
+source /tmp/build-scripts/features/lib/install-github-release.sh
+
+# ============================================================================
+# Version Configuration
+# ============================================================================
+GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-2.16.0}"
+
 # Start logging
 log_feature_start "Golang Development Tools"
 
@@ -119,8 +127,14 @@ else
 fi
 log_command "Installing delve debugger" \
     /usr/local/bin/go install github.com/go-delve/delve/cmd/dlv@latest || true
-log_command "Installing golangci-lint" \
-    /usr/local/bin/go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest || true
+# golangci-lint comes from its release tarball (Tier 2 pinned checksum in
+# lib/checksums.json), and a failure aborts the build: the shipped
+# .golangci.yml only loads in v2, so the binary and config move together.
+install_github_release "golangci-lint" "${GOLANGCI_LINT_VERSION}" \
+    "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}" \
+    "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
+    "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-arm64.tar.gz" \
+    "calculate" "extract:golangci-lint"
 log_command "Installing goimports" \
     /usr/local/bin/go install golang.org/x/tools/cmd/goimports@latest || true
 log_command "Installing gomodifytags" \
@@ -205,10 +219,10 @@ log_command "Installing protoc-gen-go-grpc" \
 # ============================================================================
 log_message "Creating symlinks for Go dev tools..."
 
-# List of all tools to symlink
+# List of all tools to symlink (golangci-lint is already in /usr/local/bin)
 TOOLS=(
     # Core development tools
-    gopls dlv golangci-lint goimports gomodifytags impl goplay
+    gopls dlv goimports gomodifytags impl goplay
     # Static analysis and linting
     staticcheck gocyclo ineffassign revive errcheck gosec gocritic
     gocognit goconst godot
@@ -295,7 +309,7 @@ log_command "Checking gopls version" \
     /usr/local/bin/gopls version 2>/dev/null || log_warning "gopls not installed"
 
 log_command "Checking golangci-lint version" \
-    /usr/local/bin/golangci-lint version 2>/dev/null || log_warning "golangci-lint not installed"
+    /usr/local/bin/golangci-lint version
 
 log_command "Checking staticcheck version" \
     /usr/local/bin/staticcheck -version 2>/dev/null || log_warning "staticcheck not installed"

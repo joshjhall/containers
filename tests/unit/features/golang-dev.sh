@@ -94,30 +94,69 @@ EOF
     fi
 }
 
-# Test: Golangci-lint configuration
+# Test: shipped golangci-lint config is v2 with no removed linters (#2040)
 test_golangci_config() {
-    local config_file="$TEST_TEMP_DIR/.golangci.yml"
+    local config="$PROJECT_ROOT/lib/features/lib/golang/golangci.yml"
+    local linters formatters name
 
-    # Create config
-    command cat >"$config_file" <<'EOF'
-linters:
-  enable:
-    - gofmt
-    - golint
-    - govet
-    - gosec
-    - ineffassign
-    - misspell
-EOF
+    assert_equals '"2"' "$(command sed -n 's/^version: //p' "$config")" \
+        "config declares the v2 format"
 
-    assert_file_exists "$config_file"
+    # The enable lists of the top-level linters: and formatters: sections
+    linters="$(command awk '/^[a-z]/ {s=$1; e=0} /^  [a-z]/ {e=($1=="enable:")}
+        s=="linters:" && e && $1=="-" {print $2}' "$config")"
+    formatters="$(command awk '/^[a-z]/ {s=$1; e=0} /^  [a-z]/ {e=($1=="enable:")}
+        s=="formatters:" && e && $1=="-" {print $2}' "$config")"
 
-    # Check linters
-    if command grep -q "gosec" "$config_file"; then
-        assert_true true "gosec linter enabled"
-    else
-        assert_true false "gosec linter not enabled"
-    fi
+    for name in revive copyloopvar gosec errcheck; do
+        assert_contains "$linters" "$name" "$name is enabled"
+    done
+    for name in golint scopelint gofmt; do
+        assert_not_contains "$linters" "$name" "$name is not a v2 linter"
+    done
+    assert_equals "gofmt" "$formatters" "gofmt is enabled as a formatter"
+    assert_not_contains "$(command cat "$config")" "linters-settings" "no v1 settings key"
+}
+
+# Test: golangci-lint is a pinned release whose failure aborts the build (#2040)
+test_golangci_install_pinned() {
+    local script="$PROJECT_ROOT/lib/features/golang-dev.sh"
+    local pin call
+
+    pin="$(command sed -nE 's/^GOLANGCI_LINT_VERSION="\$\{GOLANGCI_LINT_VERSION:-([^}]*)\}"$/\1/p' "$script")"
+    assert_matches "$pin" '^2\.[0-9]+\.[0-9]+$' "pinned to an exact v2 release"
+
+    # The install call, joined across its line continuations
+    call="$(command awk '/^install_github_release "golangci-lint"/ {on=1}
+        on {print} on && !/\\$/ {exit}' "$script")"
+    assert_contains "$call" 'extract:golangci-lint' "installed from the release tarball"
+    assert_not_contains "$call" "||" "an install failure is not swallowed"
+    assert_not_contains "$(command cat "$script")" "golangci-lint@" "no go install of golangci-lint"
+
+    assert_equals "2" "$(command jq --arg v "$pin" \
+        '[.tools["golangci-lint"].versions[$v].checksums[]?.sha256 | select(test("^[0-9a-f]{64}$"))] | length' \
+        "$PROJECT_ROOT/lib/checksums.json")" "both architectures have a pinned checksum"
+}
+
+# Test: startup warns about a golangci-lint in GOPATH/bin hiding the pinned one
+test_golangci_shadow_warning() {
+    local script="$PROJECT_ROOT/lib/features/lib/golang/35-golang-dev-setup.sh"
+    local gopath="$TEST_TEMP_DIR/gopath" stubs="$TEST_TEMP_DIR/stubs" out
+    mkdir -p "$gopath/bin" "$stubs"
+    printf '#!/bin/sh\n' >"$stubs/go"
+    chmod +x "$stubs/go"
+
+    # env -u BASH_ENV: it would rebuild PATH and drop the go stub
+    out="$(env -u BASH_ENV PATH="$stubs:$PATH" GOPATH="$gopath" \
+        WORKING_DIR="$TEST_TEMP_DIR" bash "$script")"
+    assert_contains "$out" "Go Development Tools" "startup script ran"
+    assert_not_contains "$out" "WARNING" "no warning without a stale binary"
+
+    : >"$gopath/bin/golangci-lint"
+    out="$(env -u BASH_ENV PATH="$stubs:$PATH" GOPATH="$gopath" \
+        WORKING_DIR="$TEST_TEMP_DIR" bash "$script")"
+    assert_contains "$out" "WARNING: $gopath/bin/golangci-lint" "warns about the stale binary"
+    assert_file_exists "$gopath/bin/golangci-lint" "the binary is left in place"
 }
 
 # Test: Delve debugger
@@ -287,15 +326,6 @@ test_golang_startup_script_exists() {
     assert_file_exists "$script_file" "35-golang-dev-setup.sh should exist as external file"
 }
 
-test_golang_golangci_config_exists() {
-    local config_file="$PROJECT_ROOT/lib/features/lib/golang/golangci.yml"
-    assert_file_exists "$config_file" "golangci.yml template should exist"
-
-    local content
-    content=$(command cat "$config_file")
-    assert_contains "$content" "linters:" "golangci.yml should contain linters section"
-}
-
 test_golang_air_config_exists() {
     local config_file="$PROJECT_ROOT/lib/features/lib/golang/air.toml"
     assert_file_exists "$config_file" "air.toml template should exist"
@@ -345,6 +375,8 @@ test_golang_no_large_heredocs() {
 run_test test_go_dev_tools "Go development tools"
 run_test test_gopls_config "Gopls configuration"
 run_test test_golangci_config "Golangci-lint configuration"
+run_test test_golangci_install_pinned "Golangci-lint pinned install"
+run_test test_golangci_shadow_warning "Golangci-lint shadow warning"
 run_test test_delve_debugger "Delve debugger"
 run_test test_air_config "Air configuration"
 run_test test_go_workspace "Go workspace"
@@ -353,7 +385,6 @@ run_test test_go_dev_aliases "Go dev aliases"
 run_test test_protobuf_support "Protocol buffers support"
 run_test test_golang_dev_verification "Golang dev verification"
 run_test test_golang_startup_script_exists "Golang startup script extracted"
-run_test test_golang_golangci_config_exists "Golang golangci config extracted"
 run_test test_golang_air_config_exists "Golang air config extracted"
 run_test test_golang_verification_script_exists "Golang verification script extracted"
 run_test test_golang_no_large_heredocs "No large heredocs in golang-dev.sh"
