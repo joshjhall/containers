@@ -435,6 +435,19 @@ test_refresh_replaces_symlinks_to_directories() {
     assert_equals "new-key-2028" "$(command cat "$TEST_TEMP_DIR/token" 2>/dev/null)" "token stored at its own path"
 }
 
+test_refresh_cleans_up_when_stamp_rename_fails() {
+    # A real directory at the stamp path makes the stamp's own rename fail.
+    printf 'old-key-2028' >"$TEST_TEMP_DIR/token"
+    mkdir "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the stamp cannot be placed"
+    assert_equals "1" "$(_op_calls)" "op ran, so the stamp was attempted"
+    assert_equals "" "$REFRESH_OUT" "failed stamp prints nothing"
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -name '.anthropic-auth-stamp.*')" \
+        "stamp temp file cleaned up, and not left inside the directory"
+}
+
 test_refresh_no_backoff_without_token() {
     # No token to fall back on: a young stamp must not keep every start keyless.
     printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
@@ -915,6 +928,7 @@ run_test test_refresh_backs_off_after_failure "refresh backs off after a failed 
 run_test test_refresh_backoff_tunable "CLAUDE_AUTH_REFRESH_BACKOFF tunes and disables the back-off"
 run_test test_refresh_stamp_replaces_planted_symlink "back-off stamp replaces a planted symlink instead of following it"
 run_test test_refresh_replaces_symlinks_to_directories "stamp and token replace a planted symlink to a directory"
+run_test test_refresh_cleans_up_when_stamp_rename_fails "a stamp that cannot be placed leaves no temp file"
 run_test test_refresh_no_backoff_without_token "back-off is ignored when there is no token file"
 run_test test_refresh_no_skip_with_empty_token "an empty token file defeats the fresh-skip and back-off"
 run_test test_refresh_future_stamp_is_stale "a future-dated stamp does not hold the back-off"
