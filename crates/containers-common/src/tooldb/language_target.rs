@@ -1,0 +1,284 @@
+//! Language-dependent tool data: which release of a tool suits a selected
+//! language version, and what that tool's config should target.
+//!
+//! The two halves are independent. [`newest_compatible`] answers "given
+//! Ruby 4.0.10, which rubocop?" from `requires[]`; [`ConfigTarget::render`]
+//! answers "and what goes in `TargetRubyVersion`?" from the tool index.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Dependency, ToolVersion};
+use crate::version::{Constraint, Version, VersionError, VersionStyle};
+
+/// The language a tool targets, and where its config records that version.
+///
+/// Mirrors `language_target` in `tool.schema.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageTarget {
+    /// Catalog id of the targeted language (e.g., `ruby`).
+    pub tool: String,
+    /// Config setting that carries the targeted version.
+    pub config: ConfigTarget,
+}
+
+/// A config-file setting whose value is derived from a language version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigTarget {
+    /// Config file, relative to the project root (e.g., `.rubocop.yml`).
+    pub file: String,
+    /// Dotted path of the setting (e.g., `AllCops.TargetRubyVersion`).
+    pub key: String,
+    /// Value template. Placeholders: `{major}`, `{minor}`, `{version}`.
+    pub format: String,
+}
+
+/// Failure to render a [`ConfigTarget`] value.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RenderError {
+    /// The template names a placeholder outside the supported set, or has an
+    /// unbalanced brace.
+    #[error("config target format `{format}` has an unknown placeholder or unbalanced brace")]
+    BadFormat {
+        /// The offending template.
+        format: String,
+    },
+    /// The template needs a component the version does not have.
+    #[error("version `{version}` has no {component} component")]
+    MissingComponent {
+        /// The version being rendered.
+        version: String,
+        /// `major` or `minor`.
+        component: &'static str,
+    },
+}
+
+impl ConfigTarget {
+    /// Renders the config value for a language version.
+    ///
+    /// `{major}.{minor}` against Ruby 4.0.10 gives `4.0`.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::BadFormat`] for an unsupported placeholder, and
+    /// [`RenderError::MissingComponent`] when the version lacks a component
+    /// the template asks for (an opaque version, or a one-part calver).
+    pub fn render(&self, version: &Version) -> Result<String, RenderError> {
+        let bad_format = || RenderError::BadFormat { format: self.format.clone() };
+        let (major, minor) = match version {
+            Version::Semver(v) => (Some(v.major), Some(v.minor)),
+            Version::Calver(parts) => (parts.first().copied(), parts.get(1).copied()),
+            Version::Opaque(_) => (None, None),
+        };
+        let component = |value: Option<u64>, component| {
+            value.map(|n| n.to_string()).ok_or_else(|| RenderError::MissingComponent {
+                version: version.to_string(),
+                component,
+            })
+        };
+
+        let mut out = String::new();
+        let mut rest = self.format.as_str();
+        while let Some(brace) = rest.find(['{', '}']) {
+            out.push_str(&rest[..brace]);
+            let (name, tail) = rest[brace..]
+                .strip_prefix('{')
+                .and_then(|inner| inner.split_once('}'))
+                .ok_or_else(bad_format)?;
+            out.push_str(&match name {
+                "major" => component(major, "major")?,
+                "minor" => component(minor, "minor")?,
+                "version" => version.to_string(),
+                _ => return Err(bad_format()),
+            });
+            rest = tail;
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+}
+
+/// Picks the newest of a tool's `versions` whose `requires[]` admits the
+/// selected `language_version`, or `None` when none does.
+///
+/// `tool_style` orders the tool's own versions; `language_style` parses the
+/// constraints, which are written in the language's version style.
+///
+/// A version with no `requires` edge on `language` is unconstrained, so it
+/// is compatible. Edges marked `required: false` never exclude a version.
+/// An edge narrowed by `platforms` counts on every platform, because no host
+/// is known here. Semver matching applies, so a prerelease language version
+/// satisfies only a constraint that names a prerelease.
+///
+/// # Errors
+///
+/// Returns [`VersionError`] when a version or constraint does not parse. A
+/// malformed entry is reported rather than skipped, since skipping it would
+/// silently select an older release.
+pub fn newest_compatible<'a>(
+    versions: impl IntoIterator<Item = &'a ToolVersion>,
+    tool_style: VersionStyle,
+    language: &str,
+    language_version: &Version,
+    language_style: VersionStyle,
+) -> Result<Option<&'a ToolVersion>, VersionError> {
+    let mut newest: Option<(Version, &ToolVersion)> = None;
+    for candidate in versions {
+        let version = Version::parse(&candidate.version, tool_style)?;
+        let mut compatible = true;
+        for dep in candidate.requires.iter().flatten() {
+            if dep.tool == language && dep.required != Some(false) {
+                compatible &= admits(dep, language_version, language_style)?;
+            }
+        }
+        if compatible && newest.as_ref().is_none_or(|(best, _)| version > *best) {
+            newest = Some((version, candidate));
+        }
+    }
+    Ok(newest.map(|(_, candidate)| candidate))
+}
+
+/// Whether one dependency edge accepts `version`.
+fn admits(dep: &Dependency, version: &Version, style: VersionStyle) -> Result<bool, VersionError> {
+    if let Some(pin) = &dep.version
+        && Version::parse(pin, style)? != *version
+    {
+        return Ok(false);
+    }
+    dep.version_constraint
+        .as_ref()
+        .map_or(Ok(true), |c| Ok(Constraint::parse(c, style)?.matches(version)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SEMVER: VersionStyle = VersionStyle::Semver;
+
+    fn semver(s: &str) -> Version {
+        Version::parse(s, SEMVER).unwrap()
+    }
+
+    fn tool_version(version: &str, requires: &serde_json::Value) -> ToolVersion {
+        serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "tool": "rubocop",
+            "version": version,
+            "requires": requires,
+            "install_methods": [],
+            "metadata": { "added_at": "2026-01-01T00:00:00Z", "schema_version": 1 }
+        }))
+        .unwrap()
+    }
+
+    fn needs_ruby(version: &str, constraint: &str) -> ToolVersion {
+        tool_version(version, &json!([{ "tool": "ruby", "version_constraint": constraint }]))
+    }
+
+    fn pick(versions: &[ToolVersion], ruby: &str) -> Option<String> {
+        newest_compatible(versions, SEMVER, "ruby", &semver(ruby), SEMVER)
+            .unwrap()
+            .map(|v| v.version.clone())
+    }
+
+    fn render(format: &str, version: &Version) -> Result<String, RenderError> {
+        ConfigTarget { file: "f".into(), key: "k".into(), format: format.into() }.render(version)
+    }
+
+    #[test]
+    fn picks_newest_and_falls_back_for_an_older_language() {
+        // Oldest first and last, so input order cannot produce the answer.
+        let versions = [
+            needs_ruby("1.28.2", ">=2.5.0"),
+            needs_ruby("1.93.0", ">=2.7.0"),
+            needs_ruby("1.50.2", ">=2.6.0"),
+        ];
+        assert_eq!(pick(&versions, "4.0.10").as_deref(), Some("1.93.0"));
+        assert_eq!(pick(&versions, "2.6.10").as_deref(), Some("1.50.2"));
+        assert_eq!(pick(&versions, "2.4.0"), None);
+    }
+
+    #[test]
+    fn orders_versions_numerically() {
+        let versions = [needs_ruby("1.100.0", ">=2.7.0"), needs_ruby("1.93.0", ">=2.7.0")];
+        assert_eq!(pick(&versions, "4.0.10").as_deref(), Some("1.100.0"));
+    }
+
+    #[test]
+    fn upper_bound_excludes_a_newer_language() {
+        assert_eq!(pick(&[needs_ruby("1.50.2", ">=2.6.0, <3.4")], "4.0.10"), None);
+    }
+
+    #[test]
+    fn every_edge_on_the_language_must_admit_it() {
+        let v = tool_version(
+            "1.0.0",
+            &json!([
+                { "tool": "ruby", "version_constraint": ">=2.7.0" },
+                { "tool": "ruby", "version_constraint": "<4.0.0" }
+            ]),
+        );
+        assert_eq!(pick(std::slice::from_ref(&v), "3.4.0").as_deref(), Some("1.0.0"));
+        assert_eq!(pick(&[v], "4.0.10"), None);
+    }
+
+    #[test]
+    fn exact_pin_admits_only_that_version() {
+        let v = tool_version("1.0.0", &json!([{ "tool": "ruby", "version": "3.4.1" }]));
+        assert_eq!(pick(std::slice::from_ref(&v), "3.4.1").as_deref(), Some("1.0.0"));
+        assert_eq!(pick(&[v], "3.4.2"), None);
+    }
+
+    #[test]
+    fn soft_and_unrelated_edges_do_not_exclude() {
+        let v = tool_version(
+            "1.0.0",
+            &json!([
+                { "tool": "ruby", "version_constraint": ">=9", "required": false },
+                { "tool": "node", "version_constraint": ">=99" }
+            ]),
+        );
+        assert_eq!(pick(&[v], "4.0.10").as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn malformed_constraint_is_an_error_not_a_skip() {
+        // `~>` is gemspec syntax, the likeliest mistake when copying one in.
+        let versions = [needs_ruby("1.93.0", "~> 2.7"), needs_ruby("1.50.2", ">=2.6.0")];
+        let res = newest_compatible(&versions, SEMVER, "ruby", &semver("4.0.10"), SEMVER);
+        assert!(matches!(res, Err(VersionError::Semver { .. })), "{res:?}");
+    }
+
+    #[test]
+    fn renders_each_placeholder() {
+        let ruby = semver("4.0.10");
+        assert_eq!(render("{major}.{minor}", &ruby).unwrap(), "4.0");
+        assert_eq!(render("{version}", &ruby).unwrap(), "4.0.10");
+        assert_eq!(render("py{major}{minor}", &semver("3.14.2")).unwrap(), "py314");
+        assert_eq!(render("{major}.{minor}", &Version::Calver(vec![2026, 4])).unwrap(), "2026.4");
+    }
+
+    #[test]
+    fn rejects_bad_formats() {
+        for format in ["{patch}", "{major", "major}", "{}", "{{major}}"] {
+            assert_eq!(
+                render(format, &semver("4.0.10")),
+                Err(RenderError::BadFormat { format: format.into() }),
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_version_without_the_component() {
+        for (version, component) in
+            [(Version::Opaque("edge".into()), "major"), (Version::Calver(vec![2026]), "minor")]
+        {
+            let expected =
+                RenderError::MissingComponent { version: version.to_string(), component };
+            assert_eq!(render("{major}.{minor}", &version), Err(expected));
+        }
+    }
+}

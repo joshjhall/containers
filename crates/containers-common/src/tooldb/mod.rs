@@ -25,6 +25,7 @@
 
 mod dependency;
 mod install_method;
+mod language_target;
 mod tool;
 mod version;
 
@@ -33,6 +34,7 @@ pub use install_method::{
     BuildStep, InstallMethod, InstallMethodKind, Invoke, PlatformPredicate, PostInstall,
     StringOrVec, Verification,
 };
+pub use language_target::{ConfigTarget, LanguageTarget, RenderError, newest_compatible};
 pub use tool::{
     Activity, ActivityScore, ActivitySignals, Alternative, AlternativeRelationship, AvailableEntry,
     Channel, Kind, Ordering, SystemPackage, SystemPackagePlatform, TierSummary, Tool,
