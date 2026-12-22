@@ -5,6 +5,26 @@
 # directly. Callers provide MCP_REGISTRY (path to mcp-registry.sh) and, for
 # credentialed registry entries, the mcp_registry_* functions it defines.
 
+# _trim, _unquote and _unquote_list come from claude-trim-lib.sh beside this
+# file, shared with claude-plugin-lib.sh (#2008). Sourced here too because this
+# lib is sourced on its own by tests; CLAUDE_TRIM_LIB overrides the path. Unlike
+# `echo "$x" | xargs`, _trim does not interpret quotes or backslashes, so a
+# header value like `say "hi"` or `a\b` survives.
+case "${BASH_SOURCE[0]}" in
+    */*) _claude_trim_lib="${BASH_SOURCE[0]%/*}/claude-trim-lib.sh" ;;
+    *) _claude_trim_lib="./claude-trim-lib.sh" ;;
+esac
+_claude_trim_lib="${CLAUDE_TRIM_LIB:-$_claude_trim_lib}"
+if [ ! -r "$_claude_trim_lib" ]; then
+    echo "ERROR: required library not found: $_claude_trim_lib" >&2
+    echo "       Reinstall the claude-code-setup feature, or set CLAUDE_TRIM_LIB." >&2
+    unset _claude_trim_lib
+    return 1
+fi
+# shellcheck source=claude-trim-lib.sh
+source "$_claude_trim_lib"
+unset _claude_trim_lib
+
 # True when an Anthropic token is available for MCP auto-auth: the env var, or
 # a non-empty token file. ANTHROPIC_AUTH_TOKEN_FILE overrides the file path
 # (the same override 95-claude-env.sh writes through), so tests can point it at
@@ -78,50 +98,6 @@ add_mcp_server() {
     fi
 }
 
-# Trim leading and trailing whitespace, parameter expansion only. Mirrors
-# _trim in claude-plugin-lib.sh (#943) — this lib is sourced on its own, so it
-# cannot borrow that one. Unlike `echo "$x" | xargs`, it does not interpret
-# quotes or backslashes, so a header value like `say "hi"` or `a\b` survives.
-_mcp_trim() {
-    local s="$1"
-    s="${s#"${s%%[![:space:]]*}"}"
-    s="${s%"${s##*[![:space:]]}"}"
-    command printf '%s' "$s"
-}
-
-# Strip one pair of matching outer quotes ('x' or "x") from an entry. The old
-# xargs trim did this as a side effect, and an env file passed through
-# `docker run --env-file` keeps quotes literally, so `'github'` must still
-# resolve. Only a matching pair at both ends is removed; inner quotes stay.
-_mcp_unquote() {
-    local s="$1"
-    if [ "${#s}" -ge 2 ]; then
-        case "$s" in
-            \'*\') s="${s:1:${#s}-2}" ;;
-            \"*\") s="${s:1:${#s}-2}" ;;
-        esac
-    fi
-    command printf '%s' "$s"
-}
-
-# Strip one pair of quotes wrapping a whole list value, then trim. An env file
-# usually quotes the full value (`CLAUDE_MCPS="github,codegraph"`), and
-# `docker run --env-file` keeps those quotes, so they must go before the comma
-# split or each half keeps a lone quote (#2010). When the same quote char also
-# appears inside, the value is per-entry quoting (`'a','b'`), not one wrapped
-# list, so it is left for the per-entry _mcp_unquote. A value with no wrapping
-# pair is returned untouched.
-_mcp_unquote_list() {
-    local s inner
-    s=$(_mcp_trim "$1")
-    inner=$(_mcp_unquote "$s")
-    if [ "$inner" != "$s" ] && [[ "$inner" != *"${s:0:1}"* ]]; then
-        _mcp_trim "$inner"
-    else
-        command printf '%s' "$1"
-    fi
-}
-
 # ============================================================================
 # MCP Helper: Inject headers into HTTP MCP server config via jq
 # ============================================================================
@@ -140,7 +116,7 @@ inject_mcp_headers() {
     # Parse pipe-delimited headers and inject via jq
     IFS='|' read -ra HEADER_PAIRS <<<"$headers_str"
     for header_pair in "${HEADER_PAIRS[@]}"; do
-        header_pair=$(_mcp_trim "$header_pair")
+        header_pair=$(_trim "$header_pair")
         [ -z "$header_pair" ] && continue
 
         # Without a colon both expansions below return the whole segment, which
@@ -154,15 +130,15 @@ inject_mcp_headers() {
         # Split on first colon only (value may contain colons)
         local header_key="${header_pair%%:*}"
         local header_value="${header_pair#*:}"
-        header_key=$(_mcp_trim "$header_key")
-        header_value=$(_mcp_trim "$header_value")
+        header_key=$(_trim "$header_key")
+        header_value=$(_trim "$header_value")
 
         [ -z "$header_key" ] && continue
 
         # Values are sent literally (#2007), so `Authorization: "Bearer x"`
         # puts the quotes on the wire. Warn but keep the value as given; it is
         # not echoed because it may be a secret.
-        if [ "$(_mcp_unquote "$header_value")" != "$header_value" ]; then
+        if [ "$(_unquote "$header_value")" != "$header_value" ]; then
             echo "    ⚠ Header $header_key for $server_name is wrapped in quotes; they are sent literally"
         fi
 
@@ -310,7 +286,7 @@ configure_mcp_from_json_object() {
 # ============================================================================
 configure_mcp_list() {
     local mcp_list
-    mcp_list=$(_mcp_unquote_list "$1")
+    mcp_list=$(_unquote_list "$1")
     local label="$2"
 
     [ -z "$mcp_list" ] && return 0
@@ -350,12 +326,19 @@ configure_mcp_list() {
     fi
 
     local required_env_vars=""
-    IFS=',' read -ra MCP_ITEMS <<<"$mcp_list"
+    local entry_no=0 entry_label
+    # A newline separates entries too, as in _split_list (#2008)
+    IFS=',' read -ra MCP_ITEMS <<<"$(_lines_to_commas "$mcp_list")"
     for mcp_entry in "${MCP_ITEMS[@]}"; do
         # Trim and drop one pair of wrapping quotes, without xargs: header
         # values after `|` must keep their inner quotes/backslashes (#1996)
-        mcp_entry=$(_mcp_trim "$(_mcp_unquote "$(_mcp_trim "$mcp_entry")")")
+        mcp_entry=$(_trim "$(_unquote "$(_trim "$mcp_entry")")")
         [ -z "$mcp_entry" ] && continue
+        entry_no=$((entry_no + 1))
+        # No number for a lone entry: claude-setup passes CLAUDE_MCPS one entry
+        # per call, where it would always read 1 (#2008)
+        entry_label=""
+        [ "${#MCP_ITEMS[@]}" -gt 1 ] && entry_label=" entry $entry_no"
 
         # Check for name=url syntax (HTTP MCP servers), with optional pipe-delimited headers
         # Format: name=url or name=url|Header1:Value1|Header2:Value2
@@ -363,13 +346,13 @@ configure_mcp_list() {
             local http_name="${mcp_entry%%=*}"
             # Validate server name: must be non-empty, alphanumeric with hyphens/underscores
             if [[ ! "$http_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-                echo "  ⚠ Skipping HTTP MCP with invalid name: '$http_name'"
+                echo "  ⚠ Skipping HTTP MCP${entry_label} with invalid name: '$(_loggable_name "$mcp_entry")'"
                 continue
             fi
             local http_rest="${mcp_entry#*=}"
             # Split on pipe: first segment is URL, remaining are headers
             local http_url
-            http_url=$(_mcp_trim "${http_rest%%|*}")
+            http_url=$(_trim "${http_rest%%|*}")
             # Normalize URL: ensure trailing slash to avoid redirect chains
             # that strip Authorization headers (HTTPS->HTTP redirect security)
             [[ "$http_url" != */ ]] && http_url="${http_url}/"
@@ -428,7 +411,10 @@ configure_mcp_list() {
             # Unknown name: passthrough as npx -y <package>
             # Validate npm package name to prevent command injection
             if [[ ! "$mcp_name" =~ ^[@a-zA-Z0-9][-a-zA-Z0-9_./@]*$ ]]; then
-                echo "  ⚠ Skipping MCP with invalid package name: '$mcp_name'"
+                # A stray header fragment lands here and may be part of a token.
+                # What fails this check does not have the shape of a name, so it
+                # prints as (hidden) (#2008)
+                echo "  ⚠ Skipping MCP${entry_label} with invalid package name: '$(_loggable_name "$mcp_name")'"
                 continue
             fi
             local short_name

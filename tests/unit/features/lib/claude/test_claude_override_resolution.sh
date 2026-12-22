@@ -13,6 +13,7 @@
 # A value mixing `none` with entries is refused and resolution continues at the
 # NEXT tier — not straight to the built-ins (#1331). So runtime `none,foo` over
 # a build-time `none` yields the empty list: the build-time opt-out still holds.
+# The exception is CLAUDE_DISABLED_PLUGINS, which keeps its other entries.
 #
 # The functions under test are EXTRACTED FROM PRODUCTION and eval'd, never
 # mirrored by hand: a mirror keeps passing after the real resolver changes
@@ -52,7 +53,9 @@ _load_production_function() {
     eval "$src"
 }
 
-_load_production_function "_trim"
+# _trim lives in its own lib since #2008; source it whole (it defines only that).
+# shellcheck source=/dev/null
+source "$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
 _load_production_function "_classify_override_value"
 _load_production_function "_resolve_override_list"
 _load_production_function "_resolve_override_list_or_file"
@@ -90,6 +93,47 @@ test_unset_returns_defaults() {
     assert_equals "d1,d2" "$OUT" "unset → built-in defaults"
     assert_equals "1" "$RC" "rc 1 when using defaults"
     assert_equals "" "$ERR" "no warning when nothing was set"
+}
+
+# Quotes kept literally by `docker run --env-file`, and multi-line values, must
+# classify as the install loops will split them (#2008, #2023).
+test_classify_quoted_and_multiline() {
+    assert_equals "none" "$(_classify_override_value '"none"')" "double-quoted none is the opt-out"
+    assert_equals "none" "$(_classify_override_value " 'none' ")" "single-quoted, padded none too"
+    assert_equals "mixed" "$(_classify_override_value '"a,none"')" "none inside a quoted list is mixed"
+    assert_equals "mixed" "$(_classify_override_value "'a','none'")" "a per-entry quoted none is mixed"
+    assert_equals "mixed" "$(_classify_override_value $'a\nnone')" "none on its own line is mixed"
+    assert_equals "unset" "$(_classify_override_value '""')" "a quoted empty value is unset"
+    assert_equals "list" "$(_classify_override_value $'"a,\nb"')" "an ordinary quoted list is a list"
+    assert_equals "list" "$(_classify_override_value 'nonesuch')" "a name starting with none is a list"
+}
+
+test_mixed_warning_hides_header_value() {
+    # With and without a `|` before the value
+    for TV in 'web=https://x.test/|X-Key:s3cret,none' 'X-Key: s3cret,none' 's3cret==,none'; do
+        _resolve
+        assert_contains "$ERR" "TV=(hidden) mixes 'none'" "the variable is named for '$TV'"
+        assert_not_contains "$ERR" "s3cret" "no part of '$TV' is printed"
+    done
+}
+
+test_mixed_warning_shows_plain_names() {
+    local val
+    for val in 'x,none' '"a@b/c.d", none' " 'x' , none "; do
+        TV="$val"
+        _resolve
+        assert_contains "$ERR" "TV=$val mixes 'none'" "[$val] is shown as written"
+    done
+}
+
+# Classifying a value and then splitting it must warn once, not twice.
+test_multiline_header_list_warns_once() {
+    TV=$'web=https://x.test/|X-Key:v\nb'
+    _resolve
+    assert_equals "$TV" "$OUT" "the list is resolved unchanged"
+    assert_equals "" "$ERR" "classifying the value does not warn"
+    ERR=$(_split_list "$OUT" 2>&1 >/dev/null)
+    assert_contains "$ERR" "must be on one line" "splitting it does"
 }
 
 test_runtime_list_overrides() {
@@ -290,6 +334,41 @@ test_file_path_falls_through_on_empty() {
     assert_equals "default" "$(command cat "$_RESOLVED_FROM_FILE")" "resolved from defaults"
 }
 
+# The deny-list is the exception to refusing a mixed value: dropping it would let
+# every plugin it names run (#2008). Sourced whole, so the kill-switch is tested
+# through _plugin_is_denied as the install loops call it.
+# Usage: _denied VAR=value... → prints denied/allowed for workflow, dev-core, x
+_denied() {
+    command env -i BASH_ENV= PATH="$PATH" "$@" bash -c '. "$1" || exit 1
+        for p in workflow dev-core x; do
+            _plugin_is_denied "$p" && printf "denied " || printf "allowed "
+        done
+        command rm -f "$_RESOLVED_FROM_FILE"' _ "$PLUGIN_LIB" 2>"$_STDERR_FILE"
+}
+
+test_deny_list_ignores_stray_none() {
+    local val out
+    for val in 'workflow,none' 'workflow, "none"' 'none,workflow' "'workflow','none'" \
+        '"workflow,none"' $'workflow\nnone'; do
+        out=$(_denied CLAUDE_DISABLED_PLUGINS="$val")
+        assert_equals "denied allowed allowed " "$out" "[$val] still denies workflow, and only it"
+        assert_contains "$(command cat "$_STDERR_FILE")" "'none' ignored, the others stay disabled" \
+            "[$val] warns about the stray none"
+    done
+    out=$(_denied CLAUDE_DISABLED_PLUGINS='workflow,none,dev-core')
+    assert_equals "denied denied allowed " "$out" "every named plugin is denied"
+    out=$(_denied CLAUDE_DISABLED_PLUGINS_DEFAULT='workflow,none')
+    assert_equals "denied allowed allowed " "$out" "the build-time default behaves the same"
+    out=$(_denied CLAUDE_DISABLED_PLUGINS='"none"' CLAUDE_DISABLED_PLUGINS_DEFAULT='workflow')
+    assert_equals "allowed allowed allowed " "$out" "none on its own still denies nothing"
+    assert_equals "" "$(command cat "$_STDERR_FILE")" "and does not warn"
+}
+
+run_test test_deny_list_ignores_stray_none "deny-list: a stray none does not drop the other entries (#2008)"
+run_test test_mixed_warning_hides_header_value "mixed: the warning does not print header values (#2008)"
+run_test test_mixed_warning_shows_plain_names "mixed: the warning shows a plain list as written"
+run_test test_multiline_header_list_warns_once "multi-line header list: only the split warns"
+run_test test_classify_quoted_and_multiline "classify: quoted and multi-line none (#2008, #2023)"
 run_test test_unset_returns_defaults "Resolve: unset returns defaults"
 run_test test_runtime_list_overrides "Resolve: runtime list overrides"
 run_test test_buildtime_list_overrides "Resolve: build-time list overrides"

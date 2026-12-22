@@ -29,6 +29,8 @@ CLAUDE_SETUP="$PROJECT_ROOT/lib/features/lib/claude/claude-setup"
 CLAUDE_PLUGIN_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-plugin-lib.sh"
 # The build-bound/extra skills install logic moved here from claude-setup (#1894).
 CLAUDE_SKILLS_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-skills-lib.sh"
+# The one shared _trim (#2008), sourced by the plugin lib the skills lib needs.
+CLAUDE_TRIM_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
 
 # Setup: create a fake templates dir and HOME, then extract the installation
 # section into a standalone script we can run without needing claude CLI.
@@ -130,13 +132,14 @@ EXTRA_AGENTS="${EXTRA_AGENTS:-}"
 # was passed; else keep the copy.
 # shellcheck source=/dev/null
 source "$CLAUDE_SKILLS_LIB"
+# _split_list, as the production loops use it (claude-trim-lib.sh, #2008).
+# shellcheck source=/dev/null
+source "$CLAUDE_TRIM_LIB"
 
 # --- Extra Skills (additive, absent-only) ---
 if [ -n "$EXTRA_SKILLS" ]; then
-    IFS=',' read -ra EXTRA_SKILL_LIST <<< "$EXTRA_SKILLS"
+    mapfile -t EXTRA_SKILL_LIST < <(_split_list "$EXTRA_SKILLS")
     for skill_name in "${EXTRA_SKILL_LIST[@]}"; do
-        skill_name=$(echo "$skill_name" | xargs)
-        [ -z "$skill_name" ] && continue
         skill_dir="$TEMPLATES_DIR/skills/$skill_name"
         target_dir="$CLAUDE_DIR/skills/$skill_name"
         if [ -d "$target_dir" ]; then
@@ -165,10 +168,8 @@ fi
 
 # --- Extra Agents (additive, absent-only) ---
 if [ -n "$EXTRA_AGENTS" ]; then
-    IFS=',' read -ra EXTRA_AGENT_LIST <<< "$EXTRA_AGENTS"
+    mapfile -t EXTRA_AGENT_LIST < <(_split_list "$EXTRA_AGENTS")
     for agent_name in "${EXTRA_AGENT_LIST[@]}"; do
-        agent_name=$(echo "$agent_name" | xargs)
-        [ -z "$agent_name" ] && continue
         agent_dir="$TEMPLATES_DIR/agents/$agent_name"
         target_dir="$CLAUDE_DIR/agents/$agent_name"
         if [ -d "$target_dir" ]; then
@@ -201,7 +202,7 @@ if [ -d "$TEMPLATES_DIR/hooks" ]; then
 fi
 INSTALLER
     chmod +x "$TEST_TEMP_DIR/installer.sh"
-    export CLAUDE_SKILLS_LIB
+    export CLAUDE_SKILLS_LIB CLAUDE_TRIM_LIB
 }
 
 # ============================================================================
@@ -429,11 +430,13 @@ test_buildbound_refresh_rewrites() {
 # plugin-library helpers: extras install, docker-development is gated on
 # INCLUDE_DOCKER, container-environment is generated, and a second run keeps
 # every existing copy (absent-only).
+# $1/$2 override CLAUDE_EXTRA_SKILLS / CLAUDE_EXTRA_AGENTS; $3 swaps in a
+# different skills lib (a mutant copy).
 _run_real_installer() {
     env -u BASH_ENV HOME="$FAKE_HOME" PATH=/usr/bin:/bin \
         TEMPLATES_DIR="$FAKE_TEMPLATES" CLAUDE_DIR="$FAKE_HOME/.claude" \
-        PLUGIN_LIB="$CLAUDE_PLUGIN_LIB" SKILLS_LIB="$CLAUDE_SKILLS_LIB" \
-        INCLUDE_DOCKER=true CLAUDE_EXTRA_SKILLS=alpha CLAUDE_EXTRA_AGENTS=reviewer \
+        PLUGIN_LIB="$CLAUDE_PLUGIN_LIB" SKILLS_LIB="${3:-$CLAUDE_SKILLS_LIB}" \
+        INCLUDE_DOCKER=true CLAUDE_EXTRA_SKILLS="${1-alpha}" CLAUDE_EXTRA_AGENTS="${2-reviewer}" \
         bash -c 'set -euo pipefail
             REFRESH_MODE=false ENABLED_FEATURES_FILE=/nonexistent
             . "$PLUGIN_LIB"; . "$SKILLS_LIB"
@@ -460,6 +463,190 @@ test_real_install_buildbound_skills() {
     assert_contains "$second" "✓ container-environment (already installed)" "second run keeps container-environment"
     assert_contains "$second" "✓ docker-development (already installed)" "second run keeps docker-development"
     assert_contains "$second" "✓ alpha (already installed)" "second run keeps the extra skill"
+}
+
+# Extra skill/agent names are trimmed, never interpreted (#2008). The old
+# `echo "$x" | xargs` trim stripped double quotes and backslashes (so the named
+# template was "not found") and aborted the whole run on an apostrophe with
+# "unmatched single quote". The names below are padded so the trim still has
+# work to do, and each must install under its exact bytes.
+_quoted_names_skills=" it's ,  say\"hi\"  , a\\b "
+_quoted_names_agents="  o'brien ,  back\\slash  "
+
+_create_quoted_templates() {
+    # _run_real_installer sets INCLUDE_DOCKER=true, which copies this template.
+    _create_skill "docker-development"
+    _create_skill "it's"
+    _create_skill 'say"hi"'
+    _create_skill 'a\b'
+    _create_agent "o'brien"
+    _create_agent 'back\slash'
+}
+
+test_real_install_quoted_names_survive_trim() {
+    _create_quoted_templates
+
+    local out
+    out=$(_run_real_installer "$_quoted_names_skills" "$_quoted_names_agents")
+    assert_contains "$out" "INSTALLER_DONE" "an apostrophe in a name does not abort the run"
+    assert_contains "$out" "✓ it's installed" "skill with an apostrophe installs"
+    assert_contains "$out" '✓ say"hi" installed' "skill with double quotes installs"
+    assert_contains "$out" '✓ a\b installed' "skill with a backslash installs"
+    assert_contains "$out" "✓ o'brien installed" "agent with an apostrophe installs"
+    assert_contains "$out" '✓ back\slash installed' "agent with a backslash installs"
+    assert_file_exists "$FAKE_HOME/.claude/skills/it's/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/say\"hi\"/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/a\\b/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/o'brien/o'brien.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/back\\slash/back\\slash.md"
+}
+
+# The assertions above discriminate: put the old xargs trim back (on a scratch
+# copy of the lib) and the same run must not install the quoted names.
+test_real_install_quoted_names_xargs_mutant_fails() {
+    _create_quoted_templates
+
+    local mutant="$TEST_TEMP_DIR/claude-skills-lib.mutant.sh"
+    command sed -e 's/^\( *\)for \(skill_name\|agent_name\) in .*; do$/&\n\1    \2=$(echo "$\2" | xargs)/' \
+        "$CLAUDE_SKILLS_LIB" >"$mutant"
+    if command cmp -s "$CLAUDE_SKILLS_LIB" "$mutant"; then
+        fail_test "xargs mutation did not apply to claude-skills-lib.sh"
+        return
+    fi
+
+    local out
+    # Without an apostrophe the run survives, so the quote/backslash damage
+    # is visible on its own; the apostrophe run then proves the abort.
+    out=$(_run_real_installer ' say"hi" , a\b ' "  back\\slash  " "$mutant")
+    # Pin that the mutant run got through both loops, so the not-contains
+    # lines below prove mangling, not an earlier abort.
+    assert_contains "$out" "INSTALLER_DONE" "xargs mutant run without an apostrophe completes"
+    assert_contains "$out" "⚠ sayhi not found in templates" "xargs mutant strips the double quotes"
+    assert_not_contains "$out" '✓ say"hi" installed' "xargs mutant mangles double quotes"
+    assert_not_contains "$out" '✓ a\b installed' "xargs mutant mangles a backslash"
+    assert_not_contains "$out" '✓ back\slash installed' "xargs mutant mangles an agent backslash"
+    out=$(_run_real_installer "$_quoted_names_skills" "" "$mutant")
+    assert_not_contains "$out" "INSTALLER_DONE" "xargs mutant aborts on an apostrophe"
+    assert_contains "$out" "unmatched single quote" "the abort is xargs rejecting the apostrophe"
+}
+
+# Wrapping quotes kept literally by `docker run --env-file` still come off, per
+# entry and around the whole list, as the xargs trim used to do for an entry.
+test_real_install_wrapped_quotes_stripped() {
+    _create_skill "docker-development"
+    _create_skill "alpha"
+    _create_skill "beta"
+    _create_agent "reviewer"
+    _create_agent "writer"
+
+    local out
+    out=$(_run_real_installer "'alpha' , \"beta\"" '"reviewer, writer"')
+    assert_contains "$out" "INSTALLER_DONE" "run completes"
+    assert_file_exists "$FAKE_HOME/.claude/skills/alpha/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/skills/beta/SKILL.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/reviewer/reviewer.md"
+    assert_file_exists "$FAKE_HOME/.claude/agents/writer/writer.md"
+    assert_not_contains "$out" "not found in templates" "no entry kept its quotes"
+}
+
+test_split_list() {
+    # shellcheck source=/dev/null
+    source "$CLAUDE_TRIM_LIB"
+    assert_equals $'a\nb' "$(_split_list ' a , ,b, ')" "trims and drops empty entries"
+    assert_equals $'a\nb' "$(_split_list "'a', \"b\"")" "strips quotes around each entry"
+    assert_equals $'a\nb' "$(_split_list '" a,b "')" "strips quotes around the whole list"
+    assert_equals $'it\'s\nsay"hi"\na\\b' "$(_split_list "it's, say\"hi\" ,a\\b")" \
+        "inner quotes, an apostrophe and a backslash survive"
+    assert_equals "" "$(_split_list '')" "an empty list yields nothing"
+    assert_equals $'a\nb\nc' "$(_split_list $'a,\n  b\nc\n')" "entries after a newline are kept"
+    assert_equals $'a\nb' "$(_split_list $'"a,\nb"\n')" "a quoted multi-line list is unwrapped"
+}
+
+# Print the production loop over array $2 in file $1, from its mapfile line to
+# its `done` — the code that ships, not a mirror of it.
+_extract_loop() {
+    command awk -v start="mapfile -t $2 " '
+        index($0, start) { on = 1 }
+        on { print }
+        on && /^ *done$/ { exit }' "$1"
+}
+
+# Run one extracted loop with its handler stubbed to print each name it gets.
+# $1 file, $2 array name, $3 list variable, $4 list value
+_run_loop() {
+    local loop
+    loop=$(_extract_loop "$1" "$2")
+    env -u BASH_ENV PATH=/usr/bin:/bin TRIM_LIB="$CLAUDE_TRIM_LIB" LOOP="$loop" \
+        "$3=$4" bash -c 'set -euo pipefail
+            . "$TRIM_LIB"
+            install_plugin() { echo "GOT[$1]"; }
+            _install_default_mcp() { echo "GOT[$1]"; }
+            mcp_registry_is_registered() { echo "GOT[$1]"; return 1; }
+            log_message() { [ -z "${SHOW_LOG:-}" ] || echo "LOG[$1]"; }
+            eval "$LOOP"
+            echo LOOP_DONE' 2>&1
+}
+
+# claude-setup runs these loops against hardcoded /etc and /opt paths and the
+# build loop only runs during an image build, so each is run extracted (#2008).
+test_list_loops_parse_entries() {
+    local build="$PROJECT_ROOT/lib/features/claude-code-setup.sh"
+    local spec file array var out
+    for spec in \
+        "$CLAUDE_SETUP CORE_PLUGINS PLUGIN_LIST" \
+        "$CLAUDE_SETUP EXTRA_PLUGINS EXTRA_PLUGINS_TO_INSTALL" \
+        "$CLAUDE_SETUP DEFAULT_MCP_ITEMS MCP_LIST" \
+        "$build EXTRA_MCP_LIST EXTRA_MCPS_TO_INSTALL"; do
+        read -r file array var <<<"$spec"
+        out=$(_run_loop "$file" "$array" "$var" " 'one' , \"two\",, o'x ")
+        assert_equals $'GOT[one]\nGOT[two]\nGOT[o\'x]\nLOOP_DONE' "$out" \
+            "$array: padded, quoted and apostrophe entries"
+        out=$(_run_loop "$file" "$array" "$var" '"one, two"')
+        assert_equals $'GOT[one]\nGOT[two]\nLOOP_DONE' "$out" "$array: whole list quoted"
+    done
+}
+
+# An HTTP entry can carry a token; the build log gets its name only.
+test_build_loop_log_hides_headers() {
+    local out
+    out=$(SHOW_LOG=1 _run_loop "$PROJECT_ROOT/lib/features/claude-code-setup.sh" EXTRA_MCP_LIST \
+        EXTRA_MCPS_TO_INSTALL 'web=https://x.test/|Authorization: Bearer s3cret,X-Key:s3cret,Bearer s3cret,|X-Key:s3cret,s3cret==,ab+s3cret,s3cret",-s3cret,_s3cret,s3cret|X-Other: v,s3cret==https://y.test' | command grep '^LOG')
+    assert_contains "$out" "Unknown MCP server 'web'" "the entry is logged by name"
+    assert_not_contains "$out" "s3cret" "no header value or stray fragment is"
+}
+
+# The build loop needs the lib sourced before it; the extracted loop above has
+# it supplied by the test, so pin the source line separately.
+test_build_loop_sources_trim_lib() {
+    local before
+    before=$(command sed '/mapfile -t EXTRA_MCP_LIST /,$d' "$PROJECT_ROOT/lib/features/claude-code-setup.sh")
+    assert_contains "$before" "        source /tmp/build-scripts/features/lib/claude/claude-trim-lib.sh" \
+        "claude-code-setup.sh sources claude-trim-lib.sh before the extra-MCP loop"
+}
+
+# No `xargs` trim may come back into any claude script, and no lib may grow its
+# own private trim again: the one _trim lives in claude-trim-lib.sh (#2008).
+test_single_trim_implementation() {
+    local lib_dir="$PROJECT_ROOT/lib/features/lib/claude"
+    local hits
+    # Code only: a `#` before the pipe means it is prose about the old idiom.
+    hits=$(command grep -nE '^[^#]*\|[[:space:]]*(command[[:space:]]+|[^[:space:]]*/)?xargs' "$lib_dir"/* \
+        "$PROJECT_ROOT/lib/features/claude-code-setup.sh" || true)
+    assert_equals "" "$hits" "no claude script trims through xargs"
+    local defs
+    defs=$(command grep -lE '^_[a-z_]*trim[[:space:]]*\(\)' "$lib_dir"/* || true)
+    assert_equals "$lib_dir/claude-trim-lib.sh" "$defs" \
+        "only claude-trim-lib.sh defines a trim function"
+}
+
+# The libs fail loud without claude-trim-lib.sh beside them, so the image must
+# install it next to them; no unit test that sources the source tree would
+# notice a dropped install line (#2008).
+test_installer_ships_trim_lib() {
+    local setup="$PROJECT_ROOT/lib/features/claude-code-setup.sh" lines
+    lines=$(command grep -A1 -E '^install -m 644 .*/claude-trim-lib\.sh \\$' "$setup" || true)
+    assert_contains "$lines" "/usr/local/lib/claude/claude-trim-lib.sh" \
+        "claude-code-setup.sh installs claude-trim-lib.sh into /usr/local/lib/claude"
 }
 
 # ============================================================================
@@ -530,6 +717,15 @@ run_test test_already_installed_agents_skipped "install: already-installed agent
 run_test test_buildbound_docker_installs_then_skips "build-bound: docker-development installs then skips"
 run_test test_buildbound_refresh_rewrites "build-bound: --refresh rewrites docker-development"
 run_test test_real_install_buildbound_skills "build-bound: real install_buildbound_skills installs then keeps"
+run_test test_real_install_quoted_names_survive_trim "extras: quoted/backslashed names install verbatim (#2008)"
+run_test test_real_install_quoted_names_xargs_mutant_fails "extras: an xargs trim mutant fails the quoted-name run"
+run_test test_real_install_wrapped_quotes_stripped "extras: env-file wrapping quotes come off (#2008)"
+run_test test_split_list "trim: _split_list entry parsing"
+run_test test_list_loops_parse_entries "loops: plugin/MCP loops parse padded and quoted lists (#2008)"
+run_test test_build_loop_log_hides_headers "loops: build log omits MCP header values (#2008)"
+run_test test_build_loop_sources_trim_lib "loops: build loop sources the trim lib first"
+run_test test_single_trim_implementation "trim: one shared _trim, no xargs trims in any claude script"
+run_test test_installer_ships_trim_lib "trim: claude-code-setup.sh installs claude-trim-lib.sh"
 
 # Functional — hooks
 run_test test_hooks_install_executable "install: hooks install with executable bit restored"

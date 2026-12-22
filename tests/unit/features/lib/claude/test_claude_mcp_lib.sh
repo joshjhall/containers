@@ -71,15 +71,21 @@ _cfg() {
     command jq -r "$@" "$TEST_TEMP_DIR/home/.claude.json"
 }
 
-# Point _in_lib at a sed mutant of a mktemp copy of the lib and wipe the
-# previous run's calls/config. Returns 1 (after failing the test) when sed
-# errors, the expression changes nothing, or the mutant no longer parses, so a
-# stale or malformed mutation can't pass vacuously (a lib that fails to source
-# would satisfy every assert_not_equals below for the wrong reason).
+# Point _in_lib at a sed mutant of a scratch copy of the lib and wipe the
+# previous run's calls/config. $2 = trim mutates claude-trim-lib.sh, which the
+# lib sources from its own directory (#2008), instead of the lib itself.
+# Returns 1 (after failing the test) when sed errors, the expression changes
+# nothing, or the mutant no longer parses, so a stale or malformed mutation
+# can't pass vacuously (a lib that fails to source would satisfy every
+# assert_not_equals below for the wrong reason).
 _use_mutant() {
-    local m
-    m=$(command mktemp "$TEST_TEMP_DIR/mutant.XXXXXX")
-    if ! command sed -e "$1" "$MCP_LIB" >"$m" || command cmp -s "$MCP_LIB" "$m"; then
+    local trim_src="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh"
+    local lib="$TEST_TEMP_DIR/mutant-lib.sh" trim="$TEST_TEMP_DIR/claude-trim-lib.sh"
+    local src="$MCP_LIB" m="$lib"
+    [ "${2:-}" = "trim" ] && src="$trim_src" m="$trim"
+    command cp "$MCP_LIB" "$lib"
+    command cp "$trim_src" "$trim"
+    if ! command sed -e "$1" "$src" >"$m" || command cmp -s "$src" "$m"; then
         assert_equals "" "mutation did not apply: $1" "mutation applies"
         return 1
     fi
@@ -87,7 +93,7 @@ _use_mutant() {
         assert_equals "" "mutant does not parse: $1" "mutant is valid bash"
         return 1
     fi
-    LIB_UNDER_TEST="$m"
+    LIB_UNDER_TEST="$lib"
     : >"$TEST_TEMP_DIR/claude.calls"
     command rm -f "$TEST_TEMP_DIR/home/.claude.json"
 }
@@ -205,7 +211,7 @@ test_inject_headers_preserves_quotes_and_backslashes() {
     assert_equals "" "$out" "No warnings or xargs errors"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/header_value=\$(_mcp_trim "\$header_value")/header_value=$(echo "$header_value" | xargs)/' || return
+    _use_mutant 's/header_value=\$(_trim "\$header_value")/header_value=$(echo "$header_value" | xargs)/' || return
     _in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' >/dev/null 2>&1
     assert_not_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (xargs trim) is caught"
     assert_equals "say hi" "$(_cfg -r '.mcpServers.srv.headers["X-Q"]')" "Mutant ran and mangled the quoted value"
@@ -232,7 +238,7 @@ test_inject_headers_trims_key_before_colon() {
     assert_equals '{"X-K":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Key trimmed before the colon"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/header_key=\$(_mcp_trim "\$header_key")/:/' || return
+    _use_mutant 's/header_key=\$(_trim "\$header_key")/:/' || return
     _in_lib HDRS=$'X-K \t: v' -- 'inject_mcp_headers srv "$HDRS"' >/dev/null
     assert_equals '{"X-K \t":"v"}' "$(_cfg -c '.mcpServers.srv.headers')" "Mutant (no key trim) is caught"
 }
@@ -255,7 +261,7 @@ test_inject_headers_warns_on_quote_wrapped_value() {
     assert_not_contains "$out" "tok3n" "Warning does not echo a single-quoted value"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/if \[ "\$(_mcp_unquote "\$header_value")" != "\$header_value" \]; then/if false; then/' || return
+    _use_mutant 's/if \[ "\$(_unquote "\$header_value")" != "\$header_value" \]; then/if false; then/' || return
     out=$(_in_lib HDRS="$hdrs" -- 'inject_mcp_headers srv "$HDRS"' 2>&1)
     assert_equals "$want" "$(_cfg -c '.mcpServers.srv.headers')" "Mutant ran and wrote the headers"
     assert_equals "" "$out" "Mutant (warning removed) is caught"
@@ -518,7 +524,7 @@ test_list_http_headers_keep_quotes() {
 
     # The mutant entry has no apostrophe, so xargs succeeds and the add happens.
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
+    _use_mutant 's/mcp_entry=\$(_trim .*$/mcp_entry=$(echo "$mcp_entry" | xargs)/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false ENTRY='api=https://h.example/mcp|X-Q: say "hi"' -- \
         'configure_mcp_list "$ENTRY" T' >/dev/null 2>&1
     _assert_mutant_added api
@@ -555,12 +561,12 @@ test_list_trims_entry_whitespace() {
     assert_equals "$want" "$(_adds)" "Entries trimmed of surrounding spaces and tabs"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_entry=\$(_mcp_trim .*$/:/' || return
+    _use_mutant 's/mcp_entry=\$(_trim .*$/:/' || return
     local out
     out=$(_in_lib CLAUDE_MCP_AUTO_AUTH=false MCPS=$'  a=https://a.example/ ,\tb=https://b.example/\t' -- \
         'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no entry trim): untrimmed names are never added"
-    assert_contains "$out" "Skipping HTTP MCP with invalid name: '  a'" "Mutant ran and rejected the untrimmed name"
+    assert_contains "$out" "Skipping HTTP MCP entry 1 with invalid name: '(hidden)'" "Mutant ran and rejected the untrimmed name"
 }
 
 # One pair of quotes wrapping a whole entry is dropped (env files passed through
@@ -576,17 +582,21 @@ test_list_unquotes_wrapped_entry() {
     # (Lone quote first: the value must not read as one wrapped list, #2010.)
     out=$(_in_lib MCPS="', 'codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mismatched pair and lone quote are not unquoted"
-    assert_contains "$out" "invalid package name: ''codegraph\"'" "Mismatched pair reaches the name check intact"
-    assert_contains "$out" "invalid package name: '''" "Lone quote reaches the name check intact"
+    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Lone quote is rejected by the name check"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mismatched pair is rejected by the name check"
+    # The log hides both, so pin that they are kept as typed at the source.
+    # shellcheck disable=SC2016
+    out=$(_in_lib A="'" B="'codegraph\"" -- 'echo "[$(_unquote "$A")][$(_unquote "$B")]"')
+    assert_equals "[']['codegraph\"]" "$out" "Lone quote and mismatched pair are kept as typed"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/"\$(_mcp_unquote "\$(_mcp_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
+    _use_mutant 's/"\$(_unquote "\$(_trim "\$mcp_entry")")"/"$mcp_entry"/' || return
     out=$(_in_lib MCPS="'codegraph', \"codegraph\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): quoted names rejected"
-    assert_contains "$out" "invalid package name: ''codegraph''" "Mutant ran and rejected the quoted name"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and rejected the quoted name"
 
     # A pattern that strips on the opening quote alone unquotes a mismatched pair.
-    _use_mutant "s/\\\\') s=/) s=/" || return
+    _use_mutant "s/\\\\') s=/) s=/" trim || return
     _in_lib MCPS="'codegraph\"" -- 'configure_mcp_list "$MCPS" T' >/dev/null
     assert_equals "$CODEGRAPH_ADD" "$(_adds)" "Mutant (pair not required to match) is caught"
 }
@@ -628,36 +638,36 @@ test_list_unquotes_whole_list() {
     : >"$TEST_TEMP_DIR/claude.calls"
     out=$(_in_lib MCPS="'codegraph" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Lone leading quote is not unquoted"
-    assert_contains "$out" "invalid package name: ''codegraph'" "Lone leading quote reaches the name check intact"
+    assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "Lone leading quote is rejected by the name check"
 
     # Mismatched outer quotes are not a wrapping pair: the value is split as typed.
     : >"$TEST_TEMP_DIR/claude.calls"
     out=$(_in_lib MCPS="\"codegraph,codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mismatched outer quotes are not stripped"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mismatched outer quotes reach the name check intact"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Both halves of a mismatched outer pair are rejected"
 
     # shellcheck disable=SC2016  # sed expression, not a shell expansion
-    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS='"codegraph,codegraph"' -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (whole-list quotes kept): no entry resolves"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and rejected the half-quoted entry"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and rejected the half-quoted entries"
     out=$(_in_lib MCPS='""' -- 'configure_mcp_list "$MCPS" T')
     assert_contains "$out" "Configuring T..." "Mutant (quotes kept): empty wrapped list is no longer a no-op"
 
     # Without the inner-quote guard, `'a','b'` loses its outer pair and both
     # halves are left with a lone quote.
     # shellcheck disable=SC2016
-    _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' || return
+    _use_mutant 's/ && \[\[ "\$inner" != \*"\${s:0:1}"\* \]\]//' trim || return
     out=$(_in_lib MCPS="'codegraph','codegraph'" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (no inner-quote guard): per-entry quoting breaks"
-    assert_contains "$out" "invalid package name: 'codegraph''" "Mutant ran and stripped the per-entry pair"
+    assert_contains "$out" "entry 2 with invalid package name: '(hidden)'" "Mutant ran and stripped the per-entry pair"
 
     # A guard that refuses on ANY inner quote breaks the other-kind case.
     # shellcheck disable=SC2016
-    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' || return
+    _use_mutant 's/\*"\${s:0:1}"\*/*[\\"\\'"'"']*/' trim || return
     out=$(_in_lib MCPS="\"codegraph,'codegraph'\"" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (guard matches either quote kind) is caught"
-    assert_contains "$out" "invalid package name: '\"codegraph'" "Mutant ran and left the outer pair"
+    assert_contains "$out" "entry 1 with invalid package name: '(hidden)'" "Mutant ran and left the outer pair"
 }
 
 # A JSON array quoted as a whole (`'[...]'`) starts with a quote, not `[`, so
@@ -671,10 +681,10 @@ test_list_single_quoted_json_array() {
 
     local out
     # shellcheck disable=SC2016
-    _use_mutant 's/mcp_list=\$(_mcp_unquote_list "\$1")/mcp_list="$1"/' || return
+    _use_mutant 's/mcp_list=\$(_unquote_list "\$1")/mcp_list="$1"/' || return
     out=$(_in_lib MCPS="$json" -- 'configure_mcp_list "$MCPS" T')
     assert_equals "" "$(_adds)" "Mutant (quotes kept): JSON not detected, nothing added"
-    assert_contains "$out" "invalid package name: ''[{\"name\":\"s\"'" "Mutant ran and comma-split the JSON as CSV"
+    assert_contains "$out" "invalid package name: '(hidden)'" "Mutant ran and comma-split the JSON as CSV"
 }
 
 # `url | Hdr: v` — the URL segment is trimmed before the trailing-slash
@@ -685,7 +695,7 @@ test_list_http_url_trimmed_before_pipe() {
     assert_equals "v1" "$(_cfg '.mcpServers.api.headers["X-Key"]')" "Header after a spaced pipe injected"
 
     # shellcheck disable=SC2016
-    _use_mutant 's/http_url=\$(_mcp_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
+    _use_mutant 's/http_url=\$(_trim "\${http_rest%%|\*}")/http_url="${http_rest%%|*}"/' || return
     _in_lib CLAUDE_MCP_AUTO_AUTH=false -- 'configure_mcp_list "api=https://h.example/mcp | X-Key: v1" T' >/dev/null
     assert_equals "mcp add -s user -t http api https://h.example/mcp /" "$(_adds)" "Mutant (URL untrimmed) is caught"
 }
@@ -1029,6 +1039,107 @@ test_install_default_codegraph_gated_on_binary() {
     assert_not_equals "" "$(_adds)" "Mutant (no binary gate) is caught"
 }
 
+# A list from a YAML block scalar spans lines; every entry must be configured,
+# as the build loop installs all of them (#2008).
+test_configure_list_multiline() {
+    local list=$'codegraph\n  web=https://x.test/mcp\n'
+    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_contains "$(_adds)" "codegraph" "the first line's entry is added"
+    assert_contains "$(_adds)" "https://x.test/mcp" "the second line's entry is added"
+
+    # shellcheck disable=SC2016  # sed expression, not a shell expansion
+    _use_mutant 's/<<<"\$(_lines_to_commas "\$mcp_list")"/<<<"$mcp_list"/' || return
+    _in_lib MCPS="$list" -- 'configure_mcp_list "$MCPS" T' >/dev/null
+    assert_contains "$(_adds)" "codegraph" "Mutant (plain read) still adds the first line"
+    assert_not_contains "$(_adds)" "https://x.test/mcp" "Mutant (plain read) drops the second line"
+}
+
+# With headers in the list a line break is ambiguous (wrapped value or new
+# entry?), so only the first line counts: a later line must not leak its value
+# into another server's headers, an npx package or the log (#2008).
+test_configure_list_multiline_headers() {
+    local rest out
+    for rest in $'b=https://b.test/|X-Key: s3cret' 's3cret' '|X-Key: s3cret' 'c,d s3cret'; do
+        out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n'"$rest" -- 'configure_mcp_list "$MCPS" T' 2>&1)
+        assert_equals '{"X-Key":"mine"}' "$(_cfg -c '.mcpServers.a.headers')" "server a gets only its own header"
+        assert_not_contains "$(_config)$(_adds)$out" "s3cret" "the later line's value goes nowhere"
+        assert_contains "$out" "must be on one line" "the operator is told"
+        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+        : >"$TEST_TEMP_DIR/claude.calls"
+    done
+
+    # Headers only on a later line: still a header list, still one line
+    out=$(_in_lib MCPS=$'codegraph\nb=https://b.test/|X-Key: s3cret' -- 'configure_mcp_list "$MCPS" T' 2>&1)
+    assert_equals "$CODEGRAPH_ADD" "$(_adds)" "only the first line's entry is added"
+    assert_contains "$out" "must be on one line" "the operator is told here too"
+    assert_not_contains "$(_config)$out" "s3cret" "the later line's header goes nowhere"
+
+    out=$(_in_lib MCPS=$'a=https://a.test/|X-Key: mine\n' -- 'configure_mcp_list "$MCPS" T' 2>&1)
+    assert_not_contains "$out" "must be on one line" "a trailing newline alone does not warn"
+}
+
+# A stray header fragment must not put its value in the setup log (#2008).
+test_configure_list_stray_header_redacted() {
+    local out frag n=0 rejected
+    # One fragment at a time: each must be rejected, by number, and unprinted.
+    for frag in 'X-Key: s3cret' '|X-Key:s3cret' 'Bearer s3cret' 's3cret tail' 's3cret|X-Other: v' \
+        's3cret:tail' 's3cret==' 'ab+s3cret' 's3cret"' '-s3cret' '_s3cret' '.s3cret' \
+        'X-Url: s3cret=https://y.test' 'Token s3cret=https://y.test' 's3cret+ab=https://y.test' \
+        's3cret|X-Url: v=https://y.test' '-s3cret=https://y.test'; do
+        n=$((n + 1))
+        # shellcheck disable=SC2016
+        out=$(_in_lib MCPS="codegraph,$frag" -- 'configure_mcp_list "$MCPS" T')
+        rejected=$(command printf '%s\n' "$out" | command grep -c "entry 2 with invalid .*name: '(hidden)'" || true)
+        assert_equals "1" "$rejected" "[$frag] is rejected by its position"
+        assert_not_contains "$out" "s3cret" "[$frag] is never printed"
+    done
+    assert_equals "17" "$n" "every fragment ran"
+
+    # A rejected entry that does read as a name is still named.
+    # shellcheck disable=SC2016
+    out=$(_in_lib MCPS='my.server=https://y.test' -- 'configure_mcp_list "$MCPS" T')
+    assert_contains "$out" "Skipping HTTP MCP with invalid name: 'my.server'" "a name-shaped server name is shown"
+}
+
+# claude-setup hands CLAUDE_MCPS to _install_default_mcp one entry at a time, so
+# a number counted per call would report every entry as the first.
+test_default_path_rejection_is_not_numbered() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(_in_lib MCPS='pkg-a,pkg-b,bad$x' -- '
+        mapfile -t items < <(_split_list "$MCPS")
+        for item in "${items[@]}"; do _install_default_mcp "$item"; done')
+    assert_contains "$out" "Passthrough: pkg-b" "The entries before the bad one are installed"
+    assert_contains "$out" "Skipping MCP with invalid package name: '(hidden)'" "The bad entry is reported"
+    assert_not_contains "$out" "entry 1" "It is not reported as entry 1"
+}
+
+# The shared _trim lives in claude-trim-lib.sh beside each lib (#2008). Both
+# libs that source it must fail loudly when it is missing — a silent miss would
+# leave _trim undefined and every entry would fail at call time instead — and
+# must honour the CLAUDE_TRIM_LIB override.
+test_trim_lib_missing_fails_loud() {
+    local lib rc out copy
+    for lib in claude-mcp-lib.sh claude-plugin-lib.sh; do
+        copy="$TEST_TEMP_DIR/lonely-$lib"
+        command cp "$PROJECT_ROOT/lib/features/lib/claude/$lib" "$copy"
+        rc=0
+        out=$(command env -i BASH_ENV= PATH=/usr/bin:/bin \
+            bash -c '. "$1" && declare -F _trim' _ "$copy" 2>&1) || rc=$?
+        assert_equals "1" "$rc" "$lib without claude-trim-lib.sh: sourcing returns 1"
+        assert_contains "$out" "required library not found: $TEST_TEMP_DIR/claude-trim-lib.sh" \
+            "$lib names the missing sibling path"
+        assert_contains "$out" "CLAUDE_TRIM_LIB" "$lib names the override variable"
+
+        rc=0
+        out=$(command env -i BASH_ENV= PATH=/usr/bin:/bin \
+            CLAUDE_TRIM_LIB="$PROJECT_ROOT/lib/features/lib/claude/claude-trim-lib.sh" \
+            bash -c '. "$1" && _trim "  a'"'"'b\\c  "' _ "$copy" 2>&1) || rc=$?
+        assert_equals "0" "$rc" "$lib with CLAUDE_TRIM_LIB set: sources cleanly"
+        assert_equals "a'b\\c" "$out" "$lib's _trim comes from the override and keeps quotes/backslashes"
+    done
+}
+
 run_test test_auth_header_writes_reference_not_token "Auth header writes the env-var reference, never the token"
 run_test test_auth_header_keeps_existing "Auth header leaves an explicit Authorization alone"
 run_test test_inject_headers_parses_pipe_list "Header injection parses pipe-delimited pairs"
@@ -1078,5 +1189,10 @@ run_test test_install_default_reports_success "_install_default_mcp: reports add
 run_test test_install_default_reports_failure "_install_default_mcp: reports add failure without aborting"
 run_test test_install_default_figma_no_auto_auth "_install_default_mcp: figma-desktop never auto-auths"
 run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: codegraph gated on its binary"
+run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
+run_test test_configure_list_multiline_headers "configure_mcp_list: header lists use the first line only (#2008)"
+run_test test_configure_list_stray_header_redacted "configure_mcp_list: stray header values stay out of the log (#2008)"
+run_test test_default_path_rejection_is_not_numbered "default MCP path: a rejected entry gets no misleading number (#2008)"
+run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 
 generate_report

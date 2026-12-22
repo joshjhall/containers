@@ -205,6 +205,10 @@ Run that `claude plugin disable` once — the deny-list is what makes it survive
 every restart after. The plugin stays on disk, so reverting is just unsetting the
 variable.
 
+Unlike the other plugin lists, a stray `none` does not discard the value:
+`workflow,none` logs a warning and still denies `workflow`. `none` on its own
+denies nothing.
+
 Like the other plugin lists, a `CLAUDE_DISABLED_PLUGINS_FILE` pointing at a JSON
 array is supported and takes precedence over the env var.
 

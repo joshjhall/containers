@@ -35,13 +35,36 @@
 # ---------------------
 #   - Requires bash (arrays, ${!var} indirection, <<< herestrings).
 #   - Requires `claude` on PATH for anything that shells out. The pure parsers
-#     (_trim, _match_plugin_in_list, _plugin_status_in_list, _is_in_list,
+#     (_match_plugin_in_list, _plugin_status_in_list, _is_in_list,
 #     _file_json_to_csv, _librarian_parse_component_count) are dependency-free
 #     and unit-testable in isolation — which is how they are tested.
+#   - Requires claude-trim-lib.sh beside this file (or at CLAUDE_TRIM_LIB); it
+#     supplies _trim (#2008). Sourcing returns 1 with an error if it is absent.
 #   - Requires `jq` for the _FILE-variant overrides only.
 #   - Does NOT set -euo pipefail: the sourcing script owns its shell options.
 #     Every function returns a status rather than exiting, so a caller running
 #     under `set -e` must absorb the failures it wants to survive.
+
+# ============================================================================
+# Shared Trim (#2008)
+# ============================================================================
+# _trim lives in claude-trim-lib.sh beside this file, shared with
+# claude-mcp-lib.sh so the two cannot drift. CLAUDE_TRIM_LIB overrides the path
+# (a test running a scratch copy of this lib points it back at the real one).
+case "${BASH_SOURCE[0]}" in
+    */*) _claude_trim_lib="${BASH_SOURCE[0]%/*}/claude-trim-lib.sh" ;;
+    *) _claude_trim_lib="./claude-trim-lib.sh" ;;
+esac
+_claude_trim_lib="${CLAUDE_TRIM_LIB:-$_claude_trim_lib}"
+if [ ! -r "$_claude_trim_lib" ]; then
+    echo "ERROR: required library not found: $_claude_trim_lib" >&2
+    echo "       Reinstall the claude-code-setup feature, or set CLAUDE_TRIM_LIB." >&2
+    unset _claude_trim_lib
+    return 1
+fi
+# shellcheck source=claude-trim-lib.sh
+source "$_claude_trim_lib"
+unset _claude_trim_lib
 
 # ============================================================================
 # Component Override Helpers
@@ -50,27 +73,27 @@
 # Classify one override tier's value (#1316). Prints exactly one word:
 #   unset — empty or whitespace-only: fall through to the next tier
 #   none  — the explicit opt-out: resolve to an empty list
-#   mixed — `none` alongside other entries: refuse, fall through (never partial)
+#   mixed — `none` alongside other entries: refuse, fall through (never partial),
+#           except for the deny-list, which keeps its other entries
 #   list  — an ordinary list: use it verbatim
+# Parsed with _split_list, so an entry here is exactly an entry the install loops
+# see: a quoted `none` is the opt-out (#2023) and a `none` on its own line of a
+# multi-line list is refused as mixed. A quoted empty value is unset, like "".
 # Usage: kind=$(_classify_override_value "$value")
 _classify_override_value() {
     local value item has_none=0 has_other=0
-    value=$(_trim "$1")
+    local -a items
+    value=$(_trim "$(_unquote_list "$1")")
     [ -z "$value" ] && {
         command printf 'unset'
         return 0
     }
-    [ "$value" = "none" ] && {
-        command printf 'none'
-        return 0
-    }
 
-    local IFS=','
-    for item in $value; do
-        item=$(_trim "$item")
+    mapfile -t items < <(_split_list "$1" 2>/dev/null)
+    for item in "${items[@]}"; do
         if [ "$item" = "none" ]; then
             has_none=1
-        elif [ -n "$item" ]; then
+        else
             has_other=1
         fi
     done
@@ -91,6 +114,9 @@ _classify_override_value() {
 # no defaults; it means the same at build time and runtime (#1316). An empty
 # value is treated as unset at every tier — build time cannot tell "not passed"
 # from "passed empty", so runtime must not give "" a different meaning.
+# A tier mixing `none` with entries is refused, except in CLAUDE_DISABLED_PLUGINS:
+# refusing a deny-list would let every plugin in it run, so there the `none` is
+# ignored and the list is used (#2008).
 # Warnings go to stderr: callers capture stdout with $().
 # Usage: _resolve_override_list "CLAUDE_PLUGINS" "default1,default2"
 # Output: the resolved list string (empty for `none`)
@@ -104,7 +130,7 @@ _resolve_override_list() {
     local default_val="${!default_var:-}"
     [ "$default_val" = "__UNSET__" ] && default_val=""
 
-    local tier_var tier_val kind
+    local tier_var tier_val kind shown
     for tier_var in "$var_name" "$default_var"; do
         if [ "$tier_var" = "$var_name" ]; then
             tier_val="$runtime_val"
@@ -122,7 +148,19 @@ _resolve_override_list() {
                 return 0
                 ;;
             mixed)
-                echo "  ⚠ ${tier_var}=${tier_val} mixes 'none' with other entries — ignored" >&2
+                # Show a plain list of names only: an MCP value with a URL or a
+                # header (`=`, `|`, `:`, ...) can hold a token
+                shown="$tier_val"
+                case "$shown" in
+                    *[!a-zA-Z0-9_./@\'\",[:space:]-]*) shown="(hidden)" ;;
+                esac
+                if [ "$var_name" = "CLAUDE_DISABLED_PLUGINS" ]; then
+                    echo "  ⚠ ${tier_var}=${shown} mixes 'none' with other entries — 'none' ignored, the others stay disabled" >&2
+                    # The `none` left in it is inert: no plugin has that name
+                    echo "$tier_val"
+                    return 0
+                fi
+                echo "  ⚠ ${tier_var}=${shown} mixes 'none' with other entries — ignored" >&2
                 ;;
             unset)
                 # Only a set-but-empty RUNTIME value warns: it is the spelling
@@ -139,24 +177,10 @@ _resolve_override_list() {
     return 1
 }
 
-# Trim leading and trailing whitespace from a value.
-#
-# Parameter expansion only, for two reasons. It forks no process — this runs
-# once per list entry on every boot — and, unlike the `echo "$x" | xargs` idiom
-# it replaces (#943), it does not INTERPRET the value: `xargs` processes quotes
-# and backslashes, so a plugin name containing either came back mangled rather
-# than merely trimmed. Everything between the first and last non-space
-# character is preserved byte-for-byte.
-#
-# Usage: name=$(_trim "$name")
-_trim() {
-    local s="$1"
-    s="${s#"${s%%[![:space:]]*}"}"
-    s="${s%"${s##*[![:space:]]}"}"
-    command printf '%s' "$s"
-}
-
 # Check if a name is in a comma-separated list (exact match).
+# Parsed with _split_list like every install loop: this is the deny-list's
+# matcher, and a quoted CLAUDE_DISABLED_PLUGINS (docker run --env-file keeps
+# quotes) must still match, or the kill-switch silently fails open (#2008).
 # Usage: _is_in_list "name" "a,b,name,c" → returns 0
 _is_in_list() {
     local needle="$1"
@@ -165,10 +189,10 @@ _is_in_list() {
     [ -z "$haystack" ] && return 1
     [ -z "$needle" ] && return 1
 
-    local IFS=','
+    local -a items
     local item
-    for item in $haystack; do
-        item=$(_trim "$item")
+    mapfile -t items < <(_split_list "$haystack")
+    for item in "${items[@]}"; do
         [ "$item" = "$needle" ] && return 0
     done
     return 1
@@ -653,10 +677,8 @@ librarian_install_plugins() {
         return 0
     fi
 
-    IFS=',' read -ra plugin_list <<<"$plugins"
+    mapfile -t plugin_list < <(_split_list "$plugins")
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(_trim "$plugin")
-        [ -z "$plugin" ] && continue
         # Deny-list (#789). Checked here too because this loop has its own
         # inline install path and never calls install_plugin — without it
         # the kill-switch would be inert for the librarian plugins, which
@@ -800,10 +822,8 @@ librarian_verify_plugins() {
     plugins=$(librarian_resolve_plugins 2>/dev/null)
     [ -z "$plugins" ] && return 0
 
-    IFS=',' read -ra plugin_list <<<"$plugins"
+    mapfile -t plugin_list < <(_split_list "$plugins")
     for plugin in "${plugin_list[@]}"; do
-        plugin=$(_trim "$plugin")
-        [ -z "$plugin" ] && continue
         # A denied plugin is absent on purpose — verifying it would report a
         # failure for the operator's own kill-switch.
         _plugin_is_denied "$plugin" && continue

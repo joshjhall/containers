@@ -381,14 +381,14 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
     if [ -n "$EXTRA_MCPS_TO_INSTALL" ]; then
         log_message "Installing extra MCP server packages..."
         source /tmp/build-scripts/features/lib/claude/mcp-registry.sh
+        # _split_list: the same list parsing claude-setup does at runtime (#2008)
+        source /tmp/build-scripts/features/lib/claude/claude-trim-lib.sh
 
-        IFS=',' read -ra EXTRA_MCP_LIST <<<"$EXTRA_MCPS_TO_INSTALL"
+        mapfile -t EXTRA_MCP_LIST < <(_split_list "$EXTRA_MCPS_TO_INSTALL")
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
-            mcp_name=$(echo "$mcp_name" | xargs) # Trim whitespace
-            [ -z "$mcp_name" ] && continue
-
             if ! mcp_registry_is_registered "$mcp_name"; then
-                log_message "Unknown MCP server '$mcp_name' - will be resolved at runtime via npx"
+                # Name only: an HTTP entry (name=url|Header:Value) can hold a token
+                log_message "Unknown MCP server '$(_loggable_name "$mcp_name")' - will be resolved at runtime via npx"
                 continue
             fi
 
@@ -504,6 +504,10 @@ log_message "Installing shared plugin library..."
 install -d -m 755 /usr/local/lib/claude
 install -m 644 /tmp/build-scripts/features/lib/claude/claude-plugin-lib.sh \
     /usr/local/lib/claude/claude-plugin-lib.sh
+# The one shared trim/list parser (#2008). The plugin and MCP libs each source it from
+# their own directory, so it must sit beside them.
+install -m 644 /tmp/build-scripts/features/lib/claude/claude-trim-lib.sh \
+    /usr/local/lib/claude/claude-trim-lib.sh
 # claude-setup's MCP and build-bound-skills sections, split out in #1894. Sourced
 # only by claude-setup; installed beside the plugin library it already loads.
 install -m 644 /tmp/build-scripts/features/lib/claude/claude-mcp-lib.sh \
@@ -622,7 +626,7 @@ fi
 log_feature_summary \
     --feature "Claude Code Setup" \
     --tools "claude,claude-setup,claude-plugins-repair,claude-auth-watcher,bash-language-server" \
-    --paths "/usr/local/bin/claude,/usr/local/bin/claude-setup,/usr/local/bin/claude-plugins-repair,/usr/local/lib/claude/claude-plugin-lib.sh,/usr/local/lib/claude/claude-mcp-lib.sh,/usr/local/lib/claude/claude-skills-lib.sh,/usr/local/bin/claude-auth-watcher,/opt/librarian,/etc/container/first-startup/30-claude-code-setup.sh,/etc/container/startup/35-claude-auth-watcher.sh,/etc/container/lock/claude-setup.lock,~/.claude/settings.json" \
+    --paths "/usr/local/bin/claude,/usr/local/bin/claude-setup,/usr/local/bin/claude-plugins-repair,/usr/local/lib/claude/claude-plugin-lib.sh,/usr/local/lib/claude/claude-trim-lib.sh,/usr/local/lib/claude/claude-mcp-lib.sh,/usr/local/lib/claude/claude-skills-lib.sh,/usr/local/bin/claude-auth-watcher,/opt/librarian,/etc/container/first-startup/30-claude-code-setup.sh,/etc/container/startup/35-claude-auth-watcher.sh,/etc/container/lock/claude-setup.lock,~/.claude/settings.json" \
     --env "ENABLE_LSP_TOOL,ANTHROPIC_AUTH_TOKEN,ANTHROPIC_MODEL,CLAUDE_CHANNEL,CLAUDE_EXTRA_PLUGINS,CLAUDE_EXTRA_MCPS,CLAUDE_EXTRA_SKILLS,CLAUDE_EXTRA_AGENTS,CLAUDE_AUTO_DETECT_MCPS,CLAUDE_MCP_AUTO_AUTH,CLAUDE_AUTH_WATCHER_TIMEOUT,CLAUDE_PLUGINS,CLAUDE_MCPS,CLAUDE_SKILLS,LIBRARIAN_REF,CLAUDE_LIBRARIAN_PLUGINS" \
     --commands "claude,claude-setup,claude-plugins-repair,claude-auth-watcher" \
     --next-steps "Run 'claude' to authenticate. Setup runs automatically after auth (via watcher). Manual: 'claude-setup'."
