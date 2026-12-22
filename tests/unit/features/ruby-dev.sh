@@ -6,6 +6,8 @@ set -euo pipefail
 
 # Source test framework
 source "$(dirname "${BASH_SOURCE[0]}")/../../framework.sh"
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/../../framework/helpers/ruby-dev-templates.sh"
 
 # Initialize test framework
 init_test_framework
@@ -66,28 +68,16 @@ test_ruby_dev_gems() {
     done
 }
 
-# Test: Rubocop configuration
+# Test: the rendered Rubocop config targets the Ruby that ruby.sh installs
 test_rubocop_config() {
-    local rubocop_yml="$TEST_TEMP_DIR/.rubocop.yml"
+    local installed
+    installed=$(default_ruby_version)
+    assert_not_empty "$installed" "Found the default version in ruby.sh"
 
-    # Create config
-    command cat >"$rubocop_yml" <<'EOF'
-AllCops:
-  TargetRubyVersion: 3.3
-  NewCops: enable
-
-Style/Documentation:
-  Enabled: false
-EOF
-
-    assert_file_exists "$rubocop_yml"
-
-    # Check configuration
-    if command grep -q "TargetRubyVersion: 3.3" "$rubocop_yml"; then
-        assert_true true "Rubocop targets Ruby 3.3"
-    else
-        assert_true false "Rubocop Ruby version not set"
-    fi
+    render_ruby_dev_templates "$installed" "$TEST_TEMP_DIR"
+    assert_equals "${installed%.*}" \
+        "$(rubocop_target_version "$TEST_TEMP_DIR/templates/.rubocop.yml")" \
+        "Rubocop targets the default Ruby's MAJOR.MINOR"
 }
 
 # Test: Solargraph configuration
