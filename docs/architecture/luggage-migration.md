@@ -279,8 +279,8 @@ For each feature script (e.g. `node.sh`, `python.sh`):
    luggage implements. `method_kind` is the dispatch discriminant —
    `script-installer`, `binary-tarball`, `package-manager`,
    `language-package-manager`, or `source-build`; the sibling `name` is a
-   label for logs only and selects nothing. Rust used `script-installer` (rustup-init); go and node use
-   `binary-tarball`; python uses `source-build`, whose ordered
+   label for logs only and selects nothing. Rust used `script-installer`
+   (rustup-init); go and node use `binary-tarball`; python uses `source-build`, whose ordered
    `build_steps[]` (`./configure …`, `make -j{nproc}`, `make install`) run
    in the extracted source tree as root, streaming output to the feature
    log. Build-dependency packages stay in the method's `dependencies`, not
@@ -291,8 +291,8 @@ For each feature script (e.g. `node.sh`, `python.sh`):
    run and no dependency of the same method declares it `runtime`/`both`.
    The JSON report lists what it removed in `removed_build_dependencies`
    (#1524). `package-manager` and `language-package-manager` are not wired
-   yet. If the kind isn't implemented yet, that's a luggage-side issue, not a port — and a kind luggage doesn't
-   recognise (or a missing `method_kind`) fails as a catalog error rather
+   yet. If the kind isn't implemented yet, that's a luggage-side issue, not a
+   port — and a kind luggage doesn't recognise (or a missing `method_kind`) fails as a catalog error rather
    than being inferred from the method name.
 
 3. **Strip the inline install.** Remove from the bash script: source lines

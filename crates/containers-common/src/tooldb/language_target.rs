@@ -54,6 +54,19 @@ pub enum RenderError {
     },
 }
 
+/// A catalog version document [`newest_compatible`] could not evaluate.
+#[derive(Debug, thiserror::Error)]
+#[error("{tool} {version}: {source}")]
+pub struct CompatibilityError {
+    /// Tool the malformed document belongs to.
+    pub tool: String,
+    /// Version of the malformed document, as written.
+    pub version: String,
+    /// What failed to parse.
+    #[source]
+    pub source: VersionError,
+}
+
 impl ConfigTarget {
     /// Renders the config value for a language version.
     ///
@@ -111,29 +124,40 @@ impl ConfigTarget {
 /// is known here. Semver matching applies, so a prerelease language version
 /// satisfies only a constraint that names a prerelease.
 ///
+/// A prerelease of the tool itself is picked only when no stable version is
+/// compatible, so a catalogued `2.0.0-rc.1` never displaces `1.93.0`.
+///
 /// # Errors
 ///
-/// Returns [`VersionError`] when a version or constraint does not parse. A
-/// malformed entry is reported rather than skipped, since skipping it would
-/// silently select an older release.
+/// Returns [`CompatibilityError`], naming the document, when a version or
+/// constraint does not parse. A malformed entry is reported rather than
+/// skipped, since skipping it would silently select an older release.
 pub fn newest_compatible<'a>(
     versions: impl IntoIterator<Item = &'a ToolVersion>,
     tool_style: VersionStyle,
     language: &str,
     language_version: &Version,
     language_style: VersionStyle,
-) -> Result<Option<&'a ToolVersion>, VersionError> {
-    let mut newest: Option<(Version, &ToolVersion)> = None;
+) -> Result<Option<&'a ToolVersion>, CompatibilityError> {
+    // Keyed on stability first, so any stable version outranks a prerelease.
+    let mut newest: Option<((bool, Version), &ToolVersion)> = None;
     for candidate in versions {
-        let version = Version::parse(&candidate.version, tool_style)?;
+        let malformed = |source| CompatibilityError {
+            tool: candidate.tool.clone(),
+            version: candidate.version.clone(),
+            source,
+        };
+        let version = Version::parse(&candidate.version, tool_style).map_err(malformed)?;
         let mut compatible = true;
         for dep in candidate.requires.iter().flatten() {
             if dep.tool == language && dep.required != Some(false) {
-                compatible &= admits(dep, language_version, language_style)?;
+                compatible &= admits(dep, language_version, language_style).map_err(malformed)?;
             }
         }
-        if compatible && newest.as_ref().is_none_or(|(best, _)| version > *best) {
-            newest = Some((version, candidate));
+        let stable = !matches!(&version, Version::Semver(v) if !v.pre.is_empty());
+        let rank = (stable, version);
+        if compatible && newest.as_ref().is_none_or(|(best, _)| rank > *best) {
+            newest = Some((rank, candidate));
         }
     }
     Ok(newest.map(|(_, candidate)| candidate))
@@ -245,11 +269,54 @@ mod tests {
     }
 
     #[test]
-    fn malformed_constraint_is_an_error_not_a_skip() {
+    fn required_and_platform_scoped_edges_exclude() {
+        let v = tool_version(
+            "1.0.0",
+            &json!([{
+                "tool": "ruby",
+                "version_constraint": "<4.0.0",
+                "required": true,
+                "platforms": ["alpine"]
+            }]),
+        );
+        assert_eq!(pick(std::slice::from_ref(&v), "3.4.0").as_deref(), Some("1.0.0"));
+        assert_eq!(pick(&[v], "4.0.10"), None);
+    }
+
+    #[test]
+    fn prerelease_is_picked_only_without_a_stable_candidate() {
+        let rc = needs_ruby("2.0.0-rc.1", ">=2.7.0");
+        let stable = needs_ruby("1.93.0", ">=2.7.0");
+        assert_eq!(pick(&[stable, rc.clone()], "4.0.10").as_deref(), Some("1.93.0"));
+        assert_eq!(pick(&[rc], "4.0.10").as_deref(), Some("2.0.0-rc.1"));
+    }
+
+    /// The tool and the language may use different version styles. Neither
+    /// input parses under the other's style, so swapping the two errors.
+    #[test]
+    fn each_style_applies_to_its_own_side() {
+        let versions = [needs_ruby("2026.4.1.7", "^2.7.0"), needs_ruby("2026.10.0.1", "^4.0.0")];
+        let picked =
+            newest_compatible(&versions, VersionStyle::Calver, "ruby", &semver("4.0.10"), SEMVER)
+                .unwrap();
+        assert_eq!(picked.map(|v| v.version.as_str()), Some("2026.10.0.1"));
+    }
+
+    #[test]
+    fn malformed_entry_is_an_error_naming_it_not_a_skip() {
         // `~>` is gemspec syntax, the likeliest mistake when copying one in.
-        let versions = [needs_ruby("1.93.0", "~> 2.7"), needs_ruby("1.50.2", ">=2.6.0")];
-        let res = newest_compatible(&versions, SEMVER, "ruby", &semver("4.0.10"), SEMVER);
-        assert!(matches!(res, Err(VersionError::Semver { .. })), "{res:?}");
+        let cases = [
+            ("1.93.0", json!({ "tool": "ruby", "version_constraint": "~> 2.7" })),
+            ("1.94.0", json!({ "tool": "ruby", "version": "~> 3.4" })),
+            ("not-a-version", json!({ "tool": "ruby", "version_constraint": ">=2.7.0" })),
+        ];
+        for (version, edge) in cases {
+            let versions = [tool_version(version, &json!([edge])), needs_ruby("1.50.2", ">=2.6.0")];
+            let err = newest_compatible(&versions, SEMVER, "ruby", &semver("4.0.10"), SEMVER)
+                .unwrap_err();
+            assert_eq!((err.tool.as_str(), err.version.as_str()), ("rubocop", version));
+            assert!(matches!(err.source, VersionError::Semver { .. }), "{err}");
+        }
     }
 
     #[test]
