@@ -24,16 +24,19 @@
 #     and further starts within CLAUDE_AUTH_REFRESH_MIN_AGE seconds reuse the token,
 #     unless something rewrote the token file since (e.g. the shell-start capture
 #     of an inherited, possibly stale ANTHROPIC_AUTH_TOKEN). A failed/empty op
-#     read writes a value-free 0600 stamp ("$TOKEN_FILE.backoff") that suppresses
-#     further attempts for CLAUDE_AUTH_REFRESH_BACKOFF seconds; a successful
-#     refresh removes it. A timestamp in the future (clock skew) counts as
-#     stale, so neither skip can stick.
+#     read, or a failed token write after a good one (#2028), writes a value-free
+#     0600 stamp ("$TOKEN_FILE.backoff") that suppresses further attempts for
+#     CLAUDE_AUTH_REFRESH_BACKOFF seconds; a successful refresh removes it. A
+#     timestamp in the future (clock skew) counts as stale, so neither skip can
+#     stick.
+#   - When the token file's directory is not writable, op is not called at all:
+#     its result could not be stored, and neither could a back-off stamp.
 #
 # Environment:
 #   ANTHROPIC_AUTH_TOKEN_FILE    token file (default /dev/shm/anthropic-auth-token)
 #   CLAUDE_AUTH_REFRESH_TIMEOUT  seconds to wait for `op read` (default 10)
 #   CLAUDE_AUTH_REFRESH_MIN_AGE  skip if the last refresh is younger (default 60; 0 = off)
-#   CLAUDE_AUTH_REFRESH_BACKOFF  skip this long after a failed read (default 300; 0 = off)
+#   CLAUDE_AUTH_REFRESH_BACKOFF  skip this long after a failure (default 300; 0 = off)
 #   CLAUDE_AUTH_REFRESH_VERBOSE  1 = print a one-line status to stderr
 
 set -uo pipefail
@@ -76,14 +79,15 @@ _owned_recent() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && _recent "$1" "$2"
 }
 
-# _stamp FILE — write a value-free 0600 marker via mktemp + rename, so a
-# symlink planted at the predictable path is replaced, never followed. Best
-# effort: an unwritable dir just means no throttling.
+# _stamp FILE — create an empty 0600 marker via mktemp + rename, so a symlink
+# planted at the predictable path is replaced, never followed (-T: not even one
+# that points to a directory). Only its owner and mtime matter; it stays empty so a full filesystem can usually still hold it.
+# Best effort: if it cannot be created there is just no throttling.
 _stamp() {
     local tmp
     tmp=$(umask 077 && command mktemp "$(command dirname "$1")/.anthropic-auth-stamp.XXXXXX" 2>/dev/null) || return 0
-    { printf 'stamp\n' >"$tmp" && command chmod 600 "$tmp" &&
-        command mv -f "$tmp" "$1"; } 2>/dev/null || command rm -f "$tmp" 2>/dev/null
+    { command chmod 600 "$tmp" && command mv -fT "$tmp" "$1"; } 2>/dev/null ||
+        command rm -f "$tmp" 2>/dev/null
     return 0
 }
 
@@ -118,6 +122,15 @@ if [ -s "$TOKEN_FILE" ] && _owned_recent "$STAMP_FILE" "$BACKOFF"; then
     exit 0
 fi
 
+# The token is replaced by a rename inside its directory. If that cannot work,
+# reading the vault is pointless, and no stamp could be left to stop the next
+# start from trying again.
+dir=$(command dirname "$TOKEN_FILE")
+if [ ! -d "$dir" ] || [ ! -w "$dir" ] || [ ! -x "$dir" ]; then
+    _note "$dir is not a writable directory; keeping existing token"
+    exit 0
+fi
+
 if command -v timeout >/dev/null 2>&1; then
     value=$(command timeout "$TIMEOUT_SECS" op read "$ref" 2>/dev/null) || value=""
 else
@@ -130,15 +143,16 @@ if [ -z "$value" ]; then
     exit 0
 fi
 
-dir=$(command dirname "$TOKEN_FILE")
 tmp=$(umask 077 && command mktemp "$dir/.anthropic-auth-token.XXXXXX" 2>/dev/null) || {
+    _stamp "$STAMP_FILE"
     _note "cannot create temp file in $dir; keeping existing token"
     exit 0
 }
 if ! { umask 077 && printf '%s' "$value" >"$tmp"; } ||
     ! command chmod 600 "$tmp" ||
-    ! command mv -f "$tmp" "$TOKEN_FILE"; then
+    ! command mv -fT "$tmp" "$TOKEN_FILE"; then
     command rm -f "$tmp"
+    _stamp "$STAMP_FILE"
     _note "cannot write $TOKEN_FILE; keeping existing token"
     exit 0
 fi

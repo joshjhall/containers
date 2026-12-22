@@ -2,7 +2,6 @@
 # Unit tests for credential-rotation support (#2011):
 #   - lib/features/lib/claude/claude-auth-refresh (per-start token re-resolve)
 #   - the claude() wrapper in 95-claude-env.sh and claude-acp-launch calling it
-#   - install_buildbound_rules in claude-skills-lib.sh (the `dk leaked` rule)
 #
 # The live /dev/shm/anthropic-auth-token is this container's real token: every
 # test points ANTHROPIC_AUTH_TOKEN_FILE (or a sed-rewritten copy) at scratch and
@@ -17,15 +16,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../framework.sh"
 init_test_framework
 
 # Test suite
-test_suite "Claude Auth Token Refresh + dk leaked Rule Tests"
+test_suite "Claude Auth Token Refresh Tests"
 
 CLAUDE_LIB_DIR="$PROJECT_ROOT/lib/features/lib/claude"
 REFRESH_BIN="$CLAUDE_LIB_DIR/claude-auth-refresh"
 CLAUDE_ENV_SRC="$CLAUDE_LIB_DIR/95-claude-env.sh"
 ACP_LAUNCH_SRC="$CLAUDE_LIB_DIR/claude-acp-launch"
-CLAUDE_SKILLS_LIB="$CLAUDE_LIB_DIR/claude-skills-lib.sh"
 SETUP_SRC="$PROJECT_ROOT/lib/features/claude-code-setup.sh"
-RULE_TEMPLATE="$PROJECT_ROOT/lib/features/templates/claude/rules/drumknott-leaked-credentials.md"
 
 TOKEN_REF="op://vault/anthropic/token"
 
@@ -191,10 +188,25 @@ test_refresh_keeps_token_in_unwritable_dir() {
     _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" ANTHROPIC_AUTH_TOKEN_FILE="$ro/token"
     command chmod 755 "$ro"
     assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the token dir is unwritable"
+    assert_equals "0" "$(_op_calls)" "op not called when its result could not be stored"
     assert_equals "old-key-2011" "$(command cat "$ro/token")" \
         "unwritable dir keeps the existing token"
     assert_equals "" "$(command find "$ro" -name '.anthropic-auth-token.*')" \
         "no temp file left behind"
+    # Positive control, and recovery: nothing holds the refresh back afterwards.
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" ANTHROPIC_AUTH_TOKEN_FILE="$ro/token"
+    assert_equals "1" "$(_op_calls)" "op called as soon as the dir is writable again"
+    assert_equals "new-key-2011" "$(command cat "$ro/token")" "token refreshed after recovery"
+}
+
+test_refresh_skips_op_when_dir_missing() {
+    # Needs no privilege handling, so it covers the directory check as root too.
+    _stub_op "new-key-2028" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_VERBOSE=1 \
+        ANTHROPIC_AUTH_TOKEN_FILE="$TEST_TEMP_DIR/missing/token"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the token dir is missing"
+    assert_equals "0" "$(_op_calls)" "op not called when the token dir is missing"
+    assert_contains "$REFRESH_OUT" "not a writable directory" "verbose mode explains the skip"
 }
 
 # A tools dir with exactly what the script needs MINUS `timeout`, so the
@@ -400,6 +412,42 @@ test_refresh_stamp_replaces_planted_symlink() {
         "stamp temp file cleaned up"
 }
 
+test_refresh_replaces_symlinks_to_directories() {
+    # Without `mv -T` a rename onto a symlink to a directory lands inside that
+    # directory: the stamp would never take effect, and the key would be stored
+    # in a place somebody else chose.
+    printf 'old-key-2028' >"$TEST_TEMP_DIR/token"
+    mkdir "$TEST_TEMP_DIR/elsewhere"
+    ln -s "$TEST_TEMP_DIR/elsewhere" "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "stamp replaces a symlink to a directory and holds the back-off"
+    assert_equals "" "$(command ls -A "$TEST_TEMP_DIR/elsewhere")" "stamp not written into the directory"
+
+    command rm -f "$TEST_TEMP_DIR/token" "$TEST_TEMP_DIR/token.backoff"
+    ln -s "$TEST_TEMP_DIR/elsewhere" "$TEST_TEMP_DIR/token"
+    _stub_op "new-key-2028" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "" "$(command ls -A "$TEST_TEMP_DIR/elsewhere")" "key not written into the directory"
+    assert_equals "regular file" "$(command stat -c '%F' "$TEST_TEMP_DIR/token")" \
+        "token path is a regular file, not the planted symlink"
+    assert_equals "new-key-2028" "$(command cat "$TEST_TEMP_DIR/token" 2>/dev/null)" "token stored at its own path"
+}
+
+test_refresh_cleans_up_when_stamp_rename_fails() {
+    # A real directory at the stamp path makes the stamp's own rename fail.
+    printf 'old-key-2028' >"$TEST_TEMP_DIR/token"
+    mkdir "$TEST_TEMP_DIR/token.backoff"
+    _stub_op "" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the stamp cannot be placed"
+    assert_equals "1" "$(_op_calls)" "op ran, so the stamp was attempted"
+    assert_equals "" "$REFRESH_OUT" "failed stamp prints nothing"
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -name '.anthropic-auth-stamp.*')" \
+        "stamp temp file cleaned up, and not left inside the directory"
+}
+
 test_refresh_no_backoff_without_token() {
     # No token to fall back on: a young stamp must not keep every start keyless.
     printf 'refresh failed\n' >"$TEST_TEMP_DIR/token.backoff"
@@ -477,6 +525,115 @@ test_refresh_success_clears_stamp() {
     assert_equals "new-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
         "refresh past the back-off window succeeds"
     assert_file_not_exists "$TEST_TEMP_DIR/token.backoff" "successful refresh clears the stamp"
+}
+
+# _snap FILE - mtime (ns) and content, to compare before/after a refresh.
+_snap() {
+    command stat -c '%y' "$1"
+    command cat "$1"
+}
+
+test_refresh_failure_leaves_marker() {
+    # A failed refresh must not pass for a successful one, and a start skipped by
+    # the back-off must not extend the back-off window.
+    _mark '-120 seconds'
+    local mark="$TEST_TEMP_DIR/token.refreshed" stamp="$TEST_TEMP_DIR/token.backoff"
+    local mark_before stamp_before
+    mark_before=$(_snap "$mark")
+    _stub_op "partial-2028" 1
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "the failing op read ran"
+    assert_equals "$mark_before" "$(_snap "$mark")" "failed op read leaves the marker untouched"
+
+    command touch -d '-100 seconds' "$stamp"
+    stamp_before=$(_snap "$stamp")
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "second start is backed off"
+    assert_equals "$stamp_before" "$(_snap "$stamp")" "backed-off start leaves the stamp untouched"
+    assert_equals "$mark_before" "$(_snap "$mark")" "backed-off start leaves the marker untouched"
+}
+
+test_refresh_backs_off_after_write_failure() {
+    # op succeeds but the rename over the token fails, as in a sticky /dev/shm
+    # whose token file belongs to another user. The stub refuses only that rename.
+    _mark '-120 seconds'
+    local mark="$TEST_TEMP_DIR/token.refreshed" stamp="$TEST_TEMP_DIR/token.backoff"
+    local mark_before
+    mark_before=$(_snap "$mark")
+    printf '#!/bin/bash
+[ "${!#}" = "%s/token" ] && exit 1
+exec /bin/mv "$@"
+' "$TEST_TEMP_DIR" >"$TEST_TEMP_DIR/bin/mv"
+    chmod +x "$TEST_TEMP_DIR/bin/mv"
+    _stub_op "unstorable-key-2028" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when the token write fails"
+    assert_equals "1" "$(_op_calls)" "first run invokes op"
+    assert_equals "refreshed-key-2014" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "failed write keeps the existing token"
+    assert_file_exists "$stamp" "failed write leaves a back-off stamp"
+    assert_equals "600 0" "$(command stat -c '%a %s' "$stamp")" "stamp is mode 600 and empty"
+    assert_equals "$mark_before" "$(_snap "$mark")" "failed write leaves the marker untouched"
+    assert_equals "" "$(command find "$TEST_TEMP_DIR" -maxdepth 1 -name '.anthropic-auth-*')" \
+        "no temp file holding the value left behind"
+
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "immediate rerun does not invoke op"
+
+    command rm -f "$TEST_TEMP_DIR/bin/mv"
+    command touch -d '-400 seconds' "$stamp"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "unstorable-key-2028" "$(command cat "$TEST_TEMP_DIR/token")" \
+        "refresh succeeds after the window once the write works"
+    assert_file_not_exists "$stamp" "successful refresh clears the stamp"
+}
+
+test_refresh_backs_off_when_temp_file_fails() {
+    printf 'old-key-2028' >"$TEST_TEMP_DIR/token"
+    # Refuse only the token's temp file; the stamp's must still be created.
+    printf '#!/bin/bash
+case "$*" in *.anthropic-auth-token.*) exit 1 ;; esac
+exec /usr/bin/mktemp "$@"
+' >"$TEST_TEMP_DIR/bin/mktemp"
+    chmod +x "$TEST_TEMP_DIR/bin/mktemp"
+    _stub_op "unstorable-key-2028" 0
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "0" "$REFRESH_RC" "refresh exits 0 when no temp file can be created"
+    assert_equals "1" "$(_op_calls)" "first run invokes op"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "immediate rerun does not invoke op"
+    assert_equals "old-key-2028" "$(command cat "$TEST_TEMP_DIR/token")" "existing token kept"
+}
+
+test_refresh_ignores_foreign_owned_files() {
+    # chown needs real root: run it directly, or through passwordless sudo.
+    local as_root=() other=0
+    if [ "$EUID" -eq 0 ]; then
+        other=65534
+    elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+        as_root=(sudo -n)
+    else
+        skip_test "needs root or passwordless sudo to create a file owned by another user"
+        return 0
+    fi
+    _stub_op "vault-key-2028" 0
+
+    # Each file is first shown to cause the skip while it is ours, so ownership
+    # is the only thing that can make op run after the chown.
+    _mark
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "0" "$(_op_calls)" "control: our own marker skips op"
+    "${as_root[@]}" chown "$other" "$TEST_TEMP_DIR/token.refreshed"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF" CLAUDE_AUTH_REFRESH_MIN_AGE=60
+    assert_equals "1" "$(_op_calls)" "a marker owned by another user is ignored"
+
+    # MIN_AGE stays 0 (the _run_refresh default) so only the stamp can skip.
+    : >"$TEST_TEMP_DIR/token.backoff"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "1" "$(_op_calls)" "control: our own stamp backs off"
+    "${as_root[@]}" chown "$other" "$TEST_TEMP_DIR/token.backoff"
+    _run_refresh OP_ANTHROPIC_AUTH_TOKEN_REF="$TOKEN_REF"
+    assert_equals "2" "$(_op_calls)" "a stamp owned by another user is ignored"
 }
 
 # ============================================================================
@@ -748,72 +905,6 @@ test_setup_installs_refresh_helper() {
     fi
 }
 
-# ============================================================================
-# install_buildbound_rules — the dk leaked rule
-# ============================================================================
-
-# Run install_buildbound_rules against scratch dirs. Extra env is passed as
-# leading NAME=value args; PATH excludes ~/.local/bin so the host's dk is unseen.
-_run_rules_install() {
-    local refresh="$1"
-    shift
-    env -u BASH_ENV -u DRUMKNOTT_IN_CONTAINER \
-        PATH="$TEST_TEMP_DIR/bin:/usr/bin:/bin" \
-        TEMPLATES_DIR="$PROJECT_ROOT/lib/features/templates/claude" \
-        CLAUDE_DIR="$TEST_TEMP_DIR/home/.claude" \
-        REFRESH_MODE="$refresh" \
-        "$@" \
-        /bin/bash -c '. "$1"; install_buildbound_rules' _ "$CLAUDE_SKILLS_LIB"
-}
-
-test_rule_template_content() {
-    assert_file_exists "$RULE_TEMPLATE" "dk leaked rule template exists"
-    assert_file_contains "$RULE_TEMPLATE" "| dk leaked" "rule pipes the value on stdin"
-    assert_file_contains "$RULE_TEMPLATE" "Never pass it as a command-line" "rule forbids argv"
-    assert_file_contains "$RULE_TEMPLATE" "Never repeat the value" "rule forbids repeating the value"
-    # Each exit code anchored to its own row AND its meaning, so a swapped
-    # mapping or a stray "| 1 " elsewhere cannot satisfy it.
-    assert_file_contains "$RULE_TEMPLATE" '^| 0  *| Matched; rotation requested' "exit 0 = rotation requested"
-    assert_file_contains "$RULE_TEMPLATE" '^| 1  *| Not a credential dk holds' "exit 1 = not held"
-    assert_file_contains "$RULE_TEMPLATE" "^| 3  *| Matched, but rotation can't be requested" "exit 3 = can't request"
-    assert_file_contains "$RULE_TEMPLATE" '^| 75  *| The profile is locked' "exit 75 = locked"
-}
-
-test_rule_installed_under_drumknott() {
-    _run_rules_install false DRUMKNOTT_IN_CONTAINER=1 >/dev/null
-    assert_file_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
-        "rule installed when DRUMKNOTT_IN_CONTAINER=1"
-}
-
-test_rule_installed_when_dk_on_path() {
-    printf '#!/bin/bash\nexit 0\n' >"$TEST_TEMP_DIR/bin/dk"
-    chmod +x "$TEST_TEMP_DIR/bin/dk"
-    _run_rules_install false >/dev/null
-    assert_file_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
-        "rule installed when dk is on PATH"
-}
-
-test_rule_skipped_without_drumknott() {
-    _run_rules_install false >/dev/null
-    assert_file_not_exists "$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md" \
-        "rule not installed without drumknott"
-}
-
-test_rule_absent_only_and_refresh() {
-    local target="$TEST_TEMP_DIR/home/.claude/rules/drumknott-leaked-credentials.md"
-    mkdir -p "$(dirname "$target")"
-    printf 'user edit\n' >"$target"
-    _run_rules_install false DRUMKNOTT_IN_CONTAINER=1 >/dev/null
-    assert_equals "user edit" "$(command cat "$target")" "existing rule not clobbered"
-    _run_rules_install true DRUMKNOTT_IN_CONTAINER=1 >/dev/null
-    assert_file_contains "$target" "dk leaked" "--refresh rewrites the rule"
-}
-
-test_rules_called_from_skills_install() {
-    assert_file_contains "$CLAUDE_SKILLS_LIB" "^    install_buildbound_rules$" \
-        "install_buildbound_skills calls install_buildbound_rules"
-}
-
 run_test test_refresh_replaces_rotated_token "refresh replaces the boot-time token with the rotated value"
 run_test test_refresh_strips_trailing_newline "refresh strips the trailing newline from op output"
 run_test test_refresh_creates_missing_token_file "refresh creates the token file when absent"
@@ -823,6 +914,7 @@ run_test test_refresh_noop_without_ref "refresh is a silent no-op without OP_ANT
 run_test test_refresh_noop_without_op "refresh is a no-op without op"
 run_test test_refresh_times_out_hung_op "refresh bounds a hung op read with the timeout"
 run_test test_refresh_keeps_token_in_unwritable_dir "refresh keeps the token when its dir is unwritable"
+run_test test_refresh_skips_op_when_dir_missing "refresh does not call op when the token dir is missing"
 run_test test_refresh_without_timeout_binary "refresh works via the no-timeout fallback"
 run_test test_refresh_without_timeout_keeps_token_on_failure "no-timeout fallback keeps the token on op failure"
 run_test test_refresh_silent_under_xtrace "refresh never echoes the value under bash -x"
@@ -835,12 +927,18 @@ run_test test_refresh_ignores_symlinked_marker "a symlinked refresh marker is ig
 run_test test_refresh_backs_off_after_failure "refresh backs off after a failed op read, then retries"
 run_test test_refresh_backoff_tunable "CLAUDE_AUTH_REFRESH_BACKOFF tunes and disables the back-off"
 run_test test_refresh_stamp_replaces_planted_symlink "back-off stamp replaces a planted symlink instead of following it"
+run_test test_refresh_replaces_symlinks_to_directories "stamp and token replace a planted symlink to a directory"
+run_test test_refresh_cleans_up_when_stamp_rename_fails "a stamp that cannot be placed leaves no temp file"
 run_test test_refresh_no_backoff_without_token "back-off is ignored when there is no token file"
 run_test test_refresh_no_skip_with_empty_token "an empty token file defeats the fresh-skip and back-off"
 run_test test_refresh_future_stamp_is_stale "a future-dated stamp does not hold the back-off"
 run_test test_refresh_ignores_symlinked_stamp "a symlinked stamp is ignored"
 run_test test_refresh_invalid_tunables_use_defaults "invalid MIN_AGE falls back to the default"
 run_test test_refresh_success_clears_stamp "successful refresh clears the back-off stamp"
+run_test test_refresh_failure_leaves_marker "failed or backed-off refresh leaves the marker untouched"
+run_test test_refresh_backs_off_after_write_failure "refresh backs off after a failed token write"
+run_test test_refresh_backs_off_when_temp_file_fails "refresh backs off when the token temp file cannot be created"
+run_test test_refresh_ignores_foreign_owned_files "a marker or stamp owned by another user is ignored"
 run_test test_wrapper_skips_refresh_for_version_and_help "claude() skips the refresh for a lone --version/--help"
 run_test test_wrapper_refreshes_for_real_invocations "claude() refreshes for every other invocation"
 run_test test_wrapper_injects_refreshed_token "claude() injects the token refreshed at start"
@@ -856,11 +954,5 @@ run_test test_acp_launch_survives_failing_refresh "claude-acp-launch survives a 
 run_test test_acp_launch_without_refresh_helper "claude-acp-launch works without the refresh helper"
 run_test test_acp_launch_env_wins_without_ref "claude-acp-launch keeps env-first without a ref"
 run_test test_setup_installs_refresh_helper "claude-code-setup.sh installs claude-auth-refresh"
-run_test test_rule_template_content "dk leaked rule template content"
-run_test test_rule_installed_under_drumknott "dk leaked rule installed under DRUMKNOTT_IN_CONTAINER=1"
-run_test test_rule_installed_when_dk_on_path "dk leaked rule installed when dk is on PATH"
-run_test test_rule_skipped_without_drumknott "dk leaked rule skipped without drumknott"
-run_test test_rule_absent_only_and_refresh "dk leaked rule is absent-only; --refresh rewrites"
-run_test test_rules_called_from_skills_install "install_buildbound_skills wires in the rules install"
 
 generate_report

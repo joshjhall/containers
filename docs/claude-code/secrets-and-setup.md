@@ -570,12 +570,16 @@ The refresh is throttled, so a slow or locked `op` does not stall every start:
   `CLAUDE_AUTH_REFRESH_MIN_AGE` seconds, `op` is not called — unless the token
   file was rewritten after it (for example by a shell capturing an inherited,
   possibly stale `ANTHROPIC_AUTH_TOKEN`), in which case the refresh runs.
-- **Failure back-off.** A failed or empty `op read` writes a value-free, mode
-  0600 stamp next to the token file (`<token file>.backoff`). While that stamp
-  is younger than `CLAUDE_AUTH_REFRESH_BACKOFF` seconds, the refresh is skipped
-  and the existing token is used. A successful refresh deletes the stamp.
-- Both skips need a non-empty token file to fall back on; without one, `op`
-  always runs. A marker or stamp that is a symlink or owned by another user is
+- **Failure back-off.** A failed or empty `op read`, or a failure to write the
+  token file afterwards, writes a value-free, mode 0600 stamp next to the token
+  file (`<token file>.backoff`). While that stamp is younger than
+  `CLAUDE_AUTH_REFRESH_BACKOFF` seconds, the refresh is skipped and the existing
+  token is used. A successful refresh deletes the stamp.
+- **Unwritable directory.** If the token file's directory is not writable, `op`
+  is not called, because its result could not be stored. The next start after the
+  directory becomes writable refreshes normally.
+- The fresh-skip and the back-off need a non-empty token file to fall back on;
+  without one, neither applies. A marker or stamp that is a symlink or owned by another user is
   ignored.
 - A timestamp in the future (clock skew) counts as stale, so neither skip can
   get stuck on. Set either variable to `0` to disable that check.
@@ -583,7 +587,7 @@ The refresh is throttled, so a slow or locked `op` does not stall every start:
   `-v`, `--help`, or `-h`.
 
 A rotated key therefore reaches new processes within `MIN_AGE` seconds, or
-within `BACKOFF` seconds after an `op` outage clears.
+within `BACKOFF` seconds after an `op` outage or write failure clears.
 
 | Variable                      | Default                         | Purpose                                        |
 | ----------------------------- | ------------------------------- | ---------------------------------------------- |
