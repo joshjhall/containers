@@ -1101,6 +1101,73 @@ test_configure_list_stray_header_redacted() {
     assert_contains "$out" "Skipping HTTP MCP with invalid name: 'my.server'" "a name-shaped server name is shown"
 }
 
+# A comma inside a header value splits it. The rest can look like a package name
+# (`def123`, `text/plain`) and must not be printed or given to npx (#2025).
+test_configure_list_header_comma_tail() {
+    local out tail value json
+    # shellcheck disable=SC2016  # snippets for the inner bash
+    local run='configure_mcp_list "$MCPS" T'
+    # shellcheck disable=SC2016
+    local run_default='_install_default_mcp "$MCPS" true'
+
+    for value in 'X-Key:abc,def123' 'Accept:application/json,text/plain' 'X-Key:abc,zz9,def123'; do
+        tail="${value##*,}"
+        command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+        : >"$TEST_TEMP_DIR/claude.calls"
+        out=$(_in_lib MCPS="web=https://x.test/|$value" -- "$run" 2>&1)
+        assert_equals "mcp add -s user -t http web https://x.test/" "$(_adds)" "[$value] only web is added"
+        assert_not_contains "$out" "$tail" "[$value] the tail is not printed"
+        assert_not_contains "$out" "zz9" "[$value] nor is a middle part"
+        assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the operator is told"
+    done
+
+    # The entry with the headers is itself refused: its tail still is too
+    for value in 'web=http://remote.test/' 'my.server=https://x.test/'; do
+        : >"$TEST_TEMP_DIR/claude.calls"
+        out=$(_in_lib MCPS="$value|X-Key:abc,def123" -- "$run" 2>&1)
+        assert_equals "" "$(_adds)" "[$value] nothing is added"
+        assert_not_contains "$out" "def123" "[$value] the tail is not printed"
+        assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the tail is refused"
+    done
+
+    # CLAUDE_MCPS path: one entry per call, the caller passes the state. A
+    # leading `[` must not be read as a JSON list there.
+    for value in 'def123' '["def123"]'; do
+        : >"$TEST_TEMP_DIR/claude.calls"
+        out=$(_in_lib MCPS="$value" -- "$run_default" 2>&1)
+        assert_equals "" "$(_adds)" "[$value] default path adds nothing"
+        assert_not_contains "$out" "def123" "[$value] default path prints nothing of it"
+        assert_contains "$out" "Skipping MCP: it follows an entry with headers" "[$value] default path tells the operator"
+    done
+
+    # Still accepted: a package before the headers, a short name or URL after
+    out=$(_in_lib MCPS='some-pkg,web=https://x.test/|K:v,codegraph,b=https://b.test/,c=http://localhost:1/' -- "$run" 2>&1)
+    assert_contains "$(_adds)" "npx -y some-pkg" "a package before the headers is added"
+    assert_contains "$(_adds)" "$CODEGRAPH_ADD" "a registered name after them is added"
+    assert_contains "$(_adds)" "http b https://b.test/" "a name=url after them is added"
+    assert_contains "$(_adds)" "http c http://localhost:1/" "a local http:// name=url after them is added"
+    assert_not_contains "$out" "Skipping" "nothing is skipped"
+
+    # The documented way to send a comma
+    command rm -f "$TEST_TEMP_DIR/home/.claude.json"
+    json='[{"name":"web","type":"http","url":"https://x.test/","headers":{"Accept":"application/json,text/plain"}},"some-pkg"]'
+    : >"$TEST_TEMP_DIR/claude.calls"
+    _in_lib MCPS="$json" -- "$run" >/dev/null 2>&1
+    assert_equals "application/json,text/plain" "$(_cfg '.mcpServers.web.headers.Accept')" "a JSON object keeps the comma"
+    assert_contains "$(_adds)" "npx -y some-pkg" "a JSON string is an entry of its own"
+
+    _use_mutant 's/&& headers_seen=true/\&\& :/' || return
+    _in_lib MCPS='web=https://x.test/|X-Key:abc,def123' -- "$run" >/dev/null 2>&1
+    assert_contains "$(_adds)" "npx -y def123" "Mutant (headers not tracked) is caught"
+    # shellcheck disable=SC2016  # sed expression, not a shell expansion
+    _use_mutant 's/ "\${2:-false}"$//' || return
+    _in_lib MCPS='def123' -- "$run_default" >/dev/null 2>&1
+    assert_contains "$(_adds)" "npx -y def123" "Mutant (default path drops the state) is caught"
+    _use_mutant 's/ && "$headers_seen" != "true" \]\]/ ]]/' || return
+    _in_lib MCPS='["def123"]' -- "$run_default" >/dev/null 2>&1
+    assert_contains "$(_adds)" "npx -y def123" "Mutant (JSON list after headers) is caught"
+}
+
 # claude-setup hands CLAUDE_MCPS to _install_default_mcp one entry at a time, so
 # a number counted per call would report every entry as the first.
 test_default_path_rejection_is_not_numbered() {
@@ -1192,6 +1259,7 @@ run_test test_install_default_codegraph_gated_on_binary "_install_default_mcp: c
 run_test test_configure_list_multiline "configure_mcp_list: a multi-line list keeps every entry (#2008)"
 run_test test_configure_list_multiline_headers "configure_mcp_list: header lists use the first line only (#2008)"
 run_test test_configure_list_stray_header_redacted "configure_mcp_list: stray header values stay out of the log (#2008)"
+run_test test_configure_list_header_comma_tail "configure_mcp_list: the tail of a header value split at a comma is refused (#2025)"
 run_test test_default_path_rejection_is_not_numbered "default MCP path: a rejected entry gets no misleading number (#2008)"
 run_test test_trim_lib_missing_fails_loud "trim lib: missing sibling fails loud, CLAUDE_TRIM_LIB overrides (#2008)"
 

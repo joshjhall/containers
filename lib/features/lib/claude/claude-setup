@@ -689,8 +689,10 @@ else
     MCP_LIST="$MCP_RESULT"
     if [ -n "$MCP_LIST" ]; then
         mapfile -t DEFAULT_MCP_ITEMS < <(_split_mcp_list "$MCP_LIST")
+        mcp_headers_seen=false
         for mcp_item in "${DEFAULT_MCP_ITEMS[@]}"; do
-            _install_default_mcp "$mcp_item"
+            _install_default_mcp "$mcp_item" "$mcp_headers_seen"
+            if [[ "$mcp_item" == *"|"* ]]; then mcp_headers_seen=true; fi
         done
     else
         echo "    (none — CLAUDE_MCPS=none)"

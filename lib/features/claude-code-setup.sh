@@ -385,8 +385,15 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
         source /tmp/build-scripts/features/lib/claude/claude-trim-lib.sh
 
         mapfile -t EXTRA_MCP_LIST < <(_split_mcp_list "$EXTRA_MCPS_TO_INSTALL")
+        mcp_headers_seen=false
         for mcp_name in "${EXTRA_MCP_LIST[@]}"; do
             if ! mcp_registry_is_registered "$mcp_name"; then
+                if _maybe_header_tail "$mcp_name" "$mcp_headers_seen"; then
+                    # claude-setup refuses it at runtime too (#2025)
+                    log_warning "Ignoring an MCP entry that follows one with headers and may be part of a header value (not shown)"
+                    continue
+                fi
+                if [[ "$mcp_name" == *"|"* ]]; then mcp_headers_seen=true; fi
                 # Name only: an HTTP entry (name=url|Header:Value) can hold a token
                 log_message "Unknown MCP server '$(_loggable_name "$mcp_name")' - will be resolved at runtime via npx"
                 continue

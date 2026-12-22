@@ -113,11 +113,26 @@ _split_mcp_list() {
     _split_commas "$(_mcp_lines_to_commas "$(_unquote_list "$1")")"
 }
 
+# True when an MCP list entry may be the rest of a header value that was split at
+# a comma (`web=url|X-Key:abc,def123`): it follows an entry with headers and is
+# not a name=url entry. Callers accept a registered short name first; anything
+# else must not be printed or run as an npm package (#2025).
+# $2 is true once an earlier entry of the same list had a `|`. It stays true for
+# the rest of the list, because one value can hold several commas.
+# Usage: if _maybe_header_tail "$entry" "$headers_seen"; then skip; fi
+_maybe_header_tail() {
+    [ "${2:-false}" = "true" ] || return 1
+    case "$1" in
+        *=http://* | *=https://*) return 1 ;;
+    esac
+}
+
 # Name of an MCP list entry for a log line, or `(hidden)`. A header value split
 # at a comma or newline arrives as an entry of its own and may be part of a
 # token, so nothing is cut out of an entry to print: all of it (for name=url,
 # all of it before the =url) must have the shape of a name.
-# A fragment that has that shape cannot be told from a name here (#2025).
+# A fragment that has that shape cannot be told from a name here, so callers
+# check _maybe_header_tail first (#2025).
 # Usage: echo "unknown MCP '$(_loggable_name "$entry")'"
 _loggable_name() {
     local name="$1"
