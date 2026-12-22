@@ -296,8 +296,9 @@ configure_mcp_list() {
 
     echo "Configuring ${label}..."
 
-    # Handle JSON array input (from _FILE config)
-    if [[ "$mcp_list" == "["* ]]; then
+    # Handle JSON array input (from _FILE config). After headers a leading `[` is
+    # not a JSON list but possibly part of a header value (#2025)
+    if [[ "$mcp_list" == "["* && "$headers_seen" != "true" ]]; then
         local item_count
         item_count=$(echo "$mcp_list" | command jq 'length' 2>/dev/null) || item_count=0
         local i=0

@@ -1121,11 +1121,24 @@ test_configure_list_header_comma_tail() {
         assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the operator is told"
     done
 
-    # CLAUDE_MCPS path: one entry per call, the caller passes the state
-    : >"$TEST_TEMP_DIR/claude.calls"
-    out=$(_in_lib MCPS='def123' -- "$run_default" 2>&1)
-    assert_equals "" "$(_adds)" "default path adds nothing"
-    assert_not_contains "$out" "def123" "default path prints nothing of it"
+    # The entry with the headers is itself refused: its tail still is too
+    for value in 'web=http://remote.test/' 'my.server=https://x.test/'; do
+        : >"$TEST_TEMP_DIR/claude.calls"
+        out=$(_in_lib MCPS="$value|X-Key:abc,def123" -- "$run" 2>&1)
+        assert_equals "" "$(_adds)" "[$value] nothing is added"
+        assert_not_contains "$out" "def123" "[$value] the tail is not printed"
+        assert_contains "$out" "Skipping MCP entry 2: it follows an entry with headers" "[$value] the tail is refused"
+    done
+
+    # CLAUDE_MCPS path: one entry per call, the caller passes the state. A
+    # leading `[` must not be read as a JSON list there.
+    for value in 'def123' '["def123"]'; do
+        : >"$TEST_TEMP_DIR/claude.calls"
+        out=$(_in_lib MCPS="$value" -- "$run_default" 2>&1)
+        assert_equals "" "$(_adds)" "[$value] default path adds nothing"
+        assert_not_contains "$out" "def123" "[$value] default path prints nothing of it"
+        assert_contains "$out" "Skipping MCP: it follows an entry with headers" "[$value] default path tells the operator"
+    done
 
     # Still accepted: a package before the headers, a short name or URL after
     out=$(_in_lib MCPS='some-pkg,web=https://x.test/|K:v,codegraph,b=https://b.test/,c=http://localhost:1/' -- "$run" 2>&1)
@@ -1150,6 +1163,9 @@ test_configure_list_header_comma_tail() {
     _use_mutant 's/ "\${2:-false}"$//' || return
     _in_lib MCPS='def123' -- "$run_default" >/dev/null 2>&1
     assert_contains "$(_adds)" "npx -y def123" "Mutant (default path drops the state) is caught"
+    _use_mutant 's/ && "$headers_seen" != "true" \]\]/ ]]/' || return
+    _in_lib MCPS='["def123"]' -- "$run_default" >/dev/null 2>&1
+    assert_contains "$(_adds)" "npx -y def123" "Mutant (JSON list after headers) is caught"
 }
 
 # claude-setup hands CLAUDE_MCPS to _install_default_mcp one entry at a time, so
