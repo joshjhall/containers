@@ -84,6 +84,9 @@ impl ConfigTarget {
     ///
     /// `{major}.{minor}` against Ruby 4.0.10 gives `4.0`.
     ///
+    /// Components are numbers, so a calver version loses its zero padding:
+    /// `2026.04` renders `{minor}` as `4` and `{version}` as `2026.4`.
+    ///
     /// # Errors
     ///
     /// [`RenderError::BadFormat`] for an unsupported placeholder, and
@@ -400,7 +403,10 @@ mod tests {
         assert_eq!(render("{version}", &ruby).unwrap(), "4.0.10");
         assert_eq!(render("py{major}{minor}", &semver("3.14.2")).unwrap(), "py314");
         assert_eq!(render(">= {major}.{minor}.0", &ruby).unwrap(), ">= 4.0.0");
-        assert_eq!(render("{major}.{minor}", &Version::Calver(vec![2026, 4])).unwrap(), "2026.4");
+        // Zero padding is lost in parsing, as the docs say.
+        let padded = Version::parse("2026.04", VersionStyle::Calver).unwrap();
+        assert_eq!(render("{major}.{minor}", &padded).unwrap(), "2026.4");
+        assert_eq!(render("{version}", &padded).unwrap(), "2026.4");
     }
 
     #[test]
