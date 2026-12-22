@@ -62,3 +62,16 @@ directly with `-o` (`flock -n -o "$lock" true`, `flock -o "$lock" sleep 30`).
 When a lock shows as "held" with no holder, strace the probe
 (`strace -f -tt -e trace=clone,exit_group`) and look for a child that exits
 after its parent.
+
+**Interactive/login probe shells leak REAL credentials (#1893).** Emulating an
+editor env probe (`bash -lic env`) with `env -i BASH_ENV= PATH="$stub:..."` is
+not enough: `-l` sources `/etc/profile` and `-i` sources `/etc/bash.bashrc`
+(even with `--rcfile`), and both rebuild PATH. A rc snippet that runs
+`gh auth token` then hits the container's **real** `gh`, and a real PAT lands in
+the test output, which also showed up once in a session transcript and had to be
+rotated. **How to apply:** run `bash --noprofile --rcfile <wrapper> -ic env`,
+where the wrapper first re-pins `PATH=<stub dir>:/usr/bin:/bin` and only then
+sources the test `~/.bashrc`. Never print the token in an assertion. Classify
+it as `none`/`stub`/`other` and assert on the class (see `_probe_token` in
+`tests/unit/runtime/setup-gh.sh`). Pipe ad-hoc test output through a
+`gh[opsu]_|github_pat_|glpat-` redaction `sed` while debugging.
