@@ -25,6 +25,10 @@ ACP_LAUNCH_SRC="$CLAUDE_LIB_DIR/claude-acp-launch"
 
 TOKEN_REF="op://vault/anthropic/token"
 
+# An ambient override would beat the sed-rewritten default path in the wrapper
+# tests, which would then read (and print on failure) a real token file.
+unset ANTHROPIC_AUTH_TOKEN_FILE
+
 setup() {
     local unique_id
     unique_id="$$-$(date +%s%N)"
