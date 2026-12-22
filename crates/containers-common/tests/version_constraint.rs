@@ -154,3 +154,13 @@ fn contradictory_calver_range_matches_nothing_in_either_order() {
     assert!(!cal(">=2027.01, >=2025.01, <2026.01").matches(&inside_the_looser_range));
     assert!(!cal(">=2025.01, >=2027.01, <2026.01").matches(&inside_the_looser_range));
 }
+
+#[test]
+fn exact_comparator_inside_a_calver_range_is_rejected() {
+    for input in [">=2025.01, =2026.01", ">=2025.01, ==2026.01"] {
+        assert!(matches!(
+            Constraint::parse(input, VersionStyle::Calver),
+            Err(VersionError::Calver { .. })
+        ));
+    }
+}
