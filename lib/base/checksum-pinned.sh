@@ -93,7 +93,8 @@ lookup_pinned_checksum() {
 #
 # Returns:
 #   0 if verification succeeds
-#   1 if checksum not found or verification fails
+#   1 if no checksum is pinned (fall through to next tier)
+#   2 if a checksum is pinned but doesn't match (hard fail — possible tampering)
 verify_pinned_checksum() {
     local type="$1"
     local name="$2"
@@ -127,7 +128,7 @@ verify_pinned_checksum() {
         log_error "Checksum mismatch!"
         log_error "Expected: $expected"
         log_error "Got:      $actual"
-        return 1
+        return 2
     fi
 }
 

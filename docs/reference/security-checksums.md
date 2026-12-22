@@ -102,7 +102,8 @@ attacks much harder.
 
 **What**: Git-tracked checksums in `lib/checksums.json` **How**: Compares file
 SHA256 against checksums committed to this repository **Security**: High -
-checksums are auditable, reviewed in PRs, version-controlled **Available For**:
+checksums are auditable, reviewed in PRs, version-controlled **On mismatch**: The
+download is rejected; later tiers are not tried **Available For**:
 
 - **Node.js**: 4 versions initially (22.12.0, 22.11.0, 20.18.1, 20.18.0)
 - **Go**: 1 version initially (1.25.4)
