@@ -280,7 +280,8 @@ For each feature script (e.g. `node.sh`, `python.sh`):
    `script-installer`, `binary-tarball`, `package-manager`,
    `language-package-manager`, or `source-build`; the sibling `name` is a
    label for logs only and selects nothing. Rust used `script-installer`
-   (rustup-init); go and node use `binary-tarball`; python uses `source-build`, whose ordered
+   (rustup-init); go and node use `binary-tarball`; python uses
+   `source-build`, whose ordered
    `build_steps[]` (`./configure …`, `make -j{nproc}`, `make install`) run
    in the extracted source tree as root, streaming output to the feature
    log. Build-dependency packages stay in the method's `dependencies`, not
@@ -292,8 +293,8 @@ For each feature script (e.g. `node.sh`, `python.sh`):
    The JSON report lists what it removed in `removed_build_dependencies`
    (#1524). `package-manager` and `language-package-manager` are not wired
    yet. If the kind isn't implemented yet, that's a luggage-side issue, not a
-   port — and a kind luggage doesn't recognise (or a missing `method_kind`) fails as a catalog error rather
-   than being inferred from the method name.
+   port — and a kind luggage doesn't recognise (or a missing `method_kind`)
+   fails as a catalog error rather than being inferred from the method name.
 
 3. **Strip the inline install.** Remove from the bash script: source lines
    for `checksum-fetch.sh` / `download-verify.sh` / `checksum-verification.sh`
