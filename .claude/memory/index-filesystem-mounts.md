@@ -11,3 +11,4 @@ Sub-index of [MEMORY.md](MEMORY.md): open on wedged files, EBADF/ELOOP, stale sy
 - [git-env neutralization boundary](git-env-neutralization-boundary.md) — fs-health clears 8 git vars by measurement not name family
 - [Env scrub is not a boundary (same uid)](env-scrub-not-a-boundary-same-uid.md) — child reads parent's /proc/PPID/environ
 - [Worktree test Windows path separators](worktree-test-windows-path-separators.md) — worktree .git-pointer assertions must derive git dir via
+- [Unset GIT_CONFIG drops signing](unset-git-config-drops-signing.md) — never commit in the shell call that unset GIT_CONFIG_* for tests; PR shows BLOCKED

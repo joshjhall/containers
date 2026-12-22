@@ -62,3 +62,11 @@ read the recipe's own exit line, not the job status.
 pushes of #1624 and #1625. Push from a worktree with the target dir off the
 mount: `CARGO_TARGET_DIR=/tmp/target-<N> SKIP_NETWORK_TESTS=1 git push -u origin HEAD`
 (see [[pre-push-skips-network-tests]]).
+
+**Second `target/` symptom: descriptor exhaustion (2026-12-22, #2044).** The link
+step can also die with `ld: plugin framework: out of file descriptors` and `cannot
+find …rlib: Too many open files`, on a random `luggage` test binary. The likely
+cause is the bindfs process serving the repo, which is capped at 4096 open files;
+parallel links use them up. Raising `ulimit -n` in your own shell does not help.
+Same fix: `CARGO_TARGET_DIR=/tmp/...`, exported for `git push` too, because the
+pre-push hook runs `cargo test`.
