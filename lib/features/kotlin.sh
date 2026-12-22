@@ -176,6 +176,7 @@ if [ "$KOTLIN_NATIVE_AVAILABLE" = true ]; then
         verify_download "tool" "kotlin-native" "$KOTLIN_VERSION" "kotlin-native.tar.gz" "$ARCH" || verify_rc=$?
         if [ "$verify_rc" -eq 1 ]; then
             log_warning "Verification failed for Kotlin/Native, skipping"
+            KOTLIN_NATIVE_HOME=""
         else
             log_command "Creating Kotlin/Native directory" \
                 mkdir -p "${KOTLIN_NATIVE_HOME}"

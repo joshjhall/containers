@@ -69,8 +69,9 @@ Cryptographic proof using the publisher's signing key. Highest security.
 
 SHA256 checksums stored in `lib/checksums.json`, tracked in git. Updated weekly
 by the `auto-patch` workflow. Lookup uses `jq` when available. A mismatch is a hard
-failure, so a stale pin breaks the build until it is corrected. So is a database
-that exists but can't be read, because a pin can't be ruled out.
+failure, so a stale pin blocks the install until it is corrected. So is a database
+that exists but can't be read, because a pin can't be ruled out. Callers decide
+whether that aborts the build or skips an optional tool.
 
 ### Tier 3 — Published Checksums
 
@@ -113,7 +114,7 @@ Total: ~20 direct dependents.
 | `verify_download`                | category, name, version, file [, arch] | 0/1/2   | Main entry — tries all tiers in order   |
 | `verify_signature_tier`          | language, version, file                | 0/1     | Tier 1: signature verification          |
 | `verify_pinned_checksum`         | type, name, version, file [, arch]     | 0/1/2   | Tier 2: pinned checksum lookup + verify |
-| `lookup_pinned_checksum`         | type, name, version [, arch]           | 0/1     | Tier 2: lookup only (echoes checksum)   |
+| `lookup_pinned_checksum`         | type, name, version [, arch]           | 0/1/2   | Tier 2: lookup only (echoes checksum)   |
 | `verify_published_checksum`      | name, version, file [, arch]           | 0/1/2   | Tier 3: language published checksums    |
 | `verify_tool_published_checksum` | name, version, file [, arch]           | 0/1/2   | Tier 3: tool registered fetcher         |
 | `register_tool_checksum_fetcher` | name, fetcher_fn                       | 0       | Register a Tier 3 fetcher for a tool    |
@@ -149,7 +150,7 @@ convention, which `verify_download` translates:
 | `1`  | No checksum available (fall through to the next tier)        |
 | `2`  | Checksum mismatch (hard fail — `verify_download` returns `1`) |
 
-`verify_pinned_checksum` also returns `2` when `checksums.json` can't be read.
+`lookup_pinned_checksum` and `verify_pinned_checksum` also return `2` when `checksums.json` can't be read.
 
 ## Change Protocol
 

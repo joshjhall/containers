@@ -475,8 +475,37 @@ test_tool_tier2_mismatch_hard_fails() {
 }
 
 test_unreadable_pin_database_hard_fails() {
-    _assert_tier2_hard_fails "tool" '{"tools": {'
-    _assert_tier2_hard_fails "tool" ''
+    local db
+    # Truncated, empty, whitespace only, wrong top level, wrong nested shape
+    for db in '{"tools": {' '' ' ' '[]' '{"tools":{"pinned":{"versions":[]}}}'; do
+        _assert_tier2_hard_fails "tool" "$db"
+    done
+}
+
+test_pin_lookup_without_jq_hard_fails() {
+    echo '{"languages":{},"tools":{}}' >"$TEST_TEMP_DIR/checksums.json"
+    echo "content" >"$TEST_TEMP_DIR/file.tgz"
+
+    local exit_code=0
+    _run_checksum_subshell "
+        export CHECKSUMS_DB='$TEST_TEMP_DIR/checksums.json'
+        jq() { return 127; }
+        verify_pinned_checksum 'tool' 'pinned' '1.0.0' '$TEST_TEMP_DIR/file.tgz'
+    " || exit_code=$?
+
+    assert_equals "2" "$exit_code" "verify_pinned_checksum returns 2 when jq can't run"
+}
+
+test_missing_pin_database_falls_through() {
+    echo "content" >"$TEST_TEMP_DIR/file.tgz"
+
+    local exit_code=0
+    _run_checksum_subshell "
+        export CHECKSUMS_DB='$TEST_TEMP_DIR/absent.json'
+        verify_pinned_checksum 'tool' 'pinned' '1.0.0' '$TEST_TEMP_DIR/file.tgz'
+    " || exit_code=$?
+
+    assert_equals "1" "$exit_code" "verify_pinned_checksum returns 1 when there is no database"
 }
 
 test_unpinned_version_falls_through() {
@@ -1013,6 +1042,8 @@ run_test test_verify_pinned_checksum_no_pin "verify_pinned_checksum returns 1 wh
 run_test test_language_tier2_mismatch_hard_fails "Language Tier 2 mismatch hard-fails, never Tier 3 or TOFU"
 run_test test_tool_tier2_mismatch_hard_fails "Tool Tier 2 mismatch hard-fails, never Tier 3 or TOFU"
 run_test test_unreadable_pin_database_hard_fails "Unreadable pin database hard-fails, never Tier 3 or TOFU"
+run_test test_pin_lookup_without_jq_hard_fails "Pin lookup hard-fails when jq can't run"
+run_test test_missing_pin_database_falls_through "Missing pin database falls through"
 run_test test_unpinned_version_falls_through "Unpinned version falls through to Tier 3, then Tier 4"
 
 # Tier architecture (static analysis)
