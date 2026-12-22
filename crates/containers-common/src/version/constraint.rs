@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use semver::{Comparator, Op, Version as SemverVersion, VersionReq};
+use semver::{Comparator, Op, Prerelease, Version as SemverVersion, VersionReq};
 
 use super::error::{IntersectError, VersionError};
 use super::parse::{Version, strip_prefix};
@@ -219,156 +219,50 @@ fn intersect_semver(
     }
 }
 
-/// Tests satisfiability of a combined `VersionReq` by deriving an
-/// interval `[lo, hi)` (or its inclusive variants) from the comparator
-/// list and checking it's non-empty.
+/// Tests whether any version satisfies `req`.
+///
+/// If one does, then so does one of the versions from [`lowest_candidates`], so
+/// it is enough to try those. The semver crate does the matching, which keeps
+/// its rules for partial versions and pre-releases out of this module.
 fn semver_req_satisfiable(req: &VersionReq) -> bool {
-    let mut lo: Option<(SemverVersion, bool)> = None;
-    let mut hi: Option<(SemverVersion, bool)> = None;
-    let mut pin: Option<SemverVersion> = None;
-
-    for c in &req.comparators {
-        match c.op {
-            Op::Exact => {
-                let v = comparator_lower(c);
-                if let Some(p) = &pin
-                    && *p != v
-                {
-                    return false;
-                }
-                pin = Some(v.clone());
-                lo = max_lo(lo.take(), Some((v.clone(), true)));
-                hi = min_hi(hi.take(), Some((v, true)));
-            }
-            Op::Greater => {
-                lo = max_lo(lo.take(), Some((comparator_lower(c), false)));
-            }
-            Op::GreaterEq => {
-                lo = max_lo(lo.take(), Some((comparator_lower(c), true)));
-            }
-            Op::Less => {
-                hi = min_hi(hi.take(), Some((comparator_lower(c), false)));
-            }
-            Op::LessEq => {
-                hi = min_hi(hi.take(), Some((comparator_lower(c), true)));
-            }
-            Op::Tilde => {
-                let l = comparator_lower(c);
-                let u = tilde_upper(c);
-                lo = max_lo(lo.take(), Some((l, true)));
-                hi = min_hi(hi.take(), Some((u, false)));
-            }
-            Op::Caret => {
-                let l = comparator_lower(c);
-                let u = caret_upper(c);
-                lo = max_lo(lo.take(), Some((l, true)));
-                hi = min_hi(hi.take(), Some((u, false)));
-            }
-            Op::Wildcard => {
-                let (l, u) = wildcard_bounds(c);
-                lo = max_lo(lo.take(), Some((l, true)));
-                hi = min_hi(hi.take(), Some((u, false)));
-            }
-            _ => {} // future-compat: ignore unknown ops in satisfiability check
-        }
-    }
-
-    if let Some(p) = pin {
-        if let Some((l, incl)) = &lo
-            && (*l > p || (*l == p && !incl))
-        {
-            return false;
-        }
-        if let Some((h, incl)) = &hi
-            && (*h < p || (*h == p && !incl))
-        {
-            return false;
-        }
-        return true;
-    }
-
-    match (&lo, &hi) {
-        (Some((l, li)), Some((h, hi_inc))) => match l.cmp(h) {
-            std::cmp::Ordering::Less => true,
-            std::cmp::Ordering::Equal => *li && *hi_inc,
-            std::cmp::Ordering::Greater => false,
-        },
-        _ => true,
-    }
+    req.matches(&SemverVersion::new(0, 0, 0))
+        || req.comparators.iter().flat_map(lowest_candidates).any(|v| req.matches(&v))
 }
 
-fn comparator_lower(c: &Comparator) -> SemverVersion {
-    SemverVersion {
-        major: c.major,
-        minor: c.minor.unwrap_or(0),
-        patch: c.patch.unwrap_or(0),
-        pre: c.pre.clone(),
-        build: semver::BuildMetadata::EMPTY,
-    }
-}
+/// Returns the versions at which a range can start because of `c`.
+///
+/// Releases that satisfy a comparator form one unbroken run, so the lowest
+/// release in a combined range is 0.0.0 or the lowest release of one of its
+/// comparators. A pre-release can only match when a comparator names a
+/// pre-release of the same `major.minor.patch`, so those are taken from `c` too.
+fn lowest_candidates(c: &Comparator) -> Vec<SemverVersion> {
+    let (major, minor, patch) = (c.major, c.minor.unwrap_or(0), c.patch.unwrap_or(0));
+    let release = SemverVersion::new(major, minor, patch);
+    let mut candidates = vec![release.clone()];
 
-fn tilde_upper(c: &Comparator) -> SemverVersion {
-    // `~1.2.3` → <1.3.0; `~1.2` → <1.3.0; `~1` → <2.0.0.
-    if c.minor.is_some() {
-        SemverVersion::new(c.major, c.minor.unwrap_or(0).saturating_add(1), 0)
-    } else {
-        SemverVersion::new(c.major.saturating_add(1), 0, 0)
+    if c.op == Op::Greater {
+        // `>1` starts at 2.0.0, `>1.2` at 1.3.0 and `>1.2.3` at 1.2.4. Offer the
+        // next version at each level: the ones too low to match are harmless,
+        // and the higher ones still apply when a lower level is at `u64::MAX`.
+        let next = [
+            patch.checked_add(1).map(|patch| SemverVersion::new(major, minor, patch)),
+            minor.checked_add(1).map(|minor| SemverVersion::new(major, minor, 0)),
+            major.checked_add(1).map(|major| SemverVersion::new(major, 0, 0)),
+        ];
+        candidates.extend(next.into_iter().flatten());
     }
-}
 
-fn caret_upper(c: &Comparator) -> SemverVersion {
-    // Caret bumps the leftmost non-zero component.
-    let major = c.major;
-    let minor = c.minor.unwrap_or(0);
-    let patch = c.patch.unwrap_or(0);
-    if major > 0 || c.minor.is_none() {
-        SemverVersion::new(major.saturating_add(1), 0, 0)
-    } else if minor > 0 || c.patch.is_none() {
-        SemverVersion::new(major, minor.saturating_add(1), 0)
-    } else {
-        SemverVersion::new(major, minor, patch.saturating_add(1))
+    if !c.pre.is_empty() {
+        // The lowest pre-release of all, the one named, and the next one up.
+        let pres = ["0".to_owned(), c.pre.to_string(), format!("{}.0", c.pre)];
+        candidates.extend(
+            pres.iter()
+                .filter_map(|pre| Prerelease::new(pre).ok())
+                .map(|pre| SemverVersion { pre, ..release.clone() }),
+        );
     }
-}
 
-fn wildcard_bounds(c: &Comparator) -> (SemverVersion, SemverVersion) {
-    // `*` is empty comparator list (handled upstream); here we have a
-    // partial wildcard like `1.*` (minor=None) or `1.2.*` (patch=None).
-    let major = c.major;
-    let lower = SemverVersion::new(major, c.minor.unwrap_or(0), 0);
-    let upper = if c.minor.is_none() {
-        SemverVersion::new(major.saturating_add(1), 0, 0)
-    } else {
-        SemverVersion::new(major, c.minor.unwrap_or(0).saturating_add(1), 0)
-    };
-    (lower, upper)
-}
-
-fn max_lo(
-    a: Option<(SemverVersion, bool)>,
-    b: Option<(SemverVersion, bool)>,
-) -> Option<(SemverVersion, bool)> {
-    match (a, b) {
-        (None, x) | (x, None) => x,
-        (Some((av, ai)), Some((bv, bi))) => match av.cmp(&bv) {
-            std::cmp::Ordering::Greater => Some((av, ai)),
-            std::cmp::Ordering::Less => Some((bv, bi)),
-            std::cmp::Ordering::Equal => Some((av, ai && bi)),
-        },
-    }
-}
-
-fn min_hi(
-    a: Option<(SemverVersion, bool)>,
-    b: Option<(SemverVersion, bool)>,
-) -> Option<(SemverVersion, bool)> {
-    match (a, b) {
-        (None, x) | (x, None) => x,
-        (Some((av, ai)), Some((bv, bi))) => match av.cmp(&bv) {
-            std::cmp::Ordering::Less => Some((av, ai)),
-            std::cmp::Ordering::Greater => Some((bv, bi)),
-            std::cmp::Ordering::Equal => Some((av, ai && bi)),
-        },
-    }
+    candidates
 }
 
 // ===== calver helpers =====

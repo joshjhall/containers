@@ -95,3 +95,145 @@ fn intersect_two_pins_differing_versions_is_empty() {
         IntersectError::Empty { .. }
     ));
 }
+
+/// Asserts that `a` and `b` intersect in either order, and that `witness`
+/// satisfies the combined constraint.
+fn assert_overlap(a: &str, b: &str, witness: &str) {
+    for (l, r) in [(a, b), (b, a)] {
+        let combined =
+            cn(l).intersect(&cn(r)).unwrap_or_else(|e| panic!("{l} and {r} should overlap: {e}"));
+        assert!(combined.matches(&ver(witness)), "{witness} should satisfy {l} and {r}");
+    }
+}
+
+/// Asserts that `a` and `b` have an empty intersection in either order.
+fn assert_conflict(a: &str, b: &str) {
+    for (l, r) in [(a, b), (b, a)] {
+        assert!(
+            matches!(cn(l).intersect(&cn(r)), Err(IntersectError::Empty { .. })),
+            "{l} and {r} should conflict"
+        );
+    }
+}
+
+#[test]
+fn intersect_partial_less_eq_covers_whole_series() {
+    // <=1.2 := <1.3.0; <=1 := <2.0.0
+    assert_overlap("<=1.2", ">=1.2.3", "1.2.3");
+    assert_conflict("<=1.2", ">=1.3.0");
+    assert_overlap("<=1", ">=1.2.3", "1.2.3");
+    assert_conflict("<=1", ">=2.0.0");
+}
+
+#[test]
+fn intersect_partial_exact_is_a_range() {
+    // =1.2 := >=1.2.0, <1.3.0; =1 := >=1.0.0, <2.0.0
+    assert_overlap("=1.2", ">=1.2.3", "1.2.3");
+    assert_overlap("=1.2", "=1.2.5", "1.2.5");
+    assert_conflict("=1.2", ">=1.3.0");
+    assert_conflict("=1.2", "<1.2.0");
+    assert_conflict("=1.2", "=1.3");
+    assert_conflict("=1.2", "=1.3.0");
+    assert_overlap("=1", ">=1.2.3", "1.2.3");
+    assert_overlap("=1", "=1.2", "1.2.0");
+    assert_conflict("=1", ">=2.0.0");
+    assert_conflict("=1", "=2");
+}
+
+#[test]
+fn intersect_bare_partial_is_a_range() {
+    // A bare `1.2` is normalised to `=1.2`.
+    assert_overlap("1.2", ">=1.2.3", "1.2.3");
+    assert_conflict("1.2", ">=1.3.0");
+}
+
+#[test]
+fn intersect_partial_greater_starts_at_next_series() {
+    // >1.2 := >=1.3.0; >1 := >=2.0.0
+    assert_overlap(">1.2", "<1.3.1", "1.3.0");
+    assert_overlap(">1.2", "=1.3.0", "1.3.0");
+    assert_conflict(">1.2", "<1.3.0");
+    assert_conflict(">1.2", "=1.2.9");
+    assert_overlap(">1", "<2.0.1", "2.0.0");
+    assert_conflict(">1", "<2.0.0");
+}
+
+#[test]
+fn intersect_full_versions_keep_exact_bounds() {
+    assert_overlap("<=1.2.0", ">=1.2.0", "1.2.0");
+    assert_overlap(">1.2.0", "<1.3.0", "1.2.1");
+    assert_conflict("<=1.2.0", ">=1.2.3");
+    assert_conflict("=1.2.0", ">=1.2.3");
+    assert_conflict(">1.2.0", "=1.2.0");
+}
+
+#[test]
+fn intersect_adjacent_full_versions_is_empty() {
+    // No version lies strictly between consecutive patches.
+    assert_conflict(">1.2.3", "<1.2.4");
+    assert_overlap(">1.2.3", "<=1.2.4", "1.2.4");
+}
+
+#[test]
+fn intersect_greater_carries_past_the_largest_component() {
+    let max = u64::MAX;
+    assert_overlap(&format!(">1.2.{max}"), "<1.4.0", "1.3.0");
+    assert_overlap(&format!(">1.{max}"), "<3.0.0", "2.0.0");
+    assert_overlap(&format!(">1.{max}.{max}"), "<3.0.0", "2.0.0");
+    assert_conflict(&format!(">{max}"), ">=1.0.0");
+}
+
+#[test]
+fn intersect_partial_bounds_handle_pre_releases() {
+    assert_conflict("=1.2", ">=1.3.0-alpha");
+    assert_conflict("<=1.2", ">=1.3.0-alpha");
+    assert_conflict("=1.2", "=1.2.3-alpha");
+    assert_overlap(">1.2", "<=1.3.0-alpha", "1.3.0-alpha");
+}
+
+#[test]
+fn intersect_agrees_with_semver_matching() {
+    // For every pair, `intersect` must succeed exactly when some version in the
+    // grid satisfies both sides. The grid extends past every bound used here.
+    let mut versions = Vec::new();
+    for major in 0..4 {
+        for minor in 0..5 {
+            for patch in 0..6 {
+                for pre in ["", "-0", "-alpha", "-alpha.0", "-beta"] {
+                    versions.push(ver(&format!("{major}.{minor}.{patch}{pre}")));
+                }
+            }
+        }
+    }
+
+    let bounds = [
+        "1",
+        "2",
+        "1.2",
+        "1.3",
+        "0.2.3",
+        "1.2.0",
+        "1.2.3",
+        "1.2.4",
+        "1.3.0",
+        "2.0.0",
+        "1.2.3-alpha",
+        "1.3.0-alpha",
+        "2.0.0-alpha",
+    ];
+    let mut exprs = vec!["1.*".to_owned(), "1.2.*".to_owned()];
+    for op in ["=", ">", ">=", "<", "<=", "~", "^"] {
+        exprs.extend(bounds.iter().map(|bound| format!("{op}{bound}")));
+    }
+
+    for left in &exprs {
+        for right in &exprs {
+            let (l, r) = (cn(left), cn(right));
+            // Match the combined list: semver decides pre-releases on the whole
+            // requirement, not on each side alone.
+            let both = cn(&format!("{left}, {right}"));
+            let expected = versions.iter().any(|v| both.matches(v));
+            assert_eq!(l.intersect(&r).is_ok(), expected, "{left} and {right}");
+        }
+    }
+}
