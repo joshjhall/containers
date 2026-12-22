@@ -41,3 +41,4 @@ Sub-index of [MEMORY.md](MEMORY.md): open when a test or CI job fails oddly, fla
 - [cargo injects SSL_CERT_DIR](cargo-injects-ssl-cert-dir.md) — empty SSL_CERT_FILE alone does not simulate a no-CA host under `cargo test`; empty both
 - [yq missing-key tag compare](yq-missing-key-tag-compare.md) — `(.k|tag) != "!!null"` selects an ABSENT key; test optional fields with has() + a passing no-field run
 - [Command-prefix fixer rewrites strings](command-prefix-fixer-rewrites-strings.md) — pre-commit fixer turns `| tr` into `| command tr` inside quoted expected-output strings; never run it on extensionless setup-* (breaks verbatim _LEGACY_SNIPPET)
+- [Memory write hook drops top-level type](memory-write-hook-drops-top-level-type.md) — Write-tool hook moves `type` under metadata (okf-missing-type); the bundle gate scans tracked files only, so `git add` before running it
