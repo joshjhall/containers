@@ -804,14 +804,18 @@ test_check_does_not_take_the_lock() {
     else
         fail_test "check blocked on the lock — a read-only query must not"
     fi
+    # Fast is not enough: a check that crashed on startup is fast too.
+    assert_equals "0" "$rc" "check ran to completion while the lock was held"
     teardown
 }
 
 # Print each command in suite file $1 that runs the repair script without a
 # scratch lock, as "<line>: <command>"; print "no repair calls found" if there
-# are none to judge. Safe calls name the wrapper, or a /nonexistent library that
-# stops the script before the lock. An unset CLAUDE_PLUGIN_LIB is unsafe: it
-# falls back to the installed library and so to the real lock.
+# are none to judge. Any command naming $REPAIR counts as a call, however it is
+# spelled, unless it only reads the file (assert_file_*, grep, the caller loop).
+# Safe calls name the wrapper, or a /nonexistent library that stops the script
+# before the lock. An unset CLAUDE_PLUGIN_LIB is unsafe: it falls back to the
+# installed library and so to the real lock.
 _calls_without_scratch_lock() {
     command awk '
         /^[[:space:]]*#/ { next }
@@ -819,7 +823,7 @@ _calls_without_scratch_lock() {
             if (cmd == "") start = NR
             cmd = cmd $0
             if (sub(/\\$/, "", cmd)) next
-            if (cmd ~ /bash "\$REPAIR"/) {
+            if (cmd ~ /\$[{]?REPAIR[}]?"/ && cmd !~ /assert_file_|command grep|for caller in/) {
                 calls++
                 if (cmd !~ /CLAUDE_PLUGIN_LIB="(\$TEST_PLUGIN_LIB"|\/nonexistent)/)
                     print start ": " cmd
@@ -847,6 +851,10 @@ test_no_repair_call_uses_the_real_lock() {
     command sed 's/CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB"//' "$suite" >"$copy"
     assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
         "a call with no CLAUDE_PLUGIN_LIB is caught"
+    command sed -e 's/="$TEST_PLUGIN_LIB"/="$PLUGIN_LIB"/' -e 's/bash \("[$]REPAIR"\)/\1/' \
+        "$suite" >"$copy"
+    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
+        "a call that runs the script directly is caught"
     : >"$copy"
     assert_equals "no repair calls found" "$(_calls_without_scratch_lock "$copy")" \
         "a scan that matches nothing is not a pass"
