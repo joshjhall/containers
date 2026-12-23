@@ -1029,7 +1029,7 @@ test_unknown_tool_returns_no_updater_case_for_every_file_type() {
     local file rc
 
     # One representative file name per branch of the outer `case "$file"`.
-    for file in Dockerfile setup.sh dev-tools.sh ci.yml some-unknown-file.txt; do
+    for file in Dockerfile setup.sh dev-tools.sh go-tools.txt ci.yml some-unknown-file.txt; do
         rc=0
         update_version "totally-unmapped-tool" "1.0.0" "1.0.1" "$file" >/dev/null 2>&1 || rc=$?
         if [ "$rc" -ne "$RC_NO_UPDATER_CASE" ]; then
@@ -1039,6 +1039,38 @@ test_unknown_tool_returns_no_updater_case_for_every_file_type() {
     done
 
     assert_true "$ok" "Every file-type branch returns RC_NO_UPDATER_CASE for an unmapped tool"
+}
+
+# ============================================================================
+# Test: a go-tools.txt bump rewrites exactly one row (#2041)
+# ============================================================================
+# protoc-gen-go is a prefix of protoc-gen-go-grpc, and goimports shares its
+# module with stress: neither neighbour may move.
+test_go_tools_bump_rewrites_one_row() {
+    source "$PROJECT_ROOT/bin/lib/common.sh"
+    source "$PROJECT_ROOT/bin/lib/version-utils.sh"
+    source "$PROJECT_ROOT/bin/lib/update-versions/updaters.sh"
+
+    # shellcheck disable=SC2034 # consumed by update_version() from the sourced updaters.sh
+    local DRY_RUN=false
+    local real="$PROJECT_ROOT/lib/features/lib/golang/go-tools.txt"
+    local dir table tool version rc expected
+    dir=$(command mktemp -d)
+    table="$dir/lib/features/lib/golang/go-tools.txt"
+    command mkdir -p "${table%/*}"
+
+    for tool in protoc-gen-go goimports benchstat; do
+        command cp "$real" "$table"
+        version="9.8.7"
+        [ "$tool" != "benchstat" ] || version="0.0.0-20270101000000-0123456789ab"
+        rc=0
+        PROJECT_ROOT="$dir" update_version "$tool" "0" "$version" "go-tools.txt" >/dev/null 2>&1 || rc=$?
+        assert_equals "0" "$rc" "$tool bump succeeds"
+        expected=$(command awk -v t="$tool" -v v="$version" '$1 == t {sub(/[^ ]+$/, v)} {print}' "$real")
+        assert_equals "$expected" "$(command cat "$table")" "only the $tool version changes"
+    done
+    assert_contains "$expected" "$version" "the expected table holds the new version"
+    command rm -rf "$dir"
 }
 
 # ============================================================================
@@ -1756,6 +1788,7 @@ run_test test_unknown_tool_fails_loudly "Unknown tool fails loudly instead of si
 run_test test_pin_action_rewrites_sha_pin "pin_action rewrites SHA-pinned action without corruption"
 run_test test_pin_action_preserves_pin_on_resolution_failure "pin_action preserves pin when SHA resolution fails"
 run_test test_unknown_tool_returns_no_updater_case_for_every_file_type "Every file-type branch returns RC_NO_UPDATER_CASE for an unmapped tool"
+run_test test_go_tools_bump_rewrites_one_row "A go-tools.txt bump rewrites exactly one row"
 run_test test_invalid_version_returns_distinct_code "Invalid version returns a code distinct from a missing case"
 run_test test_sed_metachar_version_refused_before_write "sed metacharacters in a version are refused before any write"
 run_test test_exit_code_contract "Exit-code contract: 2 on skipped updates (real and dry), 0 on clean runs"

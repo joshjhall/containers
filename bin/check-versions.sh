@@ -236,6 +236,13 @@ _add_feature_version() {
     [ -n "$ver" ] && add_tool "$tool_name" "$ver" "$source_label" || true
 }
 
+# Rows of the golang-dev tool table: BINARY MODULE SUBDIR VERSION
+_go_tools_rows() {
+    local table="$PROJECT_ROOT/lib/features/lib/golang/go-tools.txt"
+    [ -f "$table" ] || return 0
+    command awk 'NF && $1 !~ /^#/' "$table"
+}
+
 # Extract all versions from files
 extract_all_versions() {
     if [ "$OUTPUT_FORMAT" = "text" ]; then
@@ -377,6 +384,10 @@ extract_all_versions() {
 
     # Go dev tools from golang-dev.sh
     _add_feature_version GOLANGCI_LINT_VERSION "golangci-lint" "golang-dev.sh"
+    local go_tool go_version
+    while read -r go_tool _ _ go_version; do
+        add_tool "$go_tool" "$go_version" "go-tools.txt"
+    done < <(_go_tools_rows)
 
     # Kotlin dev tools from kotlin-dev.sh
     _add_feature_version KTLINT_VERSION "ktlint" "kotlin-dev.sh"
@@ -459,6 +470,10 @@ main() {
     # Check each tool
     for i in "${!TOOLS[@]}"; do
         local tool="${TOOLS[$i]}"
+        if [ "${VERSION_FILES[$i]}" = "go-tools.txt" ]; then
+            check_go_module "$tool" "$(_go_tools_rows | command awk -v t="$tool" '$1 == t {print $2}')"
+            continue
+        fi
         case "$tool" in
             Python) check_python ;;
             Node.js) check_nodejs ;;

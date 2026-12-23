@@ -110,6 +110,20 @@ any crate without a prebuilt binary. All are `--locked` and pinned to a
   refuses modules that target a newer Go minor than the one it was built with,
   so check for a matching release before moving `GO_VERSION` to a new minor
 
+### Via go install (in golang-dev.sh)
+
+- Every other Go tool, pinned in `lib/features/lib/golang/go-tools.txt` (one
+  row per tool) and checked against the Go module proxy. There are no per-tool
+  build args. A tool that can't be installed fails the build
+- With an older `GO_VERSION`, a tool that needs a newer Go is built with a
+  toolchain that `go` downloads for it (`GOTOOLCHAIN=auto`), which makes the
+  image larger
+- The tools are in `/usr/local/bin`, but `/cache/go/bin` comes first on `PATH`.
+  Images built before the pins put the tools there, so a persisted `/cache`
+  volume can still hold old copies that win. Delete those to use the pinned ones
+- goplay has no `go.mod`, so its one dependency (`skratchdot/open-golang`,
+  unchanged since 2020) resolves at build time and isn't pinned
+
 ### Via npm install -g (in node-dev.sh)
 
 - typescript
@@ -177,7 +191,7 @@ any crate without a prebuilt binary. All are `--locked` and pinned to a
   *second* uv pin, independent of the dev-tools.sh one; both are tracked
 - cargo-* extensions, bacon, sccache, tokei, just, mdbook, taplo-cli (rust-dev.sh)
 - cargo-nextest, cargo-llvm-cov, cargo-machete (rust-dev.sh)
-- golangci-lint (golang-dev.sh)
+- golangci-lint (golang-dev.sh) and every tool in `lib/features/lib/golang/go-tools.txt`
 - mold linker (rust-dev.sh; checked against `rui314/mold` GitHub releases)
 
 ✅ **CI template pins:**
