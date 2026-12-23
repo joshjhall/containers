@@ -10,8 +10,10 @@
 #     not just the basename
 #   - a $VAR/<name>.sh reference (entrypoint's $_RUNTIME_LIB) is expanded
 #     through that file's own assignment -- or, where it is computed
-#     (healthcheck's RUNTIME_LIB), through every lib-dir literal in the file --
-#     so a typo'd assignment or use-site variable fails too
+#     (healthcheck's RUNTIME_LIB, 42-workspace-fs-health.sh's
+#     $_fs_health_lib_dir), through every lib-dir literal in the file -- so a
+#     typo'd assignment or use-site variable fails too. The variable's name
+#     must contain RUNTIME or end in lib_dir / LIB_DIR
 #
 # The known consumers must be among those scanned, so a regex that matches
 # nothing cannot print the sentinel; a grep error fails rather than silently
@@ -30,12 +32,17 @@
 #                  default list)
 #
 # Shapes this does NOT recognize, so a typo in them is never seen: a lib-dir
-# variable whose name lacks RUNTIME (LIB_DIR=...; "$LIB_DIR/x.sh"), and a
+# variable named any other way (FRAGMENTS=...; "$FRAGMENTS/x.sh"), and a
 # runtime-built basename (.../lib/${name}.sh). For a computed variable it
 # trusts every lib-dir literal in the file, not the variable's own value. A
 # bare lib-dir literal it cannot pair with a fragment is not reported: comments
-# and healthcheck's own `echo "/opt/container-runtime/lib"` are that shape. No
-# installed consumer is written in an unrecognized shape today.
+# and healthcheck's own `echo "/opt/container-runtime/lib"` are that shape.
+#
+# Every expected consumer loads its fragments in a recognized shape. One also
+# has an unrecognized one: 42-workspace-fs-health.sh first probes each candidate
+# dir for a list of fragment names ("$candidate/$fragment"). A typo in that list
+# makes the script itself report the fragment as not found, which
+# test_runtime_lib_installed checks separately.
 
 root=""
 expect=()
@@ -71,7 +78,7 @@ fi
 
 libdir='/opt/container-[A-Za-z0-9_.-]+/lib[A-Za-z0-9_.-]*'
 lit="$libdir/[A-Za-z0-9_./-]+\\.sh"
-var='\$\{?_?[A-Z_]*RUNTIME[A-Z_]*\}?/[A-Za-z0-9_./-]+\.sh'
+var='\$\{?(_?[A-Z_]*RUNTIME[A-Z_]*|[A-Za-z0-9_]*(lib_dir|LIB_DIR))\}?/[A-Za-z0-9_./-]+\.sh'
 dirs=()
 for d in /usr/local/bin /usr/local/sbin /etc/container/startup /opt/container-runtime; do
     [ -d "$root$d" ] && dirs+=("$root$d")

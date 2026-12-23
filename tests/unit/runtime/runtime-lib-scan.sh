@@ -230,6 +230,100 @@ EOF
         "Under bash -c, a typo'd fragment must be reported"
 }
 
+# Write a consumer in 42-workspace-fs-health.sh's shape (#1973): the lib dir is
+# picked from candidates in a loop, and fragments are sourced through it.
+#   $1 installed candidate dir   $2 sourced fragment name
+candidate_consumer() {
+    consumer /usr/local/bin/c <<EOF
+_x_lib_dir=""
+_x_candidates=()
+_x_candidates+=("\$_x_script_dir/lib")
+_x_candidates+=("$1")
+for _x_candidate in "\${_x_candidates[@]}"; do
+    [ -f "\$_x_candidate/\$_x_fragment" ] && _x_lib_dir="\$_x_candidate"
+done
+source "\$_x_lib_dir/$2"
+EOF
+}
+
+test_good_candidate_dir_is_ok() {
+    make_lib
+    candidate_consumer /opt/container-runtime/lib good.sh
+    assert_equals "consumers-ok" "$(scan /usr/local/bin/c)" \
+        "A consumer that picks its lib dir from candidates must be seen and resolve"
+}
+
+test_typo_candidate_fragment() {
+    make_lib
+    candidate_consumer /opt/container-runtime/lib absent.sh
+    assert_equals "missing: /usr/local/bin/c:\$_x_lib_dir/absent.sh@/opt/container-runtime/lib unseen: errors: " \
+        "$(scan /usr/local/bin/c)" \
+        "A typo'd fragment behind a candidate-picked lib dir must be reported"
+}
+
+# The second typo no longer looks like a lib-dir literal at all, so there is no
+# directory left to try: the ref must be reported bare, not skipped.
+test_typo_candidate_directory() {
+    make_lib
+    candidate_consumer /opt/container-runtim/lib good.sh
+    assert_equals "missing: /usr/local/bin/c:\$_x_lib_dir/good.sh@/opt/container-runtim/lib unseen: errors: " \
+        "$(scan /usr/local/bin/c)" \
+        "A typo'd candidate lib dir must be reported"
+    candidate_consumer /opt/container-runtime/lbi good.sh
+    assert_equals "missing: /usr/local/bin/c:\$_x_lib_dir/good.sh unseen: errors: " \
+        "$(scan /usr/local/bin/c)" \
+        "A candidate that no longer looks like a lib dir must be reported"
+}
+
+test_typo_uppercase_lib_dir_fragment() {
+    make_lib
+    consumer /usr/local/bin/c <<'EOF'
+LIB_DIR="/opt/container-runtime/lib"
+source "${LIB_DIR}/absent.sh"
+EOF
+    assert_equals "missing: /usr/local/bin/c:\${LIB_DIR}/absent.sh@/opt/container-runtime/lib unseen: errors: " \
+        "$(scan /usr/local/bin/c)" \
+        "A typo'd fragment behind \${LIB_DIR} must be reported"
+}
+
+# Lay out the real runtime tree and the four expected consumers under the
+# fixture root, at the paths the Dockerfile installs them to.
+install_source_tree() {
+    local root="$TEST_TEMP_DIR" runtime="$CONTAINERS_DIR/lib/runtime"
+    command mkdir -p "$root/opt" "$root/usr/local/bin" "$root/etc/container/startup"
+    command cp -r "$runtime" "$root/opt/container-runtime"
+    command cp -r "$CONTAINERS_DIR/lib/shared" "$root/opt/container-runtime/shared"
+    command cp "$runtime/entrypoint.sh" "$root/usr/local/bin/entrypoint"
+    command cp "$runtime/workspace-fs-health-cron.sh" "$root/usr/local/bin/workspace-fs-health-cron"
+    command cp "$CONTAINERS_DIR/bin/healthcheck.sh" "$root/usr/local/bin/healthcheck"
+    command cp "$runtime/42-workspace-fs-health.sh" "$root/etc/container/startup/"
+}
+
+# The integration test runs only after merge, so a consumer refactored into a
+# shape the scan cannot see turned main red (#2059). This runs the same scan,
+# with its default --expect list, over the source tree before merge.
+test_source_tree_consumers_ok() {
+    install_source_tree
+    assert_equals "consumers-ok" "$(bash "$SCAN_SCRIPT" --root "$TEST_TEMP_DIR" 2>&1)" \
+        "Every real consumer must be recognized, and its references must resolve"
+}
+
+# Being seen is not enough: each fs-health fragment must itself be resolved.
+# Both the startup copy and the runtime-tree copy of the script are scanned.
+test_source_tree_fs_health_fragments_resolved() {
+    install_source_tree
+    local lib="$TEST_TEMP_DIR/opt/container-runtime/lib" name ref
+    for name in repo-tree worktrees discovery; do
+        name="workspace-fs-health-$name.sh"
+        ref="42-workspace-fs-health.sh:\$_fs_health_lib_dir/$name@/opt/container-runtime/lib"
+        command mv "$lib/$name" "$TEST_TEMP_DIR/$name"
+        assert_equals "missing: /etc/container/startup/$ref /opt/container-runtime/$ref unseen: errors: " \
+            "$(bash "$SCAN_SCRIPT" --root "$TEST_TEMP_DIR" 2>&1)" \
+            "A missing $name must be reported against its consumer"
+        command mv "$TEST_TEMP_DIR/$name" "$lib/$name"
+    done
+}
+
 # Run tests
 run_test test_good_consumer_is_ok "Resolvable consumer yields consumers-ok"
 run_test test_typo_fragment_basename "Typo'd fragment basename is reported"
@@ -244,6 +338,12 @@ run_test test_grep_error_is_reported "Grep error lands in errors:"
 run_test test_default_expect_list "Default --expect list requires the four installed consumers"
 run_test test_valueless_flag_fails "Valueless trailing flag exits 2 instead of hanging"
 run_test test_bash_c_invocation "Scan behaves the same when run via bash -c"
+run_test test_good_candidate_dir_is_ok "Candidate-picked lib dir is seen and resolves"
+run_test test_typo_candidate_fragment "Typo'd fragment behind a candidate-picked lib dir is reported"
+run_test test_typo_candidate_directory "Typo'd candidate lib dir is reported"
+run_test test_typo_uppercase_lib_dir_fragment "Typo'd fragment behind \${LIB_DIR} is reported"
+run_test test_source_tree_consumers_ok "Real consumers in the source tree are all recognized"
+run_test test_source_tree_fs_health_fragments_resolved "Each real fs-health fragment is resolved"
 
 # Generate test report
 generate_report
