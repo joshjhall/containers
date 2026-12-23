@@ -106,6 +106,8 @@ case "$method $path" in
         ;;
     "PATCH repos/o/r/releases/"*)
         [ "$(command jq --argjson i "$id" '.[] | select(.id == $i) | .draft' "$db")" = true ] || exit 1
+        # GitHub detaches a draft from its tag when an edit omits tag_name.
+        save --argjson i "$id" --arg t "${tag:-untagged-$id}" 'map(if .id == $i then .tag_name = $t else . end)'
         [ -z "$body" ] || save --argjson i "$id" --arg b "$body" 'map(if .id == $i then .body = $b else . end)'
         [ -z "$name" ] || save --argjson i "$id" --arg n "$name" 'map(if .id == $i then .name = $n else . end)'
         [ -z "$pre" ] || save --argjson i "$id" --argjson p "$pre" 'map(if .id == $i then .prerelease = $p else . end)'
@@ -167,9 +169,15 @@ test_leftover_draft_is_reused() {
     assert_equals 0 "$RC" "a leftover draft is finished ($OUT)"
     assert_equals "5 false the notes" "$(_state '.[] | select(.tag_name == "v1.2.3") | "\(.id) \(.draft) \(.body)"')" \
         "the same draft gets the new notes and is published"
-    assert_equals "$TAG false" "$(_state '.[1] | "\(.name) \(.prerelease)"')" "its title and prerelease flag are reset"
+    assert_equals "$TAG $TAG false" "$(_state '.[1] | "\(.tag_name) \(.name) \(.prerelease)"')" "it keeps its tag; title and prerelease flag are reset"
     assert_equals "$ALL_NAMES" "$(_state '[.[1].assets[].name] | sort_by(.) | join(",")')" "it has every asset"
     assert_equals 8 "$(_state '.[1].assets[] | select(.name == "image-digests.txt") | .size')" "its old asset is replaced"
+
+    # Notes that couldn't be updated must not go out with the old ones.
+    _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"old","assets":[]}]'
+    _run "FAKE_API_FAIL=PATCH repos/o/r/releases/5" -- "$TAG" notes.md "${FILES[@]}"
+    _assert_not_published "a draft that can't be updated"
+    assert_equals 0 "$(command grep -c 'release upload' "$WORK/calls" || true)" "nothing is uploaded to it"
 
     # Published files can't be removed, so an unknown one stops the release.
     _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"","assets":[{"name":"image-digests.txt","size":1,"state":"uploaded"},{"name":"other.zip","size":1,"state":"uploaded"},{"name":"stray.zip","size":1,"state":"uploaded"}]}]'
@@ -201,6 +209,7 @@ test_failed_run_can_be_repeated() {
     _setup '[]'
     _run FAKE_UPLOAD=fail -- "$TAG" notes.md "${FILES[@]}"
     _assert_not_published "first run"
+    assert_equals 3 "$(command grep -c 'release upload' "$WORK/calls")" "it gives up after three attempts"
     _run -- "$TAG" notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "the second run finishes the draft ($OUT)"
     assert_equals "1 false" "$(_state '"\(length) \(.[0].draft)"')" "there is one release, published"
@@ -253,6 +262,7 @@ test_rehearsal() {
     assert_equals 0 "$RC" "a rehearsal needs no tag ($OUT)"
     assert_contains "$OUT" "all 4 assets" "it checks the filled draft"
     assert_equals 0 "$(command grep -c 'draft=false' "$WORK/calls" || true)" "it never publishes"
+    assert_equals 1 "$(command grep -c -- '-X PATCH' "$WORK/calls")" "it tries the update a retry makes"
     assert_equals 5 "$(_state '[.[].id] | join(",")')" "its draft is gone and others are untouched"
 
     _setup "[$other]"

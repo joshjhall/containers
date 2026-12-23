@@ -104,6 +104,13 @@ _check_complete() {
     return 1
 }
 
+# _update_draft: give the draft this run's title and notes. An edit without
+# tag_name would detach the draft from its tag.
+_update_draft() {
+    command gh api -X PATCH "$API/$ID" -f "tag_name=$TAG" -f "name=$TAG" \
+        -F prerelease=false -F "body=@$NOTES" --silent || _die "could not update the draft"
+}
+
 # The list includes drafts, which the by-tag endpoint hides. It also tells "no
 # release" (empty) apart from an API error (non-zero).
 found="$(TAG="$TAG" command gh api --paginate "$API?per_page=100" \
@@ -132,8 +139,7 @@ fi
 
 if [ -n "$ID" ]; then
     printf 'Reusing the unpublished draft %s for %s.\n' "$ID" "$TAG"
-    command gh api -X PATCH "$API/$ID" -f "name=$TAG" -F prerelease=false \
-        -F "body=@$NOTES" --silent || _die "could not update the draft"
+    _update_draft
 else
     ID="$(command gh api -X POST "$API" -f "tag_name=$TAG" -f "name=$TAG" \
         -F "body=@$NOTES" -F draft=true --jq .id)" || _die "could not create the draft"
@@ -156,6 +162,8 @@ if [ "$REHEARSE" = true ]; then
     trap _delete_draft EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    # Only a retry updates a draft, so rehearse that call here.
+    _update_draft
 fi
 
 attempt=1
@@ -175,7 +183,7 @@ if [ "$REHEARSE" = true ]; then
     exit 0
 fi
 
-draft="$(command gh api -X PATCH "$API/$ID" -F draft=false --jq .draft)" ||
-    _die "could not publish $TAG; re-run to retry"
-[ "$draft" = "false" ] || _die "GitHub still reports $TAG as a draft"
+state="$(command gh api -X PATCH "$API/$ID" -f "tag_name=$TAG" -F draft=false \
+    --jq '"\(.draft) \(.tag_name)"')" || _die "could not publish $TAG; re-run to retry"
+[ "$state" = "false $TAG" ] || _die "GitHub did not publish $TAG as asked (draft, tag: $state)"
 printf 'Published %s.\n' "$TAG"
