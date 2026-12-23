@@ -41,7 +41,9 @@ fi
 #   $1 - File path
 #
 # Returns:
-#   2 always (unverified/TOFU - no external verification available)
+#   1 if no hash could be computed (sha256sum failed, or its output was empty)
+#   2 otherwise (unverified/TOFU - no external verification available)
+#   Never 0.
 #
 # Note: This doesn't provide real verification, just ensures file integrity.
 #       Returns 2 (not 0) so callers can distinguish "verified" (0) from
@@ -67,7 +69,11 @@ verify_calculated_checksum() {
     log_message ""
 
     local checksum
-    checksum=$(sha256sum "$file" | command awk '{print $1}')
+    if ! checksum=$(sha256sum "$file") || [ -z "$checksum" ]; then
+        log_error "Could not compute a SHA256 for $file"
+        return 1
+    fi
+    checksum="${checksum%% *}"
 
     log_message "   Calculated SHA256: $checksum"
     log_message "   ⚠️  TIER 4: File integrity recorded (no external verification)"

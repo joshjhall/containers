@@ -123,7 +123,7 @@ Total: ~20 direct dependents.
 
 | Function                     | Parameters | Returns | Description                                 |
 | ---------------------------- | ---------- | ------- | ------------------------------------------- |
-| `verify_calculated_checksum` | file       | 2       | Tier 4: calculate + warn (always returns 2) |
+| `verify_calculated_checksum` | file       | 1/2     | Tier 4: calculate + warn (never returns 0)  |
 | `print_tofu_summary`         | (none)     | 0       | Print end-of-build TOFU report              |
 
 ### Return Code Convention
@@ -151,9 +151,10 @@ convention, which `verify_download` translates:
 | `2`   | Checksum mismatch (hard fail — `verify_download` returns `1`)                   |
 | other | The check didn't run, e.g. `127` for a missing function (hard fail, like `2`)  |
 
-The Tier 4 function (`verify_calculated_checksum`) only returns `2`. Any other
-status means it didn't run, so `verify_download` returns `1` and
-`verify_download_or_fail` rejects the download.
+The Tier 4 function (`verify_calculated_checksum`) returns `2` when it computed
+a hash and `1` when it couldn't, e.g. because the file or `sha256sum` is missing.
+Any other status means it didn't run. On anything but `2`, `verify_download`
+returns `1` and `verify_download_or_fail` rejects the download.
 
 `lookup_pinned_checksum` and `verify_pinned_checksum` also return `2` when `checksums.json` can't be read.
 
