@@ -192,16 +192,33 @@ the job's outcome depends on: `crates/`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain*`, `.cargo/`, `clippy.toml`, `.rustfmt.toml`, `VERSION`,
 `ci.yml`, `bin/read-librarian-pin.sh`, and a Dockerfile change to a
 `LIBRARIAN_REF` line (the render.sh parity pin). Push to main, `v*` tags, the nightly
-schedule, and `workflow_dispatch` always run all three — `build` needs them.
+schedule, and `workflow_dispatch` always run all three.
 `rust-latest-stable` follows the same skip.
 
+Where macOS runs depends on what it should gate (#2075). GitHub cancels a macOS
+job when it has no free runner, and that used to skip every image build on main:
+
+- **Branch push or dispatch:** macOS runs in its own job, `rust-test-macos`.
+  `build` needs only `rust-test` (Linux + Windows), so images, integration tests
+  and security checks run without it. `Rust Tests` and the run still fail.
+- **`v*` tag:** macOS stays in the `rust-test` matrix, so `build` can't push
+  release images before it passes. `release` and `release-binaries` also need
+  `Rust Tests`, so no GitHub Release is created without it.
+- **PR and nightly:** macOS stays in the matrix; `build` doesn't run.
+
+Don't add `rust-test-macos` to `build`'s `needs`, even with a tolerant `if:`:
+`build` would wait for the runner again.
+[`tests/unit/release-macos-gate.sh`](../../tests/unit/release-macos-gate.sh)
+simulates each of these paths from the shipped workflow.
+
 [`bin/rust-test-matrix.sh`](../../bin/rust-test-matrix.sh), run by the
-`rust-changes` job (`Rust Test Matrix`), emits `run=true|false` plus the OS list,
-and fails safe to `run=true` and the full matrix if the diff cannot be computed.
+`rust-changes` job (`Rust Test Matrix`), emits `run=true|false`, the OS list and
+`macos_separate=true|false`, and fails safe to `run=true` and the full matrix if the diff cannot be computed.
 The per-OS legs carry a templated name, so the required context is the
 always-running rollup **`Rust Tests`** (`rust-test-result`), the same pattern as
 `PR Tier`. It passes when the detector succeeded and either every leg succeeded
-or `rust-test` was skipped **because the detector said `run=false`**. Any other
+or `rust-test` was skipped **because the detector said `run=false`**. When macOS
+ran separately, `rust-test-macos` must have succeeded too. Any other
 skip, a cancelled leg, or a failed detector is never a pass (#904). Tested by
 [`tests/unit/required-checks-rust-tests.sh`](../../tests/unit/required-checks-rust-tests.sh).
 
@@ -215,7 +232,8 @@ after merge. PR-tier jobs are the required contexts or feed one.
 | `test` (Run Tests)                              | ✅ diff-scoped lint | ✅ full | ✅ full | ✅ | Required context; the only shell/unit gate |
 | `lint-ai-templates`                             | ✅ (no-op unless templates change) | ✅ | ✅ | ✅ | Seconds when skipped; cheap |
 | `rust-changes` (Rust Test Matrix)               | ✅ | ✅ | ✅ | ✅ | Decides whether rust-test runs, and on which OSes |
-| `rust-test` (Rust Tests (stibbons) — *os*)      | skipped unless Rust paths change, then all 3 | all 3 | all 3 | all 3 | macOS/Windows are the scarce, 10×/2×-billed runners |
+| `rust-test` (Rust Tests (stibbons) — *os*)      | skipped unless Rust paths change, then all 3 | Linux + Windows | all 3 | all 3 | macOS/Windows are the scarce, 10×/2×-billed runners |
+| `rust-test-macos` (Rust Tests (stibbons) — macos-26) | — | ✅ | — | — (in `rust-test`) | Keeps `build` from waiting for a macOS runner (#2075) |
 | `rust-test-result` (Rust Tests)                 | ✅ | ✅ | ✅ | ✅ | Required-context rollup |
 | `rust-latest-stable`                            | ✅ if Rust paths change (non-blocking) | ✅ | ✅ | ✅ | One ubuntu runner; early warning for the next MSRV bump |
 | `build` (Build (Merge Tier))                    | — | ✅ | — | ✅ | Merge tier; the PR tier covers PRs |
@@ -223,7 +241,8 @@ after merge. PR-tier jobs are the required contexts or feed one.
 | `debian-version-test`                           | — | ✅ | — | ✅ | Heavy; merge tier |
 | `security-test`, `security-scan`                | — | ✅ | — | ✅ | Need `build`; `security-scan.yml` also runs weekly |
 | `benchmark`                                     | — | ✅ (main only) | — | — | Trend data, not a gate |
-| `release`                                       | — | — | — | ✅ | Publishes the release |
+| `release-binaries`                              | — | — | — | ✅ | Calls `release-binaries.yml` after `Rust Tests` passes; creates the GitHub Release |
+| `release`                                       | — | — | — | ✅ | Signs and attests the images |
 
 Nightly runs only the jobs without a `push`/`workflow_dispatch` gate; the
 merge-tier jobs are deliberately left on push so a nightly is a cheap full

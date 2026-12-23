@@ -516,8 +516,10 @@ jobs:
   # =====================================
   # PR tier (#1593, #1653): a PR that touches no Rust input skips rust-test
   # (run=false) and `Rust Tests` passes on that skip; one touching crates/,
-  # Cargo.{toml,lock} or rust-toolchain* runs all three OSes, as do push, tags,
-  # schedule and dispatch (`build` needs the full matrix).
+  # Cargo.{toml,lock} or rust-toolchain* runs all three OSes, as does every
+  # other event. On a branch push or dispatch macOS runs in rust-test-macos, so
+  # `build` doesn't wait for a macOS runner; on tags it stays in rust-test's
+  # matrix, so `build` can't publish release images before it passes (#2075).
   # bin/rust-test-matrix.sh decides and fails safe to run=true + FULL.
   rust-changes:
     name: Rust Test Matrix
@@ -526,6 +528,7 @@ jobs:
     outputs:
       run: ${{ steps.matrix.outputs.run }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      macos_separate: ${{ steps.matrix.outputs.macos_separate }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -537,9 +540,10 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          out=$(bin/rust-test-matrix.sh "$EVENT_NAME" "$BASE_REF")
+          out=$(bin/rust-test-matrix.sh "$EVENT_NAME" "$BASE_REF" "$REF")
           echo "rust-test decision:"
           echo "$out"
           echo "$out" >>"$GITHUB_OUTPUT"
@@ -554,7 +558,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.rust-changes.outputs.matrix) }}
-    steps:
+    # Shared with rust-test-macos below through this anchor.
+    steps: &rust-test-steps
       - name: Disable CRLF conversion
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
@@ -602,16 +607,28 @@ jobs:
       - name: Verify build
         run: cargo build --workspace
 
+  # The macOS leg on branch pushes and dispatches (#2075). Never add this job to
+  # `build`'s needs: `build` would wait for the macOS runner again. It still
+  # counts: `Rust Tests` below fails unless it passes.
+  rust-test-macos:
+    name: Rust Tests (stibbons) — macos-26
+    needs: rust-changes
+    if: needs.rust-changes.outputs.macos_separate == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps: *rust-test-steps
+
   # Required-check rollup for rust-test (#1593, #904). The matrix legs carry a
   # templated, shape-dependent name, so branch protection points at this one
   # literal context instead. Fail closed: the matrix detector must have
   # succeeded, and every leg must have run and passed — EXCEPT that a skipped
   # rust-test passes when the detector explicitly said run=false (a PR with no
   # Rust input, #1653). Skipped with run=true or an empty run, or cancelled,
-  # is never a pass.
+  # is never a pass. macOS must have passed too, in whichever job the detector
+  # put it (#2075); the release jobs rely on that.
   rust-test-result:
     name: Rust Tests
-    needs: [rust-changes, rust-test]
+    needs: [rust-changes, rust-test, rust-test-macos]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -620,15 +637,26 @@ jobs:
         env:
           DETECT_RESULT: ${{ needs.rust-changes.result }}
           TEST_RESULT: ${{ needs.rust-test.result }}
+          MACOS_RESULT: ${{ needs.rust-test-macos.result }}
+          MACOS_SEPARATE: ${{ needs.rust-changes.outputs.macos_separate }}
           RUN: ${{ needs.rust-changes.outputs.run }}
           MATRIX: ${{ needs.rust-changes.outputs.matrix }}
         run: |
           set -euo pipefail
-          echo "rust-changes=${DETECT_RESULT} run=${RUN:-<none>} rust-test=${TEST_RESULT} matrix=${MATRIX:-<none>}"
+          echo "rust-changes=${DETECT_RESULT} run=${RUN:-<none>} rust-test=${TEST_RESULT} matrix=${MATRIX:-<none>} macos_separate=${MACOS_SEPARATE:-<none>} rust-test-macos=${MACOS_RESULT}"
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "::error::Rust test matrix detector did not succeed (${DETECT_RESULT})"
             exit 1
           fi
+          # macOS runs in exactly one place, so its own job must have passed
+          # when the detector asked for it and been skipped when it didn't.
+          case "${MACOS_SEPARATE:-}:${MACOS_RESULT}" in
+            true:success | false:skipped) ;;
+            *)
+              echo "::error::rust-test-macos did not pass (${MACOS_RESULT}, macos_separate=${MACOS_SEPARATE:-<none>})"
+              exit 1
+              ;;
+          esac
           if [ "$TEST_RESULT" = "skipped" ] && [ "${RUN:-}" = "false" ]; then
             echo "Rust Tests skipped: no Rust input changed"
             exit 0
@@ -637,7 +665,11 @@ jobs:
             echo "::error::rust-test did not pass (${TEST_RESULT})"
             exit 1
           fi
-          echo "Rust Tests passed on ${MATRIX}"
+          if [ "$MACOS_SEPARATE" = "false" ] && [[ "${MATRIX:-}" != *'"macos-'* ]]; then
+            echo "::error::macOS was in neither rust-test-macos nor the rust-test matrix"
+            exit 1
+          fi
+          echo "Rust Tests passed on ${MATRIX} (separate macOS job: ${MACOS_SEPARATE})"
 
   # Early warning for the next Rust release. The build chain is frozen at the
   # MSRV (rust-test above; #1111), so a new stable's lints never break CI on
@@ -690,6 +722,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     # Never sees a skipped rust-test: run=false is PR-only, and build is not.
+    # Not rust-test-macos: listing it here would wait for a macOS runner (#2075).
     needs: [test, rust-test]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     permissions:
@@ -1324,12 +1357,34 @@ jobs:
   # =====================================
   # Release Stage
   # =====================================
+  # The first upload creates the GitHub Release, so it waits for the Rust tests,
+  # macOS included (#2075).
+  #
+  # Both jobs here spell out the results they need. rust-test-macos is skipped
+  # on tags, and the implicit success() is false when ANY ancestor was skipped.
+  release-binaries:
+    name: Release Binaries
+    needs: rust-test-result
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.rust-test-result.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      publish: true
+
   release:
     name: Create Release
     runs-on: ubuntu-26.04
     timeout-minutes: 45
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Waits for release-binaries without requiring it to pass: a published
+    # release is immutable, so the binaries have to be attached first.
+    needs: [build, rust-test-result, release-binaries]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success' &&
+      needs.rust-test-result.result == 'success'
     permissions:
       contents: write
       packages: write # Required for Cosign to push signature blobs
