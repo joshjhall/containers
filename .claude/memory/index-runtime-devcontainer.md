@@ -14,3 +14,4 @@ Sub-index of [MEMORY.md](MEMORY.md): open when debugging the entrypoint, UID han
 - [logger without a syslog daemon](logger-without-syslog-daemon.md) — no /dev/log in these images
 - [jsonc-merge helper (#529)](jsonc-merge-helper-529.md) — Node CLI + jsonc-parser for comment-preserving Zed settings.json merges
 - [claude-setup template stamp re-sync](claude-setup-template-stamp-resync.md) — bundled ~/.claude artifacts re-sync via content stamp (#574)
+- [Container started from another repo's image](container-from-wrong-repo-image.md) — docker/cargo missing though compose enables them; copy tools from the right image via the mounted socket
