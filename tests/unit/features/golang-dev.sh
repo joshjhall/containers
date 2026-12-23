@@ -423,18 +423,22 @@ test_go_tools_no_unpinned_install() {
 }
 
 # Runs install_go_tools on table $1 with a stub go that logs its arguments to
-# $TEST_TEMP_DIR/calls and fails for packages containing $FAIL_ON. The stub
-# also reads stdin, which must not consume table rows.
+# $TEST_TEMP_DIR/calls and fails for packages containing $FAIL_ON: always, or
+# only the first time when $FAIL_ONCE is a path to use as a marker. The stub also
+# reads stdin, which must not consume table rows.
 run_install_go_tools() {
     : >"$TEST_TEMP_DIR/calls"
     command cat >"$TEST_TEMP_DIR/go" <<'EOF'
 #!/bin/bash
 command cat >/dev/null
 echo "$*" >>"$CALLS"
-[ -z "${FAIL_ON:-}" ] || [[ "$*" != *"$FAIL_ON"* ]]
+[ -n "${FAIL_ON:-}" ] && [[ "$*" == *"$FAIL_ON"* ]] || exit 0
+[ -n "${FAIL_ONCE:-}" ] && [ -e "$FAIL_ONCE" ] && exit 0
+[ -z "${FAIL_ONCE:-}" ] || : >"$FAIL_ONCE"
+exit 1
 EOF
     chmod +x "$TEST_TEMP_DIR/go"
-    CALLS="$TEST_TEMP_DIR/calls" RETRY_MAX_ATTEMPTS=1 env -u BASH_ENV bash -c '
+    CALLS="$TEST_TEMP_DIR/calls" RETRY_MAX_ATTEMPTS="${ATTEMPTS:-1}" RETRY_INITIAL_DELAY=0 env -u BASH_ENV bash -c '
         set -euo pipefail
         log_message() { echo "$*"; }
         log_error() { echo "ERROR: $*"; }
@@ -465,6 +469,15 @@ test_go_tools_install_failure_aborts() {
     assert_equals "1" "$rc" "a failed install fails the script"
     assert_contains "$out" "ERROR: Failed to install staticcheck" "the error names the tool"
     assert_not_contains "$out" "install finished" "nothing runs after the failure"
+}
+
+# Test: an install that fails once is retried
+test_go_tools_install_retries() {
+    local out
+    out="$(ATTEMPTS=2 FAIL_ON=staticcheck FAIL_ONCE="$TEST_TEMP_DIR/failed" \
+        run_install_go_tools "$GO_TOOLS_TABLE")" || true
+    assert_contains "$out" "install finished" "a second attempt succeeds"
+    assert_equals "2" "$(command grep -c 'cmd/staticcheck@' "$TEST_TEMP_DIR/calls")" "staticcheck was tried twice"
 }
 
 # Test: SKIP_LSP_INSTALL skips gopls, logs it, and installs the rest
@@ -563,6 +576,7 @@ run_test test_go_tools_table_pins "Go tools table pins exact versions"
 run_test test_go_tools_no_unpinned_install "No unpinned or swallowed go install"
 run_test test_go_tools_install_requests_pins "Go tools install at their pins"
 run_test test_go_tools_install_failure_aborts "A failed Go tool install aborts"
+run_test test_go_tools_install_retries "A failed Go tool install is retried"
 run_test test_go_tools_install_skips_gopls "SKIP_LSP_INSTALL skips only gopls"
 run_test test_final_checks_abort_on_failure "A broken tool fails the final checks"
 run_test test_go_tools_install_keeps_unterminated_row "A last row without a newline is installed"
