@@ -254,15 +254,20 @@ fn cache_dirs_are_exported_and_chowned_after_the_install() {
     assert_eq!(programs(&host), ["gem", "chown"]);
 
     // A failed install may have written there too. Its error wins over chown's.
-    let mut host = Host::new();
-    host.options.user_override = Some("nobody".into());
-    for program in ["gem", "chown"] {
-        let outcome = CommandOutcome { status: Some(1), stdout: Vec::new(), stderr: Vec::new() };
-        host.runner.set_outcome(program, outcome);
+    for (failing, reported) in [(vec!["chown"], "chown"), (vec!["gem", "chown"], "gem")] {
+        let mut host = Host::new();
+        host.options.user_override = Some("nobody".into());
+        for program in failing {
+            let (stdout, stderr) = (Vec::new(), Vec::new());
+            host.runner.set_outcome(program, CommandOutcome { status: Some(1), stdout, stderr });
+        }
+        let err = host.install(&resolved).1.unwrap_err();
+        assert!(
+            matches!(err, LuggageError::InstallStageFailed { stage, .. } if stage == reported),
+            "{err:?}"
+        );
+        assert_eq!(programs(&host), ["gem", "chown"]);
     }
-    let err = host.install(&resolved).1.unwrap_err();
-    assert!(matches!(err, LuggageError::InstallStageFailed { stage: "gem", .. }), "{err:?}");
-    assert_eq!(programs(&host), ["gem", "chown"]);
 }
 
 /// `gem` hands everything after `--` to the extension build, so a gem path

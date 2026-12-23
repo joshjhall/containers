@@ -433,11 +433,12 @@ fn pick_for_language<'a>(
 ) -> Result<&'a ToolVersion> {
     // Checked over every version, not just the candidates: a release that
     // dropped its constraint is still a release of a tool that has one.
+    // Optional edges do not count, since they never exclude a version.
     let related = entry.index.language_target.as_ref().is_some_and(|t| t.tool == language.tool)
         || entry
             .versions
             .values()
-            .any(|doc| doc.requires.iter().flatten().any(|d| d.tool == language.tool));
+            .any(|doc| hard_requirements(doc).any(|tool| tool == language.tool));
     if !related {
         return Err(LuggageError::NotLanguageDependent {
             tool: entry.index.id.clone(),

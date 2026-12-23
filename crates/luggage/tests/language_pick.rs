@@ -116,6 +116,19 @@ fn a_language_that_cannot_affect_the_pick_is_refused() {
     assert!(matches!(err, LuggageError::VersionParse(_)), "{err:?}");
 }
 
+/// An optional edge never excludes a release, so it cannot steer the pick.
+#[test]
+fn an_optional_edge_alone_does_not_relate_a_tool_to_the_language() {
+    let err = pick_edited(&ruby("4.0.10"), |e| {
+        e.index.language_target = None;
+        for doc in e.versions.values_mut() {
+            doc.requires = Some(vec![edge("ruby", Some(false))]);
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(err, LuggageError::NotLanguageDependent { .. }), "{err:?}");
+}
+
 /// Only the older release requires ruby, and the spec leaves it out.
 #[test]
 fn a_release_that_dropped_its_constraint_can_still_be_picked() {
