@@ -37,6 +37,8 @@ install_go_tools() {
 
         package="$module"
         [ "$subdir" = "." ] || package="${module}/${subdir}"
+        # Retries cover module proxy errors. A compile error is retried too: go's
+        # exit code doesn't tell them apart, and the build still fails.
         if ! log_command "Installing ${binary} ${version}" \
             retry_with_backoff "$go_bin" install "${package}@v${version}"; then
             log_error "Failed to install ${binary} (${package}@v${version})"

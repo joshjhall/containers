@@ -1074,6 +1074,24 @@ test_go_tools_bump_rewrites_one_row() {
 }
 
 # ============================================================================
+# Test: a go-tools.txt bump that can't be written is reported as failed (#2041)
+# ============================================================================
+# The stub returns 1 (RC_INVALID_VERSION), so passing its code through fails too.
+test_go_tools_bump_reports_failed_write() {
+    local rc=0
+    (
+        source "$PROJECT_ROOT/bin/lib/common.sh"
+        source "$PROJECT_ROOT/bin/lib/version-utils.sh"
+        source "$PROJECT_ROOT/bin/lib/update-versions/updaters.sh"
+        sed_inplace() { return 1; }
+        bump_rc=0
+        update_version goimports "0" "9.8.7" "go-tools.txt" >/dev/null 2>&1 || bump_rc=$?
+        [ "$bump_rc" -eq "$RC_UPDATE_FAILED" ]
+    ) || rc=$?
+    assert_equals "0" "$rc" "a failed go-tools.txt write returns RC_UPDATE_FAILED"
+}
+
+# ============================================================================
 # Test: a malformed version is reported separately from a missing case
 # ============================================================================
 # The two used to share exit 1, which is why the summary mislabeled missing
@@ -1789,6 +1807,7 @@ run_test test_pin_action_rewrites_sha_pin "pin_action rewrites SHA-pinned action
 run_test test_pin_action_preserves_pin_on_resolution_failure "pin_action preserves pin when SHA resolution fails"
 run_test test_unknown_tool_returns_no_updater_case_for_every_file_type "Every file-type branch returns RC_NO_UPDATER_CASE for an unmapped tool"
 run_test test_go_tools_bump_rewrites_one_row "A go-tools.txt bump rewrites exactly one row"
+run_test test_go_tools_bump_reports_failed_write "A failed go-tools.txt write is reported"
 run_test test_invalid_version_returns_distinct_code "Invalid version returns a code distinct from a missing case"
 run_test test_sed_metachar_version_refused_before_write "sed metacharacters in a version are refused before any write"
 run_test test_exit_code_contract "Exit-code contract: 2 on skipped updates (real and dry), 0 on clean runs"
