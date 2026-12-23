@@ -1583,5 +1583,44 @@ test_golem_attach_shortcut() {
 
 run_test test_golem_attach_shortcut "golem attach <N> shortcut is librarian-gated and dynamically resolved"
 
+# Tools whose release names its checksums file something other than
+# checksums.txt pass that name, and ask for assets as the file lists them (#2053).
+# A wrong name would not fail the build: it would fall back to trust on first use.
+test_published_checksum_files() {
+    local calls expected
+    # Runs the real function with every version set to V, printing
+    # "tool amd64-asset arm64-asset checksum-type" per install
+    calls="$(env -u BASH_ENV bash -c '
+        set -euo pipefail
+        for v in $(command grep -oE "[A-Z_]+_VERSION" "$1" | command sort -u); do
+            printf -v "$v" V
+        done
+        source "$1"
+        log_message() { :; }
+        install_uv() { :; }
+        command() { [ "$1" != "-v" ] && builtin command "$@"; }
+        install_github_release() {
+            echo "$1 $4 $5 $6"
+            [ "$1" != "actionlint" ] || exit 0 # the last release install
+        }
+        install_github_binary_tools
+    ' _ "$PROJECT_ROOT/lib/features/lib/dev-tools/install-binary-tools.sh")" || true
+
+    expected="just just-V-x86_64-unknown-linux-musl.tar.gz just-V-aarch64-unknown-linux-musl.tar.gz checksums_txt:SHA256SUMS
+lefthook lefthook_V_Linux_x86_64.gz lefthook_V_Linux_aarch64.gz checksums_txt:lefthook_checksums.txt
+gitleaks gitleaks_V_linux_x64.tar.gz gitleaks_V_linux_arm64.tar.gz checksums_txt:gitleaks_V_checksums.txt
+dprint dprint-x86_64-unknown-linux-gnu.zip dprint-aarch64-unknown-linux-gnu.zip checksums_txt:SHASUMS256.txt
+osv-scanner osv-scanner_linux_amd64 osv-scanner_linux_arm64 checksums_txt:osv-scanner_SHA256SUMS
+yq yq_linux_amd64 yq_linux_arm64 checksums_txt:checksums-bsd
+vale vale_V_Linux_64-bit.tar.gz vale_V_Linux_arm64.tar.gz checksums_txt:vale_V_checksums.txt
+conform conform-linux-amd64 conform-linux-arm64 checksums_txt:sha256sum.txt
+hadolint hadolint-linux-x86_64 hadolint-linux-arm64 checksums_txt:checksums.sha256
+actionlint actionlint_V_linux_amd64.tar.gz actionlint_V_linux_arm64.tar.gz checksums_txt:actionlint_V_checksums.txt"
+    assert_equals "$expected" "$(command grep 'checksums_txt:' <<<"$calls")" \
+        "each tool names its published checksums file"
+}
+
+run_test test_published_checksum_files "Tools name their published checksums file"
+
 # Generate test report
 generate_report

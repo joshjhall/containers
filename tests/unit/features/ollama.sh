@@ -66,6 +66,19 @@ test_checksum_fetcher_registered() {
         "ollama.sh registers checksum fetcher for ollama"
 }
 
+# sha256sum.txt lists the tarballs as ./<name> (#2053)
+test_checksum_fetcher_finds_tarball() {
+    local fetcher hash result
+    fetcher="$(command awk '/^_fetch_ollama_checksum\(\)/ {on=1} on {print} on && /^}/ {exit}' "$SOURCE_FILE")"
+    hash="$(printf '%064d' 7)"
+    result="$(env -u BASH_ENV bash -c "
+        source '$PROJECT_ROOT/lib/base/checksum-fetch.sh'
+        _curl_with_retry_wrapper() { printf '%s  ./%s\n' '$(printf '%064d' 1)' ollama-linux-arm64.tgz '$hash' ollama-linux-amd64.tgz; }
+        $fetcher
+        _fetch_ollama_checksum 1.2.3 amd64" 2>/dev/null)" || true
+    assert_equals "$hash" "$result" "the fetcher finds the ./-prefixed tarball"
+}
+
 test_uses_verify_download() {
     assert_file_contains "$SOURCE_FILE" "verify_download" \
         "ollama.sh uses verify_download for checksum verification"
@@ -101,6 +114,7 @@ run_test test_sources_checksum_fetch "Sources checksum-fetch.sh"
 run_test test_sources_checksum_verification "Sources checksum-verification.sh"
 run_test test_architecture_support "Architecture support (map_arch_or_skip)"
 run_test test_checksum_fetcher_registered "Checksum fetcher registered for ollama"
+run_test test_checksum_fetcher_finds_tarball "Checksum fetcher finds the listed tarball"
 run_test test_uses_verify_download "Uses verify_download for verification"
 run_test test_cache_directory_configuration "Cache directory configuration"
 run_test test_helper_scripts "Helper scripts (start-ollama)"
