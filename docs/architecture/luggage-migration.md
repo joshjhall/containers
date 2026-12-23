@@ -294,9 +294,15 @@ language may be listed in the method's `dependencies`; it is not treated as a
 system package.
 
 **Runtime dependencies are not verified.** A gem names them by version range
-and the catalog cannot pin them, so `gem` fetches any that are missing over
-TLS. Every gem install records that in `InstallReport.warnings[]`, and
-`--require-verified-downloads` refuses to install gems at all.
+and the catalog cannot pin them, so `gem` fetches any that are missing from the
+host's configured gem sources (`https://rubygems.org` by default). Every gem
+install records that in `InstallReport.warnings[]`, and
+`--require-verified-downloads` refuses to install gems at all. #2061 tracks
+pinning them.
+
+**Downgrades fail.** `gem` keeps versions side by side and runs the newest, so
+installing an older release than one already present fails validation. Uninstall
+the newer gem first.
 
 ## Porting recipe
 

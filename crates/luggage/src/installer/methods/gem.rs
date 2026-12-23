@@ -8,10 +8,19 @@
 //! # Runtime dependencies
 //!
 //! A gem names its runtime dependencies by version range, and the catalog has
-//! no field to pin them, so `gem` resolves and fetches them itself. Only TLS
-//! to the gem server protects them. [`dependency_warning`] says so in the
-//! install report, and [`preflight`] refuses the install when verified
-//! downloads are required.
+//! no field to pin them, so `gem` resolves and fetches them itself, from the
+//! sources the host configures (<https://rubygems.org> by default). They are
+//! only as safe as those sources: TLS protects them by default, but not from
+//! an `http://` mirror. [`dependency_warning`] reports that they are
+//! unverified, and [`preflight`] refuses the install when verified downloads
+//! are required.
+//!
+//! # Downgrades
+//!
+//! `gem` keeps versions side by side, and the command it installs runs the
+//! newest one. Installing an older release than one already present therefore
+//! fails validation, which finds the newer version. Luggage does not remove
+//! the newer gem, since something else may depend on it.
 //!
 //! # Who runs it
 //!
@@ -103,8 +112,13 @@ pub fn run(ctx: &MethodContext<'_>) -> Result<()> {
     let mut args: Vec<String> =
         ["install", "--no-document", "--minimal-deps", "--bindir"].map(str::to_owned).to_vec();
     args.push(bin_root.display().to_string());
-    args.extend_from_slice(ctx.args);
+    // `gem` passes everything after `--` to the extension build, so the file
+    // goes before it.
+    let split = ctx.args.iter().position(|a| a == "--").unwrap_or(ctx.args.len());
+    let (gem_args, build_args) = ctx.args.split_at(split);
+    args.extend_from_slice(gem_args);
     args.push(artifact.display().to_string());
+    args.extend_from_slice(build_args);
 
     let cmd = StreamingCommand {
         program: &program,

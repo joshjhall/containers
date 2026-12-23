@@ -135,6 +135,19 @@ fn a_malformed_constraint_is_an_error() {
     assert!(err.to_string().contains("rubocop 1.93.0"), "{err}");
 }
 
+/// A ruby version must not end up in the setting for another language.
+#[test]
+fn the_config_is_only_rendered_for_the_targeted_language() {
+    let resolved = pick_edited(&ruby("4.0.10"), |e| {
+        e.index.language_target.as_mut().unwrap().tool = "node".into();
+    })
+    .unwrap();
+    assert_eq!(resolved.version, "1.93.0");
+    let language = resolved.language.unwrap();
+    assert_eq!((language.tool.as_str(), language.version.as_str()), ("ruby", "4.0.10"));
+    assert!(language.config.is_none(), "{:?}", language.config);
+}
+
 /// The value goes into a config file as is, so it must not carry new lines.
 #[test]
 fn a_version_unsafe_for_a_config_file_is_refused() {

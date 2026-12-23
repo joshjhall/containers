@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use containers_common::tooldb::Invoke;
 use luggage::installer::download::MockHttpClient;
 use luggage::installer::methods::{CommandOutcome, RecordingRunner};
 use luggage::installer::verify::sha::digest_hex;
@@ -158,8 +159,12 @@ fn requiring_verified_downloads_refuses_before_the_download() {
 fn an_artifact_gem_would_read_as_a_name_is_refused_before_the_download() {
     let mut host = Host::new();
     host.served = None;
-    for url in [Some("https://rubygems.org/downloads/rubocop"), Some("https://x.test/a.gem/"), None]
-    {
+    for url in [
+        Some("https://rubygems.org/downloads/rubocop"),
+        Some("https://rubygems.org/downloads/rubocop-1.93.0"),
+        Some("https://x.test/a.gem/"),
+        None,
+    ] {
         let mut resolved = rubocop();
         resolved.source_url_template = url.map(str::to_owned);
         let err = host.refused(&resolved);
@@ -214,4 +219,52 @@ fn cache_dirs_are_exported_and_chowned_after_the_install() {
     assert_eq!(host.runner.streaming_calls()[0].env.get("GEM_HOME"), Some(&gem_home));
     let programs: Vec<String> = host.runner.calls().into_iter().map(|(p, _)| p).collect();
     assert_eq!(programs, ["gem", "chown"]);
+}
+
+/// `gem` hands everything after `--` to the extension build, so a gem path
+/// placed there would not be installed.
+#[test]
+fn catalog_args_go_around_the_gem_file() {
+    for (extra, before, after) in [
+        (vec!["--force"], vec!["--force"], vec![]),
+        (
+            vec!["--force", "--", "--with-foo", "--"],
+            vec!["--force"],
+            vec!["--", "--with-foo", "--"],
+        ),
+    ] {
+        let host = Host::new();
+        let mut resolved = rubocop();
+        let args = extra.into_iter().map(str::to_owned).collect();
+        resolved.invoke = Some(Invoke { args: Some(args), env: None });
+        host.install(&resolved).1.unwrap();
+
+        let args = host.runner.streaming_calls()[0].args.clone();
+        let file = args.iter().position(|a| a.ends_with("/rubocop-1.93.0.gem")).unwrap();
+        // After `install --no-document --minimal-deps --bindir <dir>`.
+        assert_eq!(args[5..file], before);
+        assert_eq!(args[file + 1..], after);
+    }
+}
+
+/// `gem` runs in the scratch dir, where a relative root would mean another
+/// directory.
+#[test]
+fn relative_roots_reach_gem_as_absolute_paths() {
+    let mut host = Host::new();
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let up: PathBuf = cwd.ancestors().skip(1).map(|_| "..").collect();
+    let root = host.root.path().canonicalize().unwrap();
+    let relative = up.join(root.strip_prefix("/").unwrap());
+    host.options.bin_root = relative.join("bin");
+    host.options.tmp_root = relative.join("tmp");
+    host.install(&rubocop()).1.unwrap();
+
+    let call = &host.runner.streaming_calls()[0];
+    let bin = Path::new(&call.args[4]);
+    assert!(bin.is_absolute(), "{bin:?}");
+    assert_eq!(bin.canonicalize().unwrap(), root.join("bin"));
+    let artifact = Path::new(call.args.last().unwrap());
+    assert!(artifact.is_absolute(), "{artifact:?}");
+    assert_eq!(artifact.parent().unwrap(), call.cwd);
 }
