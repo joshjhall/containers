@@ -111,3 +111,56 @@ fn malformed_constraint_returns_semver_error() {
         Err(VersionError::Semver { .. })
     ));
 }
+
+fn cal(s: &str) -> Constraint {
+    Constraint::parse(s, VersionStyle::Calver).unwrap()
+}
+
+#[test]
+fn repeated_calver_lower_bound_keeps_the_highest() {
+    let tightest = cal(">=2027.01");
+    assert_eq!(cal(">=2027.01, >=2025.01"), tightest);
+    assert_eq!(cal(">=2025.01, >=2027.01"), tightest);
+}
+
+#[test]
+fn repeated_calver_upper_bound_keeps_the_lowest() {
+    let tightest = cal("<2025.01");
+    assert_eq!(cal("<2025.01, <2027.01"), tightest);
+    assert_eq!(cal("<2027.01, <2025.01"), tightest);
+}
+
+#[test]
+fn exclusive_calver_bound_wins_over_inclusive_at_the_same_version() {
+    assert_eq!(cal(">2026.01, >=2026.01"), cal(">2026.01"));
+    assert_eq!(cal(">=2026.01, >2026.01"), cal(">2026.01"));
+    assert_eq!(cal("<2026.01, <=2026.01"), cal("<2026.01"));
+    assert_eq!(cal("<=2026.01, <2026.01"), cal("<2026.01"));
+}
+
+#[test]
+fn calver_range_without_a_repeated_bound_keeps_both_ends() {
+    let expected = Constraint::CalverRange {
+        lo: Some((vec![2025, 1], true)),
+        hi: Some((vec![2026, 1], false)),
+    };
+    assert_eq!(cal(">=2025.01, <2026.01"), expected);
+    assert_eq!(cal("<2026.01, >=2025.01"), expected);
+}
+
+#[test]
+fn contradictory_calver_range_matches_nothing_in_either_order() {
+    let inside_the_looser_range = Version::parse("2025.06", VersionStyle::Calver).unwrap();
+    assert!(!cal(">=2027.01, >=2025.01, <2026.01").matches(&inside_the_looser_range));
+    assert!(!cal(">=2025.01, >=2027.01, <2026.01").matches(&inside_the_looser_range));
+}
+
+#[test]
+fn exact_comparator_inside_a_calver_range_is_rejected() {
+    for input in [">=2025.01, =2026.01", ">=2025.01, ==2026.01"] {
+        assert!(matches!(
+            Constraint::parse(input, VersionStyle::Calver),
+            Err(VersionError::Calver { .. })
+        ));
+    }
+}

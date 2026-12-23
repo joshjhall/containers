@@ -279,13 +279,16 @@ fn parse_calver_constraint(s: &str) -> Result<Constraint, VersionError> {
             let (op, rest) = peel_comparator(part)
                 .ok_or_else(|| VersionError::Calver { input: s.to_owned() })?;
             let parts = parse_calver_components(rest.trim(), s)?;
-            match op {
-                ">" => lo = Some((parts, false)),
-                ">=" => lo = Some((parts, true)),
-                "<" => hi = Some((parts, false)),
-                "<=" => hi = Some((parts, true)),
+            let (is_lower, inclusive) = match op {
+                ">" => (true, false),
+                ">=" => (true, true),
+                "<" => (false, false),
+                "<=" => (false, true),
                 _ => return Err(VersionError::Calver { input: s.to_owned() }),
-            }
+            };
+            // A repeated bound keeps the tightest one, whatever the order.
+            let slot = if is_lower { &mut lo } else { &mut hi };
+            *slot = max_calver_bound(slot.as_ref(), Some(&(parts, inclusive)), is_lower).cloned();
         }
         return Ok(Constraint::CalverRange { lo, hi });
     }
