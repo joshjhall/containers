@@ -447,6 +447,16 @@ test_checksums_txt_bsd_other_algorithms() {
     assert_equals "$HASH_A" "$result" "Only the SHA256 line is used"
 }
 
+test_checksums_txt_match_before_long_rest() {
+    # More than a pipe buffer after the match: stopping there would SIGPIPE the
+    # download and fail the lookup under pipefail
+    local result rc=0 rest
+    rest="$(command awk -v h="$HASH_B" 'BEGIN {for (i = 0; i < 4000; i++) printf "%s  other-%d\\n", h, i}')"
+    result=$(_lookup_tool_checksum "$HASH_A  tool.tar.gz\n$rest") || rc=$?
+    assert_equals "0" "$rc" "A match at the top of a long file succeeds"
+    assert_equals "$HASH_A" "$result" "Returns the matching hash"
+}
+
 test_checksums_txt_no_usable_hash() {
     local content result rc
     for content in "$HASH_A  other.tar.gz\n" "not-a-hash  tool.tar.gz\n" \
@@ -638,6 +648,7 @@ run_test test_fetch_maven_sha256_rejects_invalid "Maven SHA256: rejects invalid 
 run_test test_checksums_txt_exact_name "checksums file: exact asset name"
 run_test test_checksums_txt_line_formats "checksums file: accepted line formats"
 run_test test_checksums_txt_bsd_other_algorithms "checksums file: ignores other BSD algorithms"
+run_test test_checksums_txt_match_before_long_rest "checksums file: match before a long rest"
 run_test test_checksums_txt_no_usable_hash "checksums file: no usable hash"
 run_test test_checksums_txt_fetch_failure "checksums file: fetch failure"
 
