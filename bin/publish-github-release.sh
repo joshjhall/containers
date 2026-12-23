@@ -75,6 +75,24 @@ _missing_assets() {
     done
 }
 
+# _check_no_extras ID: fail if the draft holds a file this run didn't attach. It
+# would be published too, for good, looking like something CI built.
+_check_no_extras() {
+    local names name file extra=""
+    names="$(command gh api --paginate "$API/$1/assets?per_page=100" --jq '.[].name')" ||
+        _die "could not read the assets of release $1"
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        for file in "${ASSETS[@]}"; do
+            [ "$name" != "${file##*/}" ] || continue 2
+        done
+        extra+="$name"$'\n'
+    done <<<"$names"
+    [ -z "$extra" ] && return 0
+    printf 'Unexpected files on the %s draft:\n%s' "$TAG" "$extra" >&2
+    return 1
+}
+
 # _check_complete ID CHECK_SIZE: fail unless the notes and every asset are there.
 _check_complete() {
     local missing body
@@ -114,8 +132,8 @@ fi
 
 if [ -n "$ID" ]; then
     printf 'Reusing the unpublished draft %s for %s.\n' "$ID" "$TAG"
-    command gh api -X PATCH "$API/$ID" -F "body=@$NOTES" --silent ||
-        _die "could not update the draft's notes"
+    command gh api -X PATCH "$API/$ID" -f "name=$TAG" -F prerelease=false \
+        -F "body=@$NOTES" --silent || _die "could not update the draft"
 else
     ID="$(command gh api -X POST "$API" -f "tag_name=$TAG" -f "name=$TAG" \
         -F "body=@$NOTES" -F draft=true --jq .id)" || _die "could not create the draft"
@@ -149,6 +167,7 @@ until command gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "$GH_REPO"; d
 done
 
 _check_complete "$ID" true || _die "the draft is incomplete; $TAG was not published"
+_check_no_extras "$ID" || _die "remove those files from the draft and re-run; $TAG was not published"
 printf 'The draft has its notes and all %s assets.\n' "${#ASSETS[@]}"
 
 if [ "$REHEARSE" = true ]; then

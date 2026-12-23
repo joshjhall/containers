@@ -1391,6 +1391,10 @@ jobs:
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
       needs.rust-test-result.result == 'success'
+    # A push and a dispatch on one tag must not fill two drafts at once.
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
       packages: write # Required for Cosign to push signature blobs

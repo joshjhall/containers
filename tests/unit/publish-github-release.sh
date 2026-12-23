@@ -69,7 +69,7 @@ fi
 
 [ "$1" = api ] || exit 9
 shift
-method=GET path="" filter=. tag="" body="" draft="" silent=false
+method=GET path="" filter=. tag="" name="" body="" draft="" pre="" silent=false paginate=false
 while [ $# -gt 0 ]; do
     case "$1" in
         -X) method="$2"; shift ;;
@@ -79,11 +79,13 @@ while [ $# -gt 0 ]; do
                 tag_name=*) tag="${2#*=}" ;;
                 body=@*) body="$(command cat "${2#body=@}")" ;;
                 draft=*) draft="${2#*=}" ;;
+                name=*) name="${2#*=}" ;;
+                prerelease=*) pre="${2#*=}" ;;
             esac
             shift
             ;;
         --silent) silent=true ;;
-        --paginate) ;;
+        --paginate) paginate=true ;;
         *) path="${1%%\?*}" ;;
     esac
     shift
@@ -105,11 +107,17 @@ case "$method $path" in
     "PATCH repos/o/r/releases/"*)
         [ "$(command jq --argjson i "$id" '.[] | select(.id == $i) | .draft' "$db")" = true ] || exit 1
         [ -z "$body" ] || save --argjson i "$id" --arg b "$body" 'map(if .id == $i then .body = $b else . end)'
-        [ -z "$draft" ] || save --argjson i "$id" --argjson d "$draft" 'map(if .id == $i then .draft = $d else . end)'
+        [ -z "$name" ] || save --argjson i "$id" --arg n "$name" 'map(if .id == $i then .name = $n else . end)'
+        [ -z "$pre" ] || save --argjson i "$id" --argjson p "$pre" 'map(if .id == $i then .prerelease = $p else . end)'
+        [ -z "$draft" ] || [ -n "${FAKE_STAYS_DRAFT:-}" ] || save --argjson i "$id" --argjson d "$draft" 'map(if .id == $i then .draft = $d else . end)'
         out="$(command jq --argjson i "$id" '.[] | select(.id == $i)' "$db")"
         ;;
     "DELETE repos/o/r/releases/"*) save --argjson i "$id" 'map(select(.id != $i))' ;;
     *) exit 9 ;;
+esac
+# Tiny pages, so a lookup that forgets --paginate misses things.
+case "$method $path" in
+    "GET repos/o/r/releases" | "GET "*/assets) [ "$paginate" = true ] || out="$(command jq '.[:1]' <<<"$out")" ;;
 esac
 [ "$silent" = true ] || command jq -r "$filter" <<<"$out"
 GH
@@ -154,19 +162,26 @@ test_fresh_release() {
 }
 
 test_leftover_draft_is_reused() {
-    _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"old","assets":[{"name":"image-digests.txt","size":1,"state":"uploaded"}]},{"id":6,"tag_name":"v1.2.30","draft":false,"body":"x","assets":[]}]'
+    _setup '[{"id":6,"tag_name":"v1.2.30","draft":false,"body":"x","assets":[]},{"id":5,"tag_name":"v1.2.3","name":"wip","prerelease":true,"draft":true,"body":"old","assets":[{"name":"image-digests.txt","size":1,"state":"uploaded"}]}]'
     _run -- "$TAG" notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "a leftover draft is finished ($OUT)"
     assert_equals "5 false the notes" "$(_state '.[] | select(.tag_name == "v1.2.3") | "\(.id) \(.draft) \(.body)"')" \
         "the same draft gets the new notes and is published"
-    assert_equals "$ALL_NAMES" "$(_state '[.[0].assets[].name] | sort_by(.) | join(",")')" "it has every asset"
-    assert_equals 8 "$(_state '.[0].assets[] | select(.name == "image-digests.txt") | .size')" "its old asset is replaced"
+    assert_equals "$TAG false" "$(_state '.[1] | "\(.name) \(.prerelease)"')" "its title and prerelease flag are reset"
+    assert_equals "$ALL_NAMES" "$(_state '[.[1].assets[].name] | sort_by(.) | join(",")')" "it has every asset"
+    assert_equals 8 "$(_state '.[1].assets[] | select(.name == "image-digests.txt") | .size')" "its old asset is replaced"
+
+    # Published files can't be removed, so an unknown one stops the release.
+    _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"","assets":[{"name":"stray.zip","size":1,"state":"uploaded"}]}]'
+    _run -- "$TAG" notes.md "${FILES[@]}"
+    _assert_not_published "a draft with an unexpected file"
+    assert_contains "$OUT" "stray.zip" "the unexpected file is named"
 }
 
 test_failures_publish_nothing() {
     local case
     for case in FAKE_UPLOAD=fail FAKE_DROP=sbom-minimal.json FAKE_TRUNCATE=stibbons.tar.gz \
-        FAKE_STARTER=image-digests.txt FAKE_LOSE_NOTES=1 FAKE_NO_TAG=1 \
+        FAKE_STARTER=image-digests.txt FAKE_LOSE_NOTES=1 FAKE_NO_TAG=1 FAKE_STAYS_DRAFT=1 \
         "FAKE_API_FAIL=GET repos/o/r/releases" "FAKE_API_FAIL=GET repos/o/r/releases/77" \
         "FAKE_API_FAIL=GET repos/o/r/releases/77/assets" "FAKE_API_FAIL=POST repos/o/r/releases" \
         "FAKE_API_FAIL=PATCH repos/o/r/releases/77"; do
