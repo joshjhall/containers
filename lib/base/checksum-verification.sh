@@ -245,9 +245,14 @@ verify_download() {
     fi
 
     # TIER 2: Pinned Checksums
-    if verify_pinned_checksum "$category" "$name" "$version" "$file" "$arch"; then
-        return 0
+    local _t2_rc=0
+    verify_pinned_checksum "$category" "$name" "$version" "$file" "$arch" || _t2_rc=$?
+    if [ "$_t2_rc" -eq 0 ]; then
+        return 0 # Tier 2 passed
+    elif [ "$_t2_rc" -eq 2 ]; then
+        return 1 # Checksum mismatch or unreadable database — hard fail
     fi
+    # _t2_rc=1 means no pinned checksum — fall through to Tier 3
 
     # TIER 3: Published Checksums
     if [ "$category" = "language" ]; then

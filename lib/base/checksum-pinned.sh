@@ -46,8 +46,9 @@ CHECKSUMS_DB="/tmp/build-scripts/checksums.json"
 #   $3 - Version (e.g., "3.12.7", "2.60.1")
 #
 # Returns:
-#   Checksum string if found
-#   Empty string if not found
+#   0 and prints the checksum if one is pinned
+#   1 if none is pinned (no entry, a placeholder, or no database)
+#   2 if the database can't be read, so a pin can't be ruled out
 lookup_pinned_checksum() {
     local type="$1"
     local name="$2"
@@ -58,25 +59,23 @@ lookup_pinned_checksum() {
         return 1
     fi
 
-    # Use jq if available, otherwise grep
-    if command -v jq >/dev/null 2>&1; then
-        local checksum=""
-        if [ "$type" = "language" ]; then
-            checksum=$(jq -r ".languages.\"${name}\".versions.\"${version}\".sha256 // empty" "$CHECKSUMS_DB" 2>/dev/null || echo "")
-        else
-            # For tools, try arch-specific lookup first, then arch-independent
-            if [ -n "$arch" ]; then
-                checksum=$(jq -r ".tools.\"${name}\".versions.\"${version}\".checksums.\"${arch}\".sha256 // empty" "$CHECKSUMS_DB" 2>/dev/null || echo "")
-            fi
-            if [ -z "$checksum" ] || [ "$checksum" = "null" ]; then
-                checksum=$(jq -r ".tools.\"${name}\".versions.\"${version}\".sha256 // empty" "$CHECKSUMS_DB" 2>/dev/null || echo "")
-            fi
-        fi
+    # Any jq failure means "unreadable": invalid JSON, an unexpected shape, or
+    # jq missing. Slurping (-s) makes an empty file an explicit error, because
+    # jq 1.6 (Debian 12) otherwise accepts one. Tools prefer the arch-specific
+    # checksum over the arch-independent one.
+    local checksum
+    # shellcheck disable=SC2016  # $names below are jq variables
+    checksum=$(jq -rs --arg type "$type" --arg name "$name" \
+        --arg version "$version" --arg arch "$arch" '
+        if length == 1 and (.[0] | type) == "object" then .[0]
+        else error("expected one JSON object") end
+        | if $type == "language" then .languages[$name].versions[$version].sha256
+          else .tools[$name].versions[$version] | .checksums[$arch].sha256 // .sha256
+          end // empty' "$CHECKSUMS_DB" 2>/dev/null) || return 2
 
-        if [ -n "$checksum" ] && [ "$checksum" != "null" ] && [ "$checksum" != "placeholder_actual_checksum_needed" ]; then
-            echo "$checksum"
-            return 0
-        fi
+    if [ -n "$checksum" ] && [ "$checksum" != "null" ] && [ "$checksum" != "placeholder_actual_checksum_needed" ]; then
+        echo "$checksum"
+        return 0
     fi
 
     return 1
@@ -93,7 +92,9 @@ lookup_pinned_checksum() {
 #
 # Returns:
 #   0 if verification succeeds
-#   1 if checksum not found or verification fails
+#   1 if no checksum is pinned (fall through to next tier)
+#   2 if a checksum is pinned but doesn't match (hard fail — possible tampering),
+#     or the database exists but can't be read, so a pin can't be ruled out
 verify_pinned_checksum() {
     local type="$1"
     local name="$2"
@@ -103,8 +104,13 @@ verify_pinned_checksum() {
 
     log_message "📌 TIER 2: Checking pinned checksums database"
 
-    local expected
-    expected=$(lookup_pinned_checksum "$type" "$name" "$version" "$arch")
+    local expected lookup_rc=0
+    expected=$(lookup_pinned_checksum "$type" "$name" "$version" "$arch") || lookup_rc=$?
+
+    if [ "$lookup_rc" -eq 2 ]; then
+        log_error "Cannot read pinned checksums database: $CHECKSUMS_DB (invalid contents, or jq unavailable)"
+        return 2
+    fi
 
     if [ -z "$expected" ]; then
         log_message "   ⚠️  Version $version not found in checksums.json"
@@ -127,7 +133,7 @@ verify_pinned_checksum() {
         log_error "Checksum mismatch!"
         log_error "Expected: $expected"
         log_error "Got:      $actual"
-        return 1
+        return 2
     fi
 }
 

@@ -4,8 +4,11 @@
 
 The 4-tier checksum verification system provides progressive security for all
 binary downloads during container builds. Every language runtime and tool
-download passes through this pipeline, falling through tiers until one succeeds
-or the build fails.
+download passes through this pipeline. A tier that has nothing to check against
+falls through to the next. A Tier 2 or Tier 3 checksum that doesn't match fails
+verification immediately and never reaches a later tier. Tier 1 is different: a
+signature that fails to verify is treated like a missing one and falls through to
+Tier 2.
 
 ```text
 verify_download()
@@ -65,7 +68,10 @@ Cryptographic proof using the publisher's signing key. Highest security.
 ### Tier 2 — Pinned Checksums
 
 SHA256 checksums stored in `lib/checksums.json`, tracked in git. Updated weekly
-by the `auto-patch` workflow. Lookup uses `jq` when available.
+by the `auto-patch` workflow. Lookup uses `jq` when available. A mismatch is a hard
+failure, so a stale pin blocks the install until it is corrected. So is a database
+that exists but can't be read, because a pin can't be ruled out. Callers decide
+whether that aborts the build or skips an optional tool.
 
 ### Tier 3 — Published Checksums
 
@@ -107,9 +113,9 @@ Total: ~20 direct dependents.
 | -------------------------------- | -------------------------------------- | ------- | --------------------------------------- |
 | `verify_download`                | category, name, version, file [, arch] | 0/1/2   | Main entry — tries all tiers in order   |
 | `verify_signature_tier`          | language, version, file                | 0/1     | Tier 1: signature verification          |
-| `verify_pinned_checksum`         | type, name, version, file [, arch]     | 0/1     | Tier 2: pinned checksum lookup + verify |
-| `lookup_pinned_checksum`         | type, name, version [, arch]           | 0/1     | Tier 2: lookup only (echoes checksum)   |
-| `verify_published_checksum`      | name, version, file [, arch]           | 0/1     | Tier 3: language published checksums    |
+| `verify_pinned_checksum`         | type, name, version, file [, arch]     | 0/1/2   | Tier 2: pinned checksum lookup + verify |
+| `lookup_pinned_checksum`         | type, name, version [, arch]           | 0/1/2   | Tier 2: lookup only (echoes checksum)   |
+| `verify_published_checksum`      | name, version, file [, arch]           | 0/1/2   | Tier 3: language published checksums    |
 | `verify_tool_published_checksum` | name, version, file [, arch]           | 0/1/2   | Tier 3: tool registered fetcher         |
 | `register_tool_checksum_fetcher` | name, fetcher_fn                       | 0       | Register a Tier 3 fetcher for a tool    |
 
@@ -122,6 +128,8 @@ Total: ~20 direct dependents.
 
 ### Return Code Convention
 
+For `verify_download`:
+
 | Code | Meaning                                        |
 | ---- | ---------------------------------------------- |
 | `0`  | Verification passed                            |
@@ -131,6 +139,18 @@ Total: ~20 direct dependents.
 This 3-way return code lets callers distinguish "verified clean" from "failed
 verification" from "no verification was possible", enabling policy decisions
 like blocking TOFU in production.
+
+The Tier 2 and Tier 3 functions (`verify_pinned_checksum`,
+`verify_published_checksum`, `verify_tool_published_checksum`) use a different
+convention, which `verify_download` translates:
+
+| Code | Meaning                                                      |
+| ---- | ------------------------------------------------------------ |
+| `0`  | Checksum matched                                             |
+| `1`  | No checksum available (fall through to the next tier)        |
+| `2`  | Checksum mismatch (hard fail — `verify_download` returns `1`) |
+
+`lookup_pinned_checksum` and `verify_pinned_checksum` also return `2` when `checksums.json` can't be read.
 
 ## Change Protocol
 
