@@ -368,6 +368,30 @@ install_github_release 'tool' '1.0' 'http://example.com' \
         "checksums_txt success path should return 0"
 }
 
+# The checksums file URL and asset name reach the fetcher for each type
+test_checksum_checksums_txt_file_name() {
+    local checksum_type expected
+    for checksum_type in checksums_txt checksums_txt:tool_1.0_SHA256SUMS; do
+        expected="${checksum_type#checksums_txt:}"
+        [ "$checksum_type" = "checksums_txt" ] && expected="checksums.txt"
+        command rm -f "$TEST_TEMP_DIR/fetch-args"
+        _run_install_subshell '
+fetch_github_checksums_txt() { echo "$1 $2" >"$TEST_TEMP_DIR/fetch-args"; }
+verify_download() { _github_release_checksum_fetcher "$3" "$5" "$2"; }
+' 'mytool' '1.0.0' 'https://example.com/releases' \
+            'tool_amd64' 'tool_arm64' "$checksum_type" 'binary' || true
+        assert_equals "https://example.com/releases/$expected tool_amd64" \
+            "$(command cat "$TEST_TEMP_DIR/fetch-args" 2>/dev/null)" "$checksum_type reads $expected"
+    done
+}
+
+test_checksum_checksums_txt_empty_file_name() {
+    local exit_code=0
+    _run_install_subshell '' 'mytool' '1.0.0' 'https://example.com/releases' \
+        'tool_amd64' 'tool_arm64' 'checksums_txt:' 'binary' || exit_code=$?
+    assert_not_equals "0" "$exit_code" "checksums_txt: without a file name is rejected"
+}
+
 test_checksum_checksums_txt_fetch_failure() {
     local exit_code=0
     bash -c "
@@ -664,6 +688,8 @@ run_test test_arch_arm64_selects_correct_file "Arch: arm64 selects correct filen
 
 # Checksum types
 run_test test_checksum_checksums_txt_success "Checksum: checksums_txt success"
+run_test test_checksum_checksums_txt_file_name "Checksum: checksums file name"
+run_test test_checksum_checksums_txt_empty_file_name "Checksum: empty checksums file name fails"
 run_test test_checksum_checksums_txt_fetch_failure "Checksum: checksums_txt fetch failure"
 run_test test_checksum_sha512_success "Checksum: sha512 success"
 run_test test_checksum_sha512_fetch_failure "Checksum: sha512 fetch failure"

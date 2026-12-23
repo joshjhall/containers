@@ -398,6 +398,87 @@ MOCK_HTML
 }
 
 # ============================================================================
+# Functional Tests - fetch_github_checksums_txt()
+# ============================================================================
+
+HASH_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+HASH_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+# Helper: look up tool.tar.gz in a checksums file with the given content
+#   $1 - checksums file content (printf format)
+_lookup_tool_checksum() {
+    # shellcheck disable=SC2059
+    printf "$1" >"$TEST_TEMP_DIR/sums"
+    _run_fetch_subshell "
+        _curl_with_retry_wrapper() { command cat '$TEST_TEMP_DIR/sums'; }
+        fetch_github_checksums_txt 'https://example.com/sums' 'tool.tar.gz'
+    "
+}
+
+test_checksums_txt_exact_name() {
+    local result
+    result=$(_lookup_tool_checksum \
+        "$HASH_B  tool.tar.gz.sbom.json\n$HASH_B  my-tool.tar.gz\n$HASH_A  tool.tar.gz\n") || true
+    assert_equals "$HASH_A" "$result" "Longer names listed first are not matched"
+
+    # "." in the asset name is literal
+    result=$(_lookup_tool_checksum "$HASH_B  toolXtar.gz\n") || true
+    assert_empty "$result" "The asset name is not treated as a pattern"
+}
+
+test_checksums_txt_line_formats() {
+    local line result
+    for line in "$HASH_A  tool.tar.gz" "$HASH_A tool.tar.gz" "$HASH_A *tool.tar.gz" \
+        "$HASH_A  ./tool.tar.gz" "$HASH_A  tool.tar.gz\r" \
+        "SHA256 (tool.tar.gz) = $HASH_A" "SHA256 (tool.tar.gz) = $HASH_A\r"; do
+        result=$(_lookup_tool_checksum "$HASH_B  other.zip\n$line\n") || true
+        assert_equals "$HASH_A" "$result" "Reads '$line'"
+    done
+
+    result=$(_lookup_tool_checksum "$HASH_A$HASH_B  tool.tar.gz\n") || true
+    assert_equals "$HASH_A$HASH_B" "$result" "Reads a SHA512 hash"
+}
+
+test_checksums_txt_bsd_other_algorithms() {
+    # SHA3-256 and BLAKE3 digests are 64 hex digits too
+    local result
+    result=$(_lookup_tool_checksum \
+        "SHA3-256 (tool.tar.gz) = $HASH_B\nSHA256 (tool.tar.gz) = $HASH_A\nBLAKE3 (tool.tar.gz) = $HASH_B\n") || true
+    assert_equals "$HASH_A" "$result" "Only the SHA256 line is used"
+}
+
+test_checksums_txt_match_before_long_rest() {
+    # More than a pipe buffer after the match: stopping there would SIGPIPE the
+    # download and fail the lookup under pipefail
+    local result rc=0 rest
+    rest="$(command awk -v h="$HASH_B" 'BEGIN {for (i = 0; i < 4000; i++) printf "%s  other-%d\\n", h, i}')"
+    result=$(_lookup_tool_checksum "$HASH_A  tool.tar.gz\n$rest") || rc=$?
+    assert_equals "0" "$rc" "A match at the top of a long file succeeds"
+    assert_equals "$HASH_A" "$result" "Returns the matching hash"
+}
+
+test_checksums_txt_no_usable_hash() {
+    local content result rc
+    for content in "$HASH_A  other.tar.gz\n" "not-a-hash  tool.tar.gz\n" \
+        "${HASH_A%a}  tool.tar.gz\n" "${HASH_A%a}g  tool.tar.gz\n" ""; do
+        rc=0
+        result=$(_lookup_tool_checksum "$content") || rc=$?
+        assert_not_equals "0" "$rc" "Fails for '$content'"
+        assert_empty "$result" "Prints nothing for '$content'"
+    done
+}
+
+test_checksums_txt_fetch_failure() {
+    local result rc=0
+    result=$(_run_fetch_subshell "
+        _curl_with_retry_wrapper() { return 22; }
+        fetch_github_checksums_txt 'https://example.com/sums' 'tool.tar.gz'
+    ") || rc=$?
+    assert_not_equals "0" "$rc" "A failed fetch returns non-zero"
+    assert_empty "$result" "A failed fetch prints nothing"
+}
+
+# ============================================================================
 # Functional Tests - fetch_maven_sha256()
 # ============================================================================
 
@@ -562,6 +643,14 @@ run_test test_fetch_maven_sha256_curl_failure "Maven SHA256: curl failure return
 run_test test_fetch_maven_sha256_url_construction "Maven SHA256: appends .sha256 to URL"
 run_test test_fetch_maven_sha256_validates_format "Maven SHA256: validates 64-char hex format"
 run_test test_fetch_maven_sha256_rejects_invalid "Maven SHA256: rejects invalid format"
+
+# fetch_github_checksums_txt
+run_test test_checksums_txt_exact_name "checksums file: exact asset name"
+run_test test_checksums_txt_line_formats "checksums file: accepted line formats"
+run_test test_checksums_txt_bsd_other_algorithms "checksums file: ignores other BSD algorithms"
+run_test test_checksums_txt_match_before_long_rest "checksums file: match before a long rest"
+run_test test_checksums_txt_no_usable_hash "checksums file: no usable hash"
+run_test test_checksums_txt_fetch_failure "checksums file: fetch failure"
 
 # Export checks
 run_test test_exports_fetch_go_checksum "Exports fetch_go_checksum"

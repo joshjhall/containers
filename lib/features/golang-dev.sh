@@ -142,13 +142,15 @@ export GOBIN="/usr/local/bin"
 export GOTOOLCHAIN="auto"
 
 # golangci-lint comes from its release tarball (Tier 2 pinned checksum in
-# lib/checksums.json), and a failure aborts the build: the shipped
-# .golangci.yml only loads in v2, so the binary and config move together.
+# lib/checksums.json; an unpinned override is checked against the release's own
+# checksums file), and a failure aborts the build: the shipped .golangci.yml
+# only loads in v2, so the binary and config move together.
 install_github_release "golangci-lint" "${GOLANGCI_LINT_VERSION}" \
     "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}" \
     "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
     "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-arm64.tar.gz" \
-    "calculate" "extract:golangci-lint"
+    "checksums_txt:golangci-lint-${GOLANGCI_LINT_VERSION}-checksums.txt" \
+    "extract:golangci-lint"
 
 # Every other tool is pinned in go-tools.txt. A failed install aborts the build.
 install_go_tools /tmp/build-scripts/features/lib/golang/go-tools.txt

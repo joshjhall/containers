@@ -138,6 +138,61 @@ test_golangci_install_pinned() {
         "$PROJECT_ROOT/lib/checksums.json")" "both architectures have a pinned checksum"
 }
 
+# Test: an unpinned override is checked against the release's checksums file,
+# using the real install call and verification code (#2053)
+test_golangci_unpinned_override() {
+    local call asset="golangci-lint-2.99.0-linux-amd64.tar.gz" sums good bad hash rc out
+    call="$(command awk '/^install_github_release "golangci-lint"/ {on=1}
+        on {print} on && !/\\$/ {exit}' "$PROJECT_ROOT/lib/features/golang-dev.sh")"
+    sums="$TEST_TEMP_DIR/sums"
+    echo "release tarball" >"$TEST_TEMP_DIR/asset"
+    good="$(command sha256sum "$TEST_TEMP_DIR/asset" | command awk '{print $1}')"
+    bad="$(printf '%064d' 0)"
+
+    for hash in "$good" "$bad"; do
+        printf '%s  %s.sbom.json\n%s  %s\n' "$(printf '%064d' 1)" "$asset" "$hash" "$asset" >"$sums"
+        rc=0
+        out="$(env -u BASH_ENV REQUIRE_VERIFIED_DOWNLOADS=false BUILD_LOG_DIR="$TEST_TEMP_DIR" \
+            CHECKSUMS_DB="$PROJECT_ROOT/lib/checksums.json" \
+            GOLANGCI_LINT_VERSION=2.99.0 WORK="$TEST_TEMP_DIR/work" bash -c "
+            set -euo pipefail
+            log_message() { echo \"\$*\"; }
+            log_error() { echo \"ERROR \$*\"; }
+            log_warning() { echo \"\$*\"; }
+            log_command() { echo \"RUN \$1\"; }
+            create_secure_temp_dir() { mkdir -p \"\$WORK\"; echo \"\$WORK\"; }
+            dpkg() { echo amd64; }
+            command() {
+                case \"\$1\" in
+                    curl) command cp '$TEST_TEMP_DIR/asset' golangci-lint-download ;;
+                    find) echo ./golangci-lint ;;
+                    *) builtin command \"\$@\" ;;
+                esac
+            }
+            for lib in tier4 pinned fetch verification; do
+                source \"$PROJECT_ROOT/lib/base/checksum-\$lib.sh\"
+            done
+            source '$PROJECT_ROOT/lib/features/lib/install-github-release.sh'
+            _curl_with_retry_wrapper() {
+                case \"\${*: -1}\" in
+                    */v2.99.0/golangci-lint-2.99.0-checksums.txt) builtin command cat '$sums' ;;
+                    *) return 22 ;;
+                esac
+            }
+            $call" 2>&1)" || rc=$?
+        if [ "$hash" = "$good" ]; then
+            assert_equals "0" "$rc" "matching published checksum installs"
+            assert_contains "$out" "TIER 3 VERIFICATION PASSED" "verified at Tier 3"
+            assert_contains "$out" "RUN Installing golangci-lint binary" "binary installed"
+        else
+            assert_not_equals "0" "$rc" "mismatched published checksum fails the build"
+            assert_contains "$out" "Checksum mismatch" "reports the mismatch"
+            assert_not_contains "$out" "RUN " "nothing is extracted or installed"
+        fi
+        assert_not_contains "$out" "TIER 4" "no trust-on-first-use fallback"
+    done
+}
+
 # Test: a version override from another major fails the build (#2040)
 test_golangci_major_guard() {
     local guard version rc
@@ -570,6 +625,7 @@ run_test test_go_dev_tools "Go development tools"
 run_test test_gopls_config "Gopls configuration"
 run_test test_golangci_config "Golangci-lint configuration"
 run_test test_golangci_install_pinned "Golangci-lint pinned install"
+run_test test_golangci_unpinned_override "Golangci-lint unpinned override"
 run_test test_golangci_major_guard "Golangci-lint major version guard"
 run_test test_golangci_shadow_warning "Golangci-lint shadow warning"
 run_test test_go_tools_table_pins "Go tools table pins exact versions"

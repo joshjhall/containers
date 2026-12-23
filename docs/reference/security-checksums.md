@@ -361,7 +361,29 @@ releases:
 - `checksums_sha256.txt` (JBang, JBang)
 - `SHA256SUMS` or `SHA256SUMS.txt` (terragrunt, many Go tools)
 - `checksums.txt` (duf, glab)
+- `<tool>_<version>_checksums.txt` (gitleaks, vale, actionlint)
 - `*.sha256` files alongside binaries
+
+The asset name must match a listed name exactly. A leading `*` or `./` on the
+listed name is ignored, and BSD lines (`SHA256 (name) = hash`) are read too.
+
+With `install_github_release`, pass the file name in the checksum type:
+
+| Checksum type          | Reads                                   |
+| ---------------------- | --------------------------------------- |
+| `checksums_txt`        | `checksums.txt`                         |
+| `checksums_txt:<file>` | `<file>` in the same release            |
+| `sha256` / `sha512`    | `<asset>.sha256` / `<asset>.sha512`     |
+| `calculate`            | nothing; unpinned versions reach Tier 4 |
+
+If the file can't be fetched or doesn't list the asset, verification falls
+through to Tier 4. Set `REQUIRE_VERIFIED_DOWNLOADS=true` to fail instead.
+
+These tools stay on `calculate` (releases checked December 2026):
+
+- **No checksums file**: biome, delta, detekt, direnv, dua, eza, hyperfine,
+  kotlin-language-server, mkcert, mold, sd, shfmt, taplo, typos
+- **Signatures only**: cargo-binstall, ktlint
 
 ### 4. Security Best Practices
 

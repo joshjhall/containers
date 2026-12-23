@@ -315,7 +315,7 @@ install_github_binary_tools() {
             "https://github.com/casey/just/releases/download/${JUST_VERSION}" \
             "just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
             "just-${JUST_VERSION}-aarch64-unknown-linux-musl.tar.gz" \
-            "calculate" "extract_flat:just" ||
+            "checksums_txt:SHA256SUMS" "extract_flat:just" ||
             return 1
     else
         log_message "just already installed (likely via rust-dev), skipping..."
@@ -329,7 +329,7 @@ install_github_binary_tools() {
         "https://github.com/evilmartians/lefthook/releases/download/v${LEFTHOOK_VERSION}" \
         "lefthook_${LEFTHOOK_VERSION}_Linux_x86_64.gz" \
         "lefthook_${LEFTHOOK_VERSION}_Linux_aarch64.gz" \
-        "calculate" "gunzip" ||
+        "checksums_txt:lefthook_checksums.txt" "gunzip" ||
         return 1
 
     # gitleaks (secret scanner — Go binary, called by lefthook pre-commit hook)
@@ -337,7 +337,7 @@ install_github_binary_tools() {
         "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}" \
         "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
         "gitleaks_${GITLEAKS_VERSION}_linux_arm64.tar.gz" \
-        "calculate" "extract_flat:gitleaks" ||
+        "checksums_txt:gitleaks_${GITLEAKS_VERSION}_checksums.txt" "extract_flat:gitleaks" ||
         return 1
 
     # rumdl (markdown linter + formatter — Rust, replaces mado + dprint-markdown)
@@ -353,7 +353,7 @@ install_github_binary_tools() {
         "https://github.com/dprint/dprint/releases/download/${DPRINT_VERSION}" \
         "dprint-x86_64-unknown-linux-gnu.zip" \
         "dprint-aarch64-unknown-linux-gnu.zip" \
-        "calculate" "zip_to:/usr/local/bin" ||
+        "checksums_txt:SHASUMS256.txt" "zip_to:/usr/local/bin" ||
         return 1
 
     # osv-scanner (dependency CVE scanner — Go binary, bare binary assets)
@@ -361,7 +361,7 @@ install_github_binary_tools() {
         "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}" \
         "osv-scanner_linux_amd64" \
         "osv-scanner_linux_arm64" \
-        "calculate" "binary" ||
+        "checksums_txt:osv-scanner_SHA256SUMS" "binary" ||
         return 1
 
     # yq (YAML query/edit tool — Go binary, bare binary assets)
@@ -369,7 +369,7 @@ install_github_binary_tools() {
         "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}" \
         "yq_linux_amd64" \
         "yq_linux_arm64" \
-        "calculate" "binary" ||
+        "checksums_txt:checksums-bsd" "binary" ||
         return 1
 
     # sd (Rust sed alternative — no published checksums, musl builds for both archs)
@@ -396,13 +396,13 @@ install_github_binary_tools() {
         "calculate" "extract:hyperfine" ||
         return 1
 
-    # vale (Go prose linter — no published checksums, single static binary at tar root)
+    # vale (Go prose linter — single static binary at tar root)
     # Note: repo moved from errata-ai/vale to vale-cli/vale (2024 org rename)
     install_github_release "vale" "$VALE_VERSION" \
         "https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}" \
         "vale_${VALE_VERSION}_Linux_64-bit.tar.gz" \
         "vale_${VALE_VERSION}_Linux_arm64.tar.gz" \
-        "calculate" "extract:vale" ||
+        "checksums_txt:vale_${VALE_VERSION}_checksums.txt" "extract:vale" ||
         return 1
 
     # typos (Rust code-aware spell checker — musl builds for both archs, no Node dependency)
@@ -421,21 +421,20 @@ install_github_binary_tools() {
         "calculate" "binary" ||
         return 1
 
-    # conform (siderolabs commit-message / repo linter — raw Go binaries, sha256sum.txt
-    # is published but uses a non-standard filename the helper doesn't fetch, so calculate)
+    # conform (siderolabs commit-message / repo linter — raw Go binaries)
     install_github_release "conform" "$CONFORM_VERSION" \
         "https://github.com/siderolabs/conform/releases/download/v${CONFORM_VERSION}" \
         "conform-linux-amd64" \
         "conform-linux-arm64" \
-        "calculate" "binary" ||
+        "checksums_txt:sha256sum.txt" "binary" ||
         return 1
 
     # hadolint (Dockerfile linter — Haskell binary, bare binary assets)
     install_github_release "hadolint" "$HADOLINT_VERSION" \
         "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}" \
-        "hadolint-Linux-x86_64" \
-        "hadolint-Linux-arm64" \
-        "calculate" "binary" ||
+        "hadolint-linux-x86_64" \
+        "hadolint-linux-arm64" \
+        "checksums_txt:checksums.sha256" "binary" ||
         return 1
 
     # actionlint (GitHub Actions workflow linter — Go binary inside a tarball)
@@ -443,7 +442,7 @@ install_github_binary_tools() {
         "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}" \
         "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
         "actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz" \
-        "calculate" "extract:actionlint" ||
+        "checksums_txt:actionlint_${ACTIONLINT_VERSION}_checksums.txt" "extract:actionlint" ||
         return 1
 
     # agnix (AI config linter) — requires Node.js/npm.

@@ -99,8 +99,7 @@ _fetch_ollama_checksum() {
     local _arch="$2"
     local _tarball="ollama-linux-${_arch}.tgz"
     local _url="https://github.com/ollama/ollama/releases/download/v${_ver}/sha256sum.txt"
-    # Ollama's sha256sum.txt uses "./" prefix
-    fetch_github_checksums_txt "$_url" "./${_tarball}" 2>/dev/null
+    fetch_github_checksums_txt "$_url" "$_tarball" 2>/dev/null
 }
 register_tool_checksum_fetcher "ollama" "_fetch_ollama_checksum"
 

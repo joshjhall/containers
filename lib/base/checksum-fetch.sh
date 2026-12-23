@@ -103,9 +103,16 @@ _curl_with_retry_wrapper() {
 # Many GitHub projects publish a checksums.txt or SHA256SUMS file alongside
 # their releases. This function fetches and parses these files.
 #
+# The listed name must equal the filename exactly, so an asset never picks up
+# the hash of a longer name such as "<asset>.sbom.json". Accepted line formats:
+#   <hash>  <name>            sha256sum text mode (any whitespace)
+#   <hash> *<name>            sha256sum binary mode
+#   <hash>  ./<name>          sha256sum run on ./*
+#   SHA256 (<name>) = <hash>  BSD style
+#
 # Arguments:
 #   $1 - Checksums file URL
-#   $2 - Filename to find checksum for
+#   $2 - Filename to find checksum for (bare asset name, no "./")
 #
 # Returns:
 #   Checksum string on success
@@ -118,12 +125,27 @@ fetch_github_checksums_txt() {
     local checksums_url="$1"
     local filename="$2"
 
-    # Fetch the checksums file and extract the line for our file
+    # awk reads to the end of the file: exiting at the match would SIGPIPE curl
+    # and fail the pipeline under pipefail. length() stands in for {64}, which
+    # older mawk does not support.
     local checksum
     checksum=$(_curl_with_retry_wrapper -fsSL "$checksums_url" |
-        command grep -F "$filename" |
-        command awk '{print $1}' |
-        command head -1)
+        command awk -v want="$filename" '
+            { sub(/\r$/, "") }
+            found { next }
+            {
+                if ($1 == "SHA256" && $3 == "=") {
+                    hash = $4; name = $2; gsub(/^\(|\)$/, "", name)
+                } else {
+                    hash = $1; name = $2; sub(/^\*/, "", name)
+                }
+                sub(/^\.\//, "", name)
+            }
+            name == want && hash !~ /[^0-9a-fA-F]/ && (length(hash) == 64 || length(hash) == 128) {
+                print hash
+                found = 1
+            }
+        ')
 
     if [ -n "$checksum" ]; then
         echo "$checksum"
