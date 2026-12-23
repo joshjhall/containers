@@ -23,7 +23,7 @@ set -euo pipefail
 # Per-tool fetcher data arrays (used by _github_release_checksum_fetcher)
 declare -gA _TOOL_FETCHER_TYPES     # tool_name -> checksums_txt|sha256|sha512
 declare -gA _TOOL_FETCHER_URLS      # tool_name -> URL to fetch checksum from
-declare -gA _TOOL_FETCHER_FILENAMES # tool_name -> filename to match in checksums.txt
+declare -gA _TOOL_FETCHER_FILENAMES # tool_name -> asset name to match in the checksums file
 
 # Defensive check: ensure required dependencies are available
 if ! declare -f log_message >/dev/null 2>&1; then
@@ -77,14 +77,16 @@ export -f _github_release_checksum_fetcher
 #   $3 - base_url:      URL prefix up to the filename
 #   $4 - amd64_file:    Filename for amd64 architecture
 #   $5 - arm64_file:    Filename for arm64 architecture
-#   $6 - checksum_type: One of: checksums_txt, sha256, sha512, calculate
+#   $6 - checksum_type: One of: checksums_txt, checksums_txt:<file>, sha256,
+#                       sha512, calculate
 #   $7 - install_type:  One of: binary, extract:<binary_name>, dpkg, gunzip
 #
 # Checksum types:
-#   checksums_txt - Fetch from checksums.txt alongside release
-#   sha256        - Fetch from individual .sha256 file
-#   sha512        - Fetch from individual .sha512 file
-#   calculate     - Download and calculate SHA256 (no published checksums)
+#   checksums_txt        - Fetch from checksums.txt alongside release
+#   checksums_txt:<file> - Same, for a checksums file with another name
+#   sha256               - Fetch from individual .sha256 file
+#   sha512               - Fetch from individual .sha512 file
+#   calculate            - Download and calculate SHA256 (no published checksums)
 #
 # Install types:
 #   binary              - Direct binary: mv to /usr/local/bin, chmod +x
@@ -134,9 +136,13 @@ install_github_release() {
     # Register a Tier 3 fetcher based on checksum_type.
     # The fetcher captures the URL/filename context from this call.
     case "$checksum_type" in
-        checksums_txt)
+        checksums_txt | checksums_txt:?*)
+            local checksums_file="checksums.txt"
+            if [[ "$checksum_type" == checksums_txt:* ]]; then
+                checksums_file="${checksum_type#checksums_txt:}"
+            fi
             _TOOL_FETCHER_TYPES["$tool_name"]="checksums_txt"
-            _TOOL_FETCHER_URLS["$tool_name"]="${base_url}/checksums.txt"
+            _TOOL_FETCHER_URLS["$tool_name"]="${base_url}/${checksums_file}"
             _TOOL_FETCHER_FILENAMES["$tool_name"]="$filename"
             register_tool_checksum_fetcher "$tool_name" "_github_release_checksum_fetcher"
             ;;
