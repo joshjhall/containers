@@ -345,6 +345,20 @@ test_verify_calculated_checksum_returns_2_for_binary_file() {
     assert_equals "2" "$exit_code" "verify_calculated_checksum returns 2 for binary files"
 }
 
+test_verify_calculated_checksum_logs_only_the_hash() {
+    local expected
+    echo "test file content" >"$TEST_TEMP_DIR/testfile.tgz"
+    expected=$(sha256sum "$TEST_TEMP_DIR/testfile.tgz" | command awk '{print $1}')
+
+    _run_checksum_subshell "
+        log_message() { echo \"\$*\" >>'$TEST_TEMP_DIR/messages.log'; }
+        verify_calculated_checksum '$TEST_TEMP_DIR/testfile.tgz'
+    " || true
+
+    assert_file_contains "$TEST_TEMP_DIR/messages.log" "Calculated SHA256: $expected\$" \
+        "the logged value is the hash without the file name"
+}
+
 test_verify_calculated_checksum_returns_1_without_a_hash() {
     # Feature scripts may not set pipefail, so the result can't depend on it.
     local pipefail exit_code
@@ -1169,6 +1183,7 @@ run_test test_lookup_pinned_checksum_arch_fallback_to_noarch "lookup_pinned_chec
 # verify_calculated_checksum
 run_test test_verify_calculated_checksum_returns_2 "verify_calculated_checksum returns 2 (unverified/TOFU)"
 run_test test_verify_calculated_checksum_returns_2_for_binary_file "verify_calculated_checksum returns 2 for binary files"
+run_test test_verify_calculated_checksum_logs_only_the_hash "verify_calculated_checksum logs only the hash"
 run_test test_verify_calculated_checksum_returns_1_without_a_hash "verify_calculated_checksum returns 1 when no hash can be computed"
 
 # verify_pinned_checksum
