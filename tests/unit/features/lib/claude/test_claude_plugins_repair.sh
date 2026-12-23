@@ -12,7 +12,10 @@
 # The script is EXECUTED, not grepped. Each test runs the real file with:
 #   - a stub `claude` first on PATH, whose behavior is driven by files in a
 #     scratch dir (so a subprocess can change what the next call returns),
-#   - CLAUDE_PLUGIN_LIB pointing at the real library,
+#   - CLAUDE_PLUGIN_LIB pointing at a wrapper that sources the real library and
+#     then moves the setup lock into the scratch dir (#2072). The production
+#     path is a fixed literal, so without this every repair would queue for up
+#     to 600s behind whatever holds the machine's real lock,
 #   - LIBRARIAN_DIR_TEST_OVERRIDE pointing at a fixture directory (the
 #     production LIBRARIAN_DIR is a fixed literal and NOT env-settable),
 #   - HOME pointing at a fake home holding known_marketplaces.json.
@@ -47,6 +50,8 @@ setup() {
     export STUB_BIN="$TEST_TEMP_DIR/bin"
     export MOCK_STATE="$TEST_TEMP_DIR/mock"
     export FAKE_LIBRARIAN="$TEST_TEMP_DIR/opt/librarian"
+    export TEST_PLUGIN_LIB="$TEST_TEMP_DIR/claude-plugin-lib.sh"
+    export TEST_SETUP_LOCK="$TEST_TEMP_DIR/claude-setup.lock"
 
     mkdir -p "$FAKE_HOME/.claude/plugins" "$STUB_BIN" "$MOCK_STATE" "$FAKE_LIBRARIAN"
 
@@ -65,13 +70,15 @@ setup() {
     _write_details "workflow" 10 3 2
 
     _install_claude_stub
+    _install_plugin_lib_wrapper
 }
 
 teardown() {
     if [ -n "${TEST_TEMP_DIR:-}" ]; then
         command rm -rf "$TEST_TEMP_DIR"
     fi
-    unset TEST_TEMP_DIR FAKE_HOME STUB_BIN MOCK_STATE FAKE_LIBRARIAN 2>/dev/null || true
+    unset TEST_TEMP_DIR FAKE_HOME STUB_BIN MOCK_STATE FAKE_LIBRARIAN \
+        TEST_PLUGIN_LIB TEST_SETUP_LOCK 2>/dev/null || true
 }
 
 # --- fixture writers -------------------------------------------------------
@@ -175,6 +182,15 @@ STUB
     chmod 755 "$STUB_BIN/claude"
 }
 
+# The real library, with only the lock path replaced. Sourced by absolute path
+# so the library still finds its own siblings.
+_install_plugin_lib_wrapper() {
+    command cat >"$TEST_PLUGIN_LIB" <<EOF
+source "$PLUGIN_LIB"
+CLAUDE_SETUP_LOCK="$TEST_SETUP_LOCK"
+EOF
+}
+
 # Run the real script under the stubbed environment. Echoes combined output;
 # returns the script's exit code.
 _run_repair() {
@@ -185,7 +201,7 @@ _run_repair() {
         PATH="$STUB_BIN:$PATH" \
         HOME="$FAKE_HOME" \
         MOCK_STATE="$MOCK_STATE" \
-        CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         CLAUDE_LIBRARIAN_PLUGINS="dev-core,review-audit,workflow" \
@@ -422,7 +438,7 @@ test_repair_honors_librarian_plugins_override() {
 
     local rc=0
     env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         CLAUDE_LIBRARIAN_PLUGINS="dev-core" \
@@ -451,7 +467,7 @@ test_padded_plugin_list_installs_correctly() {
 
     local rc=0
     env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         CLAUDE_LIBRARIAN_PLUGINS="dev-core, review-audit ,	workflow" \
@@ -479,7 +495,7 @@ test_padded_plugin_list_installs_correctly() {
 # Run the repair script with a given allow-list and deny-list.
 _run_with_lists() {
     env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         CLAUDE_SETUP_RETRY_DELAY=0 \
@@ -531,7 +547,7 @@ test_repair_honors_disabled_plugins_kill_switch() {
 
     local rc=0
     env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         CLAUDE_LIBRARIAN_PLUGINS="dev-core,review-audit,workflow" \
@@ -759,7 +775,8 @@ test_both_entrypoints_share_one_lock_path() {
 # make a read-only status query hang behind an in-flight repair.
 test_check_does_not_take_the_lock() {
     setup
-    local lockfile="$TEST_TEMP_DIR/held.lock"
+    # The lock the script would really take, or this test could never fail.
+    local lockfile="$TEST_SETUP_LOCK"
     : >"$lockfile"
 
     if ! command -v flock >/dev/null 2>&1; then
@@ -787,6 +804,67 @@ test_check_does_not_take_the_lock() {
     else
         fail_test "check blocked on the lock — a read-only query must not"
     fi
+    teardown
+}
+
+# Print each command in suite file $1 that runs the repair script without a
+# scratch lock, as "<line>: <command>"; print "no repair calls found" if there
+# are none to judge. Safe calls name the wrapper, or a /nonexistent library that
+# stops the script before the lock. An unset CLAUDE_PLUGIN_LIB is unsafe: it
+# falls back to the installed library and so to the real lock.
+_calls_without_scratch_lock() {
+    command awk '
+        /^[[:space:]]*#/ { next }
+        {
+            if (cmd == "") start = NR
+            cmd = cmd $0
+            if (sub(/\\$/, "", cmd)) next
+            if (cmd ~ /bash "\$REPAIR"/) {
+                calls++
+                if (cmd !~ /CLAUDE_PLUGIN_LIB="(\$TEST_PLUGIN_LIB"|\/nonexistent)/)
+                    print start ": " cmd
+            }
+            cmd = ""
+        }
+        END { if (!calls) print "no repair calls found" }
+    ' "$1"
+}
+
+# A source scan, because the behavior is invisible where it matters: CI hosts
+# have no /etc/container/lock, so a call on the real path degrades to unlocked
+# there and passes, then hangs in a container whose lock is held (#2072).
+test_no_repair_call_uses_the_real_lock() {
+    setup
+    local suite="${BASH_SOURCE[0]}" copy="$TEST_TEMP_DIR/suite-copy.sh"
+
+    assert_equals "" "$(_calls_without_scratch_lock "$suite")" \
+        "every repair call in this suite uses the scratch lock"
+
+    # Prove the scan can fail, once per way of reaching the real lock.
+    command sed 's/="$TEST_PLUGIN_LIB"/="$PLUGIN_LIB"/' "$suite" >"$copy"
+    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
+        "a call on the real library is caught"
+    command sed 's/CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB"//' "$suite" >"$copy"
+    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
+        "a call with no CLAUDE_PLUGIN_LIB is caught"
+    : >"$copy"
+    assert_equals "no repair calls found" "$(_calls_without_scratch_lock "$copy")" \
+        "a scan that matches nothing is not a pass"
+    teardown
+}
+
+# The wrapper only helps if the script honors it.
+test_repair_takes_the_scratch_lock() {
+    setup
+    if ! command -v flock >/dev/null 2>&1; then
+        skip_test "flock not available on this host"
+        teardown
+        return 0
+    fi
+
+    assert_file_not_exists "$TEST_SETUP_LOCK" "no scratch lock before the repair"
+    _run_repair repair >/dev/null || true
+    assert_file_exists "$TEST_SETUP_LOCK" "the repair opened the scratch lock"
     teardown
 }
 
@@ -1073,7 +1151,7 @@ test_production_librarian_dir_is_not_env_settable() {
     # it fails loud with exit 3 rather than quietly using $evil.
     local out rc=0
     out=$(env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
         LIBRARIAN_DIR="$evil" \
         bash "$REPAIR" check 2>&1) || rc=$?
@@ -1128,7 +1206,7 @@ test_repair_loads_build_time_config() {
 
     local rc=0
     env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
-        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$PLUGIN_LIB" \
+        MOCK_STATE="$MOCK_STATE" CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB" \
         LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
         ENABLED_FEATURES_FILE="$conf" \
         bash "$REPAIR" repair >/dev/null 2>&1 || rc=$?
@@ -1179,6 +1257,8 @@ run_test test_parse_component_count_is_anchored "parser: label match is anchored
 run_test test_expected_hooks_only_for_workflow "parser: only workflow carries a hook requirement"
 run_test test_both_entrypoints_share_one_lock_path "lock: both entry points share one lock path"
 run_test test_check_does_not_take_the_lock "lock: read-only check never blocks on it"
+run_test test_no_repair_call_uses_the_real_lock "lock: no repair call in this suite uses the real lock (#2072)"
+run_test test_repair_takes_the_scratch_lock "lock: repair takes the scratch lock (#2072)"
 run_test test_lock_failure_branches_are_distinguishable "lock: degraded branches report distinct causes"
 run_test test_symlinked_lock_path_is_refused "lock: a symlinked path is refused, not followed (#943)"
 run_test test_lock_guard_messages_are_distinct "lock: the symlink refusal names its own cause"
