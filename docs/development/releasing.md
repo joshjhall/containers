@@ -140,7 +140,9 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
    `gh run rerun <run-id> --failed`.
 
 1. **Build the stibbons binaries** (`release-binaries.yml`, called by `ci.yml`)
-   and attach them to the GitHub Release.
+   and attach them to the GitHub Release. If this fails, the images are pushed
+   but not signed and no release is published. Retry with the same command: a
+   published release can't be changed, so it never goes out without binaries.
 
 1. **Build the published container variants** (the `build` job matrix in
    `.github/workflows/ci.yml`):

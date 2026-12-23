@@ -1378,13 +1378,14 @@ jobs:
     name: Create Release
     runs-on: ubuntu-26.04
     timeout-minutes: 45
-    # Waits for release-binaries without requiring it to pass: a published
-    # release is immutable, so the binaries have to be attached first.
+    # Requires release-binaries: a published release is immutable, so binaries
+    # that failed could never be added. Unpublished, the tag can be re-run.
     needs: [build, rust-test-result, release-binaries]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
-      needs.rust-test-result.result == 'success'
+      needs.rust-test-result.result == 'success' &&
+      needs.release-binaries.result == 'success'
     permissions:
       contents: write
       packages: write # Required for Cosign to push signature blobs

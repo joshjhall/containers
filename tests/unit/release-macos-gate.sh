@@ -183,8 +183,8 @@ test_tag_scenarios() {
         "push|$tag|skipped|success|success|success|$none|macOS never running publishes nothing" \
         "push|$tag|success|failure|success|success|$none|a Linux/Windows failure publishes nothing" \
         "push|$tag|success|success|failure|success|build=failure rust-tests=success binaries=success release=skipped|a broken image build stops the image release" \
-        "push|$tag|success|success|success|failure|build=success rust-tests=success binaries=failure release=success|release waits for the binaries but doesn't require them" \
-        "push|$tag|success|success|success|cancelled|build=success rust-tests=success binaries=cancelled release=success|the same when the binaries lose their runner" \
+        "push|$tag|success|success|success|failure|build=success rust-tests=success binaries=failure release=skipped|a release never goes out without its binaries" \
+        "push|$tag|success|success|success|cancelled|build=success rust-tests=success binaries=cancelled release=skipped|the same when the binaries lose their runner" \
         "workflow_dispatch|$tag|success|success|success|success|build=success rust-tests=success binaries=success release=success|dispatching on a tag releases like a push" \
         "workflow_dispatch|$tag|cancelled|success|success|success|$none|dispatching on a tag is gated like a push"
 }
@@ -275,20 +275,22 @@ test_release_jobs_shape() {
     assert_equals "true" "$out" "ci.yml asks it to publish"
     # Checked on its own: in a simulated run a failed Rust verdict stops build
     # first, which would hide the loss of release's direct dependency on it.
-    local cond row build verdict want rc violations=0
+    local cond row build verdict binaries want rc violations=0
     cond=$(run_yq '.jobs.release.if' "$CI_WORKFLOW") || cond="FAILED"
-    for row in "success|success|0" "success|failure|1" "success|cancelled|1" \
-        "success|skipped|1" "failure|success|1" "skipped|success|1"; do
-        IFS='|' read -r build verdict want <<<"$row"
-        RESULT=(["build"]="$build" ["rust-test-result"]="$verdict" ["release-binaries"]=success)
+    for row in "success|success|success|0" "success|failure|success|1" \
+        "success|cancelled|success|1" "success|skipped|success|1" \
+        "failure|success|success|1" "skipped|success|success|1" \
+        "success|success|failure|1" "success|success|skipped|1"; do
+        IFS='|' read -r build verdict binaries want <<<"$row"
+        RESULT=(["build"]="$build" ["rust-test-result"]="$verdict" ["release-binaries"]="$binaries")
         rc=0
         _eval_if "$cond" push refs/tags/v1.2.3 "" || rc=$?
         if [ "$rc" != "$want" ]; then
-            /usr/bin/echo "  build=$build rust-tests=$verdict: expected $want, got $rc"
+            /usr/bin/echo "  build=$build rust-tests=$verdict binaries=$binaries: expected $want, got $rc"
             violations=$((violations + 1))
         fi
     done
-    assert_equals 0 "$violations" "release requires both the images and the Rust verdict itself"
+    assert_equals 0 "$violations" "release requires the images, the Rust verdict and the binaries itself"
     # A called workflow can't raise its token above the caller's.
     out=$(run_yq '.jobs["release-binaries"].permissions.contents' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "write" "$out" "the caller grants the permission the upload needs"
@@ -305,6 +307,13 @@ test_binaries_workflow_publishes_only_when_called() {
     assert_equals "none" "$out" "a manual run can't ask to publish"
 
     cond=$(run_yq '.jobs.release.if' "$BINARIES_WORKFLOW") || cond="FAILED"
+    # Without a status function GitHub adds success(), which is false here: on a
+    # tag the caller has a skipped ancestor (rust-test-macos).
+    assert_contains "$cond" '!cancelled()' "the upload isn't skipped by ci.yml's skipped jobs"
+    # A called run shares ci.yml's artifacts, so an unfiltered download would
+    # also fetch test results and Docker build records.
+    out=$(run_yq '.jobs.release.steps[] | select(.uses == "actions/download-artifact*") | .with.pattern' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "stibbons-*" "$out" "it downloads only the binaries"
     # build result | ref | publish | expected | why
     local row build ref publish want why violations=0
     for row in \
@@ -329,8 +338,8 @@ test_binaries_workflow_publishes_only_when_called() {
 # A third workflow that creates a release would bypass every gate above.
 test_no_other_release_creator() {
     local out
-    out="$(/usr/bin/grep -lE 'softprops/action-gh-release|gh release create|actions/create-release' \
-        "$WORKFLOW_DIR"/*.yml | /usr/bin/sed 's|.*/||' | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
+    out="$(/usr/bin/grep -rlE --include='*.yml' --include='*.yaml' \
+        'softprops/action-gh-release|gh release create|actions/create-release' "$WORKFLOW_DIR" | /usr/bin/sed 's|.*/||' | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
     assert_equals "ci.yml,release-binaries.yml" "$out" "only the two gated workflows can create a release"
 }
 

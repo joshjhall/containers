@@ -134,6 +134,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          # A called run shares ci.yml's artifacts; take only the binaries.
+          pattern: stibbons-*
           merge-multiple: true
 
       - name: Extract version from tag
