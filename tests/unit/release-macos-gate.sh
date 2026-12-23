@@ -182,7 +182,7 @@ test_tag_scenarios() {
         "push|$tag|cancelled|success|success|success|$none|no macOS runner publishes nothing" \
         "push|$tag|skipped|success|success|success|$none|macOS never running publishes nothing" \
         "push|$tag|success|failure|success|success|$none|a Linux/Windows failure publishes nothing" \
-        "push|$tag|success|success|failure|success|build=failure rust-tests=success binaries=success release=skipped|a broken image build stops the image release" \
+        "push|$tag|success|success|failure|success|build=failure rust-tests=success binaries=skipped release=skipped|a broken image build publishes nothing" \
         "push|$tag|success|success|success|failure|build=success rust-tests=success binaries=failure release=skipped|a release never goes out without its binaries" \
         "push|$tag|success|success|success|cancelled|build=success rust-tests=success binaries=cancelled release=skipped|the same when the binaries lose their runner" \
         "workflow_dispatch|$tag|success|success|success|success|build=success rust-tests=success binaries=success release=success|dispatching on a tag releases like a push" \
@@ -259,6 +259,11 @@ test_macos_job_shape() {
     # An anchor definition may survive explode as a leading `&name` line.
     want="$(/usr/bin/sed '/^&/d' <<<"$want")"
     assert_equals "$want" "$(/usr/bin/sed '/^&/d' <<<"$out")" "macOS runs the same steps in either place"
+    # The anchor shares only the steps, so job-level settings can drift.
+    local own='del(.name, .needs, .if, .["runs-on"], .strategy, .steps) | sort_keys(.) | @json'
+    want=$(run_yq ".jobs[\"rust-test\"] | $own" "$CI_WORKFLOW") || want="FAILED-A"
+    out=$(run_yq ".jobs[\"rust-test-macos\"] | $own" "$CI_WORKFLOW") || out="FAILED-B"
+    assert_equals "$want" "$out" "both jobs have the same env, defaults, permissions and timeout"
 }
 
 test_release_jobs_shape() {
@@ -268,14 +273,28 @@ test_release_jobs_shape() {
     assert_equals "build,rust-test-result,release-binaries" "$out" \
         "release needs the images, the Rust verdict, and the binaries attached first"
     out="$(_needs "$CI_WORKFLOW" release-binaries | /usr/bin/paste -sd, -)" || out="FAILED"
-    assert_equals "rust-test-result" "$out" "the binaries need the Rust verdict"
+    assert_equals "build,rust-test-result" "$out" "the binaries need the images and the Rust verdict"
     out=$(run_yq '.jobs["release-binaries"].uses' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "./.github/workflows/release-binaries.yml" "$out" "ci.yml calls the binaries workflow"
     out=$(run_yq '.jobs["release-binaries"].with.publish' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "true" "$out" "ci.yml asks it to publish"
-    # Checked on its own: in a simulated run a failed Rust verdict stops build
-    # first, which would hide the loss of release's direct dependency on it.
+    # Checked on their own: in a simulated run a failed Rust verdict stops build
+    # first, which would hide the loss of a direct dependency on it.
     local cond row build verdict binaries want rc violations=0
+    cond=$(run_yq '.jobs["release-binaries"].if' "$CI_WORKFLOW") || cond="FAILED"
+    for row in "success|success|0" "success|failure|1" "success|cancelled|1" \
+        "success|skipped|1" "failure|success|1" "skipped|success|1"; do
+        IFS='|' read -r build verdict want <<<"$row"
+        RESULT=(["build"]="$build" ["rust-test-result"]="$verdict")
+        rc=0
+        _eval_if "$cond" push refs/tags/v1.2.3 "" || rc=$?
+        if [ "$rc" != "$want" ]; then
+            /usr/bin/echo "  binaries: build=$build rust-tests=$verdict: expected $want, got $rc"
+            violations=$((violations + 1))
+        fi
+    done
+    assert_equals 0 "$violations" "the binaries require the images and the Rust verdict themselves"
+    violations=0
     cond=$(run_yq '.jobs.release.if' "$CI_WORKFLOW") || cond="FAILED"
     for row in "success|success|success|0" "success|failure|success|1" \
         "success|cancelled|success|1" "success|skipped|success|1" \
@@ -310,6 +329,8 @@ test_binaries_workflow_publishes_only_when_called() {
     # Without a status function GitHub adds success(), which is false here: on a
     # tag the caller has a skipped ancestor (rust-test-macos).
     assert_contains "$cond" '!cancelled()' "the upload isn't skipped by ci.yml's skipped jobs"
+    out=$(run_yq '.jobs.build.if' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals '${{ !cancelled() }}' "$out" "nor are the binary builds"
     # A called run shares ci.yml's artifacts, so an unfiltered download would
     # also fetch test results and Docker build records.
     out=$(run_yq '.jobs.release.steps[] | select(.uses == "actions/download-artifact*") | .with.pattern' "$BINARIES_WORKFLOW") || out="FAILED"

@@ -5,7 +5,7 @@
 # than committing a fat binary to git, we build one artifact per target triple
 # and attach them to the tag's GitHub Release.
 #
-# ci.yml calls this on `v*` tags once its Rust tests have passed. It must not
+# ci.yml calls this on `v*` tags once its images and Rust tests have passed. It must not
 # have its own tag trigger: the upload creates the Release when none exists, so
 # it would publish one whether or not the tests passed (#2075).
 #
@@ -35,6 +35,9 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.target }}
+    # Explicit so ci.yml's skipped jobs can't skip this one: without a status
+    # check, GitHub adds success().
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

@@ -1357,16 +1357,18 @@ jobs:
   # =====================================
   # Release Stage
   # =====================================
-  # The first upload creates the GitHub Release, so it waits for the Rust tests,
-  # macOS included (#2075).
+  # The first upload creates the GitHub Release, which can't be changed once
+  # published. So it waits for the images and the Rust tests, macOS included
+  # (#2075).
   #
   # Both jobs here spell out the results they need. rust-test-macos is skipped
   # on tags, and the implicit success() is false when ANY ancestor was skipped.
   release-binaries:
     name: Release Binaries
-    needs: rust-test-result
+    needs: [build, rust-test-result]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success' &&
       needs.rust-test-result.result == 'success'
     permissions:
       contents: write

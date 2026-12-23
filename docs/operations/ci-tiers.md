@@ -202,8 +202,8 @@ job when it has no free runner, and that used to skip every image build on main:
   `build` needs only `rust-test` (Linux + Windows), so images, integration tests
   and security checks run without it. `Rust Tests` and the run still fail.
 - **`v*` tag:** macOS stays in the `rust-test` matrix, so `build` can't push
-  release images before it passes. `release` and `release-binaries` also need
-  `Rust Tests`, so no GitHub Release is created without it. Base images
+  release images before it passes. `release-binaries` creates the GitHub Release
+  and needs both `build` and `Rust Tests`; `release` needs all three. Base images
   (`build-base-images.yml`) have their own versions and don't wait for it.
 - **PR and nightly:** macOS stays in the matrix; `build` doesn't run.
 
@@ -242,7 +242,7 @@ after merge. PR-tier jobs are the required contexts or feed one.
 | `debian-version-test`                           | — | ✅ | — | ✅ | Heavy; merge tier |
 | `security-test`, `security-scan`                | — | ✅ | — | ✅ | Need `build`; `security-scan.yml` also runs weekly |
 | `benchmark`                                     | — | ✅ (main only) | — | — | Trend data, not a gate |
-| `release-binaries`                              | — | — | — | ✅ | Calls `release-binaries.yml` after `Rust Tests` passes; creates the GitHub Release |
+| `release-binaries`                              | — | — | — | ✅ | Calls `release-binaries.yml` after `build` and `Rust Tests` pass; creates the GitHub Release |
 | `release`                                       | — | — | — | ✅ | Signs and attests the images |
 
 Nightly runs only the jobs without a `push`/`workflow_dispatch` gate; the
