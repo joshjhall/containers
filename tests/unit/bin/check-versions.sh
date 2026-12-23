@@ -542,11 +542,12 @@ test_unchecked_tool_is_loud_text() {
 # pipeline aborted the whole script with no output at all.
 
 # run_offline_sweep DIR [SCRIPT] — writes DIR/out.json, DIR/err, and echoes the
-# exit code. SCRIPT defaults to the repo's check-versions.sh.
+# exit code. SCRIPT defaults to the repo's check-versions.sh. A DIR/stub/curl
+# that already exists is used in place of the always-failing one.
 run_offline_sweep() {
     local dir="$1" script="${2:-$PROJECT_ROOT/bin/check-versions.sh}" rc=0
     command mkdir -p "$dir/stub"
-    command printf '#!/bin/sh\nexit 22\n' >"$dir/stub/curl"
+    [ -e "$dir/stub/curl" ] || command printf '#!/bin/sh\nexit 22\n' >"$dir/stub/curl"
     command chmod +x "$dir/stub/curl"
     env -u BASH_ENV -u GITHUB_TOKEN \
         PATH="$dir/stub:$PATH" XDG_CACHE_HOME="$dir/cache" \
@@ -596,6 +597,31 @@ test_go_tools_registered() {
     expected=$(command awk 'NF && $1 !~ /^#/ {print $1, $4}' "$PROJECT_ROOT/lib/features/lib/golang/go-tools.txt")
     assert_not_empty "$expected" "read the table (sweep rc=$rc)"
     assert_equals "$expected" "$rows" "every go-tools.txt row is registered with its pin"
+}
+
+# Each row must be looked up by its own MODULE: the stub proxy answers with a
+# version naming the module it was asked for.
+test_go_tools_query_their_module() {
+    local dir rc rows expected
+    dir=$(command mktemp -d)
+    command mkdir -p "$dir/stub"
+    command cat >"$dir/stub/curl" <<'EOF'
+#!/bin/sh
+for url; do :; done
+case "$url" in
+    https://proxy.golang.org/*/@latest) ;;
+    *) exit 22 ;;
+esac
+module="${url#https://proxy.golang.org/}"
+echo "{\"Version\":\"v9.0.0-${module%/@latest}\"}"
+EOF
+    command chmod +x "$dir/stub/curl"
+    rc=$(run_offline_sweep "$dir")
+    rows=$(jq -r '.tools[] | select(.file == "go-tools.txt") | "\(.tool) \(.latest) \(.status)"' "$dir/out.json" 2>/dev/null)
+    command rm -rf "$dir"
+    expected=$(command awk 'NF && $1 !~ /^#/ {print $1, "9.0.0-" $2, "outdated"}' "$PROJECT_ROOT/lib/features/lib/golang/go-tools.txt")
+    assert_not_empty "$expected" "read the table (sweep rc=$rc)"
+    assert_equals "$expected" "$rows" "every row is looked up by its own module"
 }
 
 # The static ccache pin (#1611) lives in a workflow env block, not a feature
@@ -805,6 +831,7 @@ run_test test_extract_action_version_plain_tags "extract_action_version normaliz
 run_test test_ccache_registered_from_evidence_workflow "ccache is registered from evidence-run.yml with its pinned version"
 run_test test_golangci_lint_registered "golangci-lint is registered from golang-dev.sh with its pinned version"
 run_test test_go_tools_registered "Every go-tools.txt row is registered with its pinned version"
+run_test test_go_tools_query_their_module "Every go-tools.txt row is looked up by its own module"
 run_test test_extract_action_version_branch_passthrough "extract_action_version passes branch refs through"
 
 # Generate test report
