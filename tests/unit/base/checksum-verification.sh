@@ -428,13 +428,18 @@ test_verify_pinned_checksum_no_pin() {
 # stubbed to leave a marker, so a fall-through is visible. Sourcing
 # checksum-pinned.sh resets CHECKSUMS_DB, so it is set again afterwards.
 #   $1 - category, $2 - version to verify
-#   $3 - Tier 3 result: 0 (would pass) or 1 (unavailable, so Tier 4 is next)
+#   $3 - Tier 3 status: 0 (would pass), 1 (unavailable, so Tier 4 is next) or an
+#     unexpected one
 #   $4 - optional database content, replacing the default
+#   TIER_OVERRIDE - optional shell code to run just before verification
+#   VERIFY_FN - optional function to call instead of verify_download
+# log_error output is written to errors.log.
 _run_verify_download_with_bad_pin() {
     local wrong="0000000000000000000000000000000000000000000000000000000000000000"
     local pin="{\"pinned\":{\"versions\":{\"1.0.0\":{\"sha256\":\"$wrong\"}}}}"
     local db="{\"languages\":$pin,\"tools\":$pin}"
     command rm -f "$TEST_TEMP_DIR/tier3-called" "$TEST_TEMP_DIR/tofu-downloads.log"
+    : >"$TEST_TEMP_DIR/errors.log"
     echo "tampered download" >"$TEST_TEMP_DIR/pinned.tgz"
     printf '%s' "${4-$db}" >"$TEST_TEMP_DIR/checksums.json"
 
@@ -444,7 +449,9 @@ _run_verify_download_with_bad_pin() {
         export BUILD_LOG_DIR='$TEST_TEMP_DIR'
         verify_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; return $3; }
         verify_tool_published_checksum() { touch '$TEST_TEMP_DIR/tier3-called'; return $3; }
-        verify_download '$1' 'pinned' '$2' '$TEST_TEMP_DIR/pinned.tgz'
+        log_error() { echo \"\$*\" >>'$TEST_TEMP_DIR/errors.log'; }
+        ${TIER_OVERRIDE:-}
+        ${VERIFY_FN:-verify_download} '$1' 'pinned' '$2' '$TEST_TEMP_DIR/pinned.tgz'
     "
 }
 
@@ -520,6 +527,84 @@ test_unpinned_version_falls_through() {
         exit_code=0
         _run_verify_download_with_bad_pin "$category" "2.0.0" 1 || exit_code=$?
         assert_equals "2" "$exit_code" "$category without a pin or Tier 3 falls through to TOFU (2)"
+        assert_file_exists "$TEST_TEMP_DIR/tofu-downloads.log" "$category TOFU acceptance is logged"
+    done
+}
+
+# The tests below verify 2.0.0, which has no pin, so an override that didn't
+# take effect would fall through instead of failing for the wrong reason.
+
+test_unexpected_tier2_status_hard_fails() {
+    local category status override exit_code
+    for category in language tool; do
+        for status in 127 3; do
+            override="unset -f verify_pinned_checksum" # a missing function is 127
+            [ "$status" -eq 127 ] || override="verify_pinned_checksum() { return $status; }"
+
+            exit_code=0
+            TIER_OVERRIDE="$override" \
+                _run_verify_download_with_bad_pin "$category" "2.0.0" 0 || exit_code=$?
+
+            assert_equals "1" "$exit_code" "$category hard-fails on Tier 2 status $status"
+            assert_file_contains "$TEST_TEMP_DIR/errors.log" "Tier 2 .*(status $status)" \
+                "$category logs Tier 2 status $status"
+            assert_file_not_exists "$TEST_TEMP_DIR/tier3-called" \
+                "$category never reaches Tier 3 after Tier 2 status $status"
+        done
+    done
+}
+
+test_unexpected_tier3_status_hard_fails() {
+    local category status override exit_code
+    for category in language tool; do
+        for status in 127 3; do
+            override=""
+            [ "$status" -ne 127 ] ||
+                override="unset -f verify_published_checksum verify_tool_published_checksum"
+
+            exit_code=0
+            TIER_OVERRIDE="$override" \
+                _run_verify_download_with_bad_pin "$category" "2.0.0" "$status" || exit_code=$?
+
+            assert_equals "1" "$exit_code" "$category hard-fails on Tier 3 status $status"
+            assert_file_contains "$TEST_TEMP_DIR/errors.log" "Tier 3 .*(status $status)" \
+                "$category logs Tier 3 status $status"
+            assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
+                "$category never reaches Tier 4 TOFU after Tier 3 status $status"
+        done
+    done
+}
+
+test_unexpected_tier4_status_hard_fails() {
+    # 0 is unexpected too: Tier 4 can't verify anything, so it only returns 2.
+    local category fn status override exit_code
+    for category in language tool; do
+        for fn in verify_download verify_download_or_fail; do
+            for status in 127 3 0; do
+                override="unset -f verify_calculated_checksum" # a missing function is 127
+                [ "$status" -eq 127 ] || override="verify_calculated_checksum() { return $status; }"
+
+                exit_code=0
+                VERIFY_FN="$fn" TIER_OVERRIDE="$override" \
+                    _run_verify_download_with_bad_pin "$category" "2.0.0" 1 || exit_code=$?
+
+                assert_equals "1" "$exit_code" "$category $fn rejects Tier 4 status $status"
+                assert_file_contains "$TEST_TEMP_DIR/errors.log" "Tier 4 .*(status $status)" \
+                    "$category $fn logs Tier 4 status $status"
+                assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
+                    "$category $fn records no TOFU acceptance after Tier 4 status $status"
+            done
+        done
+    done
+}
+
+test_verify_download_or_fail_accepts_tofu() {
+    local category exit_code
+    for category in language tool; do
+        exit_code=0
+        VERIFY_FN=verify_download_or_fail \
+            _run_verify_download_with_bad_pin "$category" "2.0.0" 1 || exit_code=$?
+        assert_equals "0" "$exit_code" "$category TOFU is still accepted by verify_download_or_fail"
         assert_file_exists "$TEST_TEMP_DIR/tofu-downloads.log" "$category TOFU acceptance is logged"
     done
 }
@@ -1045,6 +1130,10 @@ run_test test_unreadable_pin_database_hard_fails "Unreadable pin database hard-f
 run_test test_pin_lookup_without_jq_hard_fails "Pin lookup hard-fails when jq can't run"
 run_test test_missing_pin_database_falls_through "Missing pin database falls through"
 run_test test_unpinned_version_falls_through "Unpinned version falls through to Tier 3, then Tier 4"
+run_test test_unexpected_tier2_status_hard_fails "Unexpected Tier 2 status hard-fails, never Tier 3"
+run_test test_unexpected_tier3_status_hard_fails "Unexpected Tier 3 status hard-fails, never TOFU"
+run_test test_unexpected_tier4_status_hard_fails "Unexpected Tier 4 status hard-fails, also via verify_download_or_fail"
+run_test test_verify_download_or_fail_accepts_tofu "verify_download_or_fail still accepts TOFU"
 
 # Tier architecture (static analysis)
 run_test test_verify_download_skips_tier1_for_tools "verify_download skips tier 1 for tools"
