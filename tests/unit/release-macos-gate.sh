@@ -222,6 +222,19 @@ test_model_discriminates() {
     rc=0
     _eval_if "contains(github.ref, 'v')" push refs/tags/v1 "" 2>/dev/null || rc=$?
     assert_equals 2 "$rc" "an unknown term is an error, not a guess"
+
+    # The implicit success() looks at the whole chain, not only direct needs.
+    require_yq || return 0
+    local CI_WORKFLOW="$TEST_TEMP_DIR/chain.yml"
+    /usr/bin/printf '%s\n' 'jobs:' '  a: {}' '  b: {needs: a}' '  c: {needs: [b]}' >"$CI_WORKFLOW"
+    RESULT=(["a"]=success ["b"]=success)
+    rc=0
+    _ancestors_succeeded c || rc=$?
+    assert_equals 0 "$rc" "a chain that all succeeded satisfies success()"
+    RESULT=(["a"]=skipped ["b"]=success)
+    rc=0
+    _ancestors_succeeded c || rc=$?
+    assert_equals 1 "$rc" "a skipped job further up the chain does not"
 }
 
 # --- wiring the simulation takes for granted ---------------------------------
@@ -367,12 +380,26 @@ test_binaries_workflow_publishes_only_when_called() {
     assert_equals 0 "$violations" "the upload job runs only for a called tag run with good binaries"
 }
 
-# A third workflow that creates a release would bypass every gate above.
+# _release_creators DIR: every job that can create a release, as file:job.
+_release_creators() {
+    local file jobs job
+    local pattern='softprops/action-gh-release|gh release create|actions/create-release'
+    for file in "$1"/*.yml "$1"/*.yaml; do
+        [ -f "$file" ] || continue
+        jobs="$(run_yq ".jobs | to_entries | .[] | select([.value.steps[] | (.uses // \"\") + \" \" + (.run // \"\")] | join(\" \") | test(\"$pattern\")) | .key" "$file")" || return 1
+        while IFS= read -r job; do
+            [ -z "$job" ] || /usr/bin/echo "${file##*/}:$job"
+        done <<<"$jobs"
+    done
+}
+
+# Any other job that creates a release would bypass every gate above, whether
+# it is in a new workflow or in one of these two.
 test_no_other_release_creator() {
+    require_yq || return 0
     local out
-    out="$(/usr/bin/grep -rlE --include='*.yml' --include='*.yaml' \
-        'softprops/action-gh-release|gh release create|actions/create-release' "$WORKFLOW_DIR" | /usr/bin/sed 's|.*/||' | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
-    assert_equals "ci.yml,release-binaries.yml" "$out" "only the two gated workflows can create a release"
+    out="$(_release_creators "$WORKFLOW_DIR" | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
+    assert_equals "ci.yml:release,release-binaries.yml:release" "$out" "only the two gated jobs can create a release"
 }
 
 run_test test_tag_scenarios "v* tag: nothing is published unless macOS passed"
