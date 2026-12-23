@@ -478,16 +478,38 @@ test_go_tools_install_skips_gopls() {
         "$(command wc -l <"$TEST_TEMP_DIR/calls")" "every other tool is installed"
 }
 
-# Test: the final checks run gopls only when it was installed
-test_final_checks_skip_gopls() {
-    local block skip out
+# Runs golang-dev.sh's final version checks, echoing each command. The one that
+# contains $FAIL_ON fails.
+run_final_checks() {
+    local block
     block="$(command sed -n '/^log_message "Verifying key/,/^# Export directory/p' \
         "$PROJECT_ROOT/lib/features/golang-dev.sh")"
-    for skip in false true; do
-        out="$(SKIP_LSP_INSTALL="$skip" env -u BASH_ENV bash -c "set -euo pipefail
+    env -u BASH_ENV bash -c "set -euo pipefail
 log_message() { :; }
-log_command() { shift; echo \"\$*\"; }
-$block")"
+log_warning() { :; }
+log_command() { shift; echo \"\$*\"; [ -z \"\${FAIL_ON:-}\" ] || [[ \"\$*\" != *\"\$FAIL_ON\"* ]]; }
+$block
+echo \"checks finished\""
+}
+
+# Test: a tool that can't run fails the build
+test_final_checks_abort_on_failure() {
+    local tool out rc
+    for tool in gopls golangci-lint staticcheck air; do
+        rc=0
+        out="$(FAIL_ON="/$tool " SKIP_LSP_INSTALL=false run_final_checks)" || rc=$?
+        assert_equals "1" "$rc" "a broken $tool fails the build"
+        assert_contains "$out" "/usr/local/bin/$tool " "$tool was checked"
+        assert_not_contains "$out" "checks finished" "nothing runs after a broken $tool"
+    done
+}
+
+# Test: the final checks run gopls only when it was installed
+test_final_checks_skip_gopls() {
+    local skip out
+    for skip in false true; do
+        out="$(SKIP_LSP_INSTALL="$skip" run_final_checks)"
+        assert_contains "$out" "checks finished" "the checks pass (skip=$skip)"
         assert_contains "$out" "/usr/local/bin/staticcheck -version" "staticcheck is checked (skip=$skip)"
         if [ "$skip" = "true" ]; then
             assert_not_contains "$out" "gopls" "a skipped gopls is not checked"
@@ -495,6 +517,14 @@ $block")"
             assert_contains "$out" "/usr/local/bin/gopls version" "an installed gopls is checked"
         fi
     done
+}
+
+# Test: a last row without a newline is still installed
+test_go_tools_install_keeps_unterminated_row() {
+    printf 'impl example.com/impl . 1.0.0\nko example.com/ko . 2.0.0' >"$TEST_TEMP_DIR/table"
+    run_install_go_tools "$TEST_TEMP_DIR/table" >/dev/null || true
+    assert_equals "install example.com/impl@v1.0.0
+install example.com/ko@v2.0.0" "$(command cat "$TEST_TEMP_DIR/calls")" "both rows are installed"
 }
 
 # Test: a bad or empty table is an error, not a smaller image
@@ -534,6 +564,8 @@ run_test test_go_tools_no_unpinned_install "No unpinned or swallowed go install"
 run_test test_go_tools_install_requests_pins "Go tools install at their pins"
 run_test test_go_tools_install_failure_aborts "A failed Go tool install aborts"
 run_test test_go_tools_install_skips_gopls "SKIP_LSP_INSTALL skips only gopls"
+run_test test_final_checks_abort_on_failure "A broken tool fails the final checks"
+run_test test_go_tools_install_keeps_unterminated_row "A last row without a newline is installed"
 run_test test_final_checks_skip_gopls "Final checks skip gopls with SKIP_LSP_INSTALL"
 run_test test_go_tools_install_rejects_bad_table "A bad Go tools table is rejected"
 run_test test_go_tools_match_verification_script "test-golang-dev lists every installed tool"

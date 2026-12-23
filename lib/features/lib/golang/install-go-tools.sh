@@ -18,8 +18,9 @@ install_go_tools() {
     local binary module subdir version extra package
     local rows=0
 
-    # The table is on fd 3 so that an install can't read rows from stdin.
-    while read -r binary module subdir version extra <&3; do
+    # The table is on fd 3 so that an install can't read rows from stdin. The
+    # second test keeps a last row that has no newline.
+    while read -r binary module subdir version extra <&3 || [ -n "$binary" ]; do
         case "$binary" in
             "" | "#"*) continue ;;
         esac
