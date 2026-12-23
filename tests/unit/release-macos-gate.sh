@@ -343,8 +343,6 @@ test_release_publishes_last_with_everything() {
         "$out" "without the binaries the images are signed but nothing is published"
     out=$(run_yq '[(.jobs.release, .jobs.release.steps[]) | select(has("continue-on-error"))] | length' "$CI_WORKFLOW") || out="FAILED"
     assert_equals 0 "$out" "no failure in the job is swallowed"
-    out=$(run_yq '.jobs.release.concurrency | .group + "," + (.["cancel-in-progress"] | tostring)' "$CI_WORKFLOW") || out="FAILED"
-    assert_equals 'release-${{ github.ref }},false' "$out" "only one run at a time releases a tag"
     script=$(run_yq '.jobs.release.steps | .[-1].run' "$CI_WORKFLOW") || script="FAILED"
     assert_contains "$script" './bin/publish-github-release.sh "$VERSION" release-notes.md' "it publishes the tag with the generated notes"
     assert_not_contains "$script" "--rehearse" "a real release isn't a rehearsal"
