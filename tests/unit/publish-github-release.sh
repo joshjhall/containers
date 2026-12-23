@@ -172,7 +172,7 @@ test_leftover_draft_is_reused() {
     assert_equals 8 "$(_state '.[1].assets[] | select(.name == "image-digests.txt") | .size')" "its old asset is replaced"
 
     # Published files can't be removed, so an unknown one stops the release.
-    _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"","assets":[{"name":"stray.zip","size":1,"state":"uploaded"}]}]'
+    _setup '[{"id":5,"tag_name":"v1.2.3","draft":true,"body":"","assets":[{"name":"image-digests.txt","size":1,"state":"uploaded"},{"name":"other.zip","size":1,"state":"uploaded"},{"name":"stray.zip","size":1,"state":"uploaded"}]}]'
     _run -- "$TAG" notes.md "${FILES[@]}"
     _assert_not_published "a draft with an unexpected file"
     assert_contains "$OUT" "stray.zip" "the unexpected file is named"
