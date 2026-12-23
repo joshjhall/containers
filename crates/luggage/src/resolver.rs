@@ -724,6 +724,24 @@ mod tests {
         assert_eq!(r.verification_tier, 3);
     }
 
+    #[test]
+    fn latest_uses_the_default_version_not_the_highest() {
+        let mut entry = entry_with(vec![
+            ("1.84.0", make_version("1.84.0", vec![], vec![make_method(vec!["debian"])])),
+            ("1.95.0", make_version("1.95.0", vec![], vec![make_method(vec!["debian"])])),
+        ]);
+        entry.index.default_version = Some("1.84.0".into());
+        let r = resolve(&entry, &VersionSpec::Latest, &debian_amd64()).unwrap();
+        assert_eq!(r.version, "1.84.0");
+
+        entry.index.default_version = Some("1.90.0".into());
+        let err = resolve(&entry, &VersionSpec::Latest, &debian_amd64()).unwrap_err();
+        assert!(
+            matches!(&err, LuggageError::VersionNotFound { spec, .. } if spec == "default 1.90.0"),
+            "{err:?}"
+        );
+    }
+
     /// `build_resolved` must carry the chosen method's `method_kind` through
     /// verbatim — including a `None` from a catalog entry predating the
     /// field. Dispatch turns that `None` into a clear error, so silently

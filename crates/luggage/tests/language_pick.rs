@@ -216,3 +216,14 @@ fn the_package_managers_language_falls_back_to_a_single_requirement() {
     assert_eq!(language(vec![edge("node", Some(false)), hard("ruby")]).as_deref(), Some("ruby"));
     assert_eq!(language(vec![hard("ruby"), hard("node")]), None);
 }
+
+/// A missing patch reads as zero; a bare major would claim `X.0`.
+#[test]
+fn a_partial_language_version_needs_a_minor() {
+    let resolved = pick(&VersionSpec::Latest, "ruby", "2.7").unwrap();
+    assert_eq!(resolved.version, "1.93.0");
+    assert_eq!(resolved.language.unwrap().version, "2.7.0");
+
+    let err = pick(&VersionSpec::Latest, "ruby", "3").unwrap_err();
+    assert!(matches!(err, LuggageError::Catalog(_)), "{err:?}");
+}

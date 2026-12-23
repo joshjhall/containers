@@ -87,6 +87,8 @@ pub struct CommonArgs {
 
     /// Language version the tool must support (e.g. `ruby@4.0.10`). Picks the
     /// newest compatible release, within `--version` or `--channel` if given.
+    /// Give the installed version in full: a missing patch is read as 0, and a
+    /// bare major is refused.
     #[arg(long, value_name = "LANGUAGE@VERSION")]
     pub language: Option<String>,
 

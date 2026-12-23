@@ -856,6 +856,8 @@ fn resolve_for_an_incompatible_or_malformed_language_exits_one() {
         ("ruby@2.0.0", "compatible with ruby 2.0.0"),
         ("ruby", "<language>@<version>"),
         ("ruby@", "<language>@<version>"),
+        ("ruby@3", "`<major>.<minor>`"),
+        ("ruby@4-preview1", "`<major>.<minor>`"),
         ("@4.0.10", "<language>@<version>"),
     ] {
         let out = resolve_rubocop(&["--language", language]);

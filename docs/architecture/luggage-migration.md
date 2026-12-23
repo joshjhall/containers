@@ -279,6 +279,8 @@ rubocop@1.93.0 method=rubocop-gem tier=2
   config: .rubocop.yml AllCops.TargetRubyVersion = 4.0
 ```
 
+- Give the installed language version in full. A missing patch is read as `0`,
+  and a bare major such as `ruby@3` is refused.
 - `--version` and `--channel` narrow the candidates. `default_version` is not
   consulted. If no candidate supports the language version, luggage exits 1.
 - With `--json`, a template reads the setting from `.language.config`

@@ -149,6 +149,7 @@ impl Catalog {
     ///
     /// [`LuggageError::ToolNotFound`] when either id is not in the catalog,
     /// [`LuggageError::VersionParse`] when `language_version` does not parse,
+    /// [`LuggageError::Catalog`] when it is a bare semver major such as `3`,
     /// and whatever [`resolver::resolve_for_language`] returns.
     pub fn resolve_for_language(
         &self,
@@ -163,11 +164,16 @@ impl Catalog {
             |id: &str| self.tools.get(id).ok_or_else(|| LuggageError::ToolNotFound(id.into()));
         let entry = find(tool)?;
         let style = find(language)?.index.version_style.unwrap_or(VersionStyle::Semver);
-        let selection = LanguageSelection {
-            tool: language.to_owned(),
-            version: Version::parse(language_version, style)?,
-            style,
-        };
+        let version = Version::parse(language_version, style)?;
+        // Parsing pads `3` to 3.0.0, which would pick and render for 3.0
+        // whichever 3.x is installed.
+        let core = language_version.split(['-', '+']).next().unwrap_or_default();
+        if style == VersionStyle::Semver && !core.contains('.') {
+            return Err(LuggageError::Catalog(format!(
+                "`{language}` version `{language_version}` needs at least `<major>.<minor>`"
+            )));
+        }
+        let selection = LanguageSelection { tool: language.to_owned(), version, style };
         Ok(self.with_system_deps(resolver::resolve_for_language(
             entry, spec, platform, policy, &selection,
         )?))
