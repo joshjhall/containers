@@ -34,6 +34,9 @@ maximum autonomy and minimal interruption:
   Often no sync is needed at all: a squash-merge copes with main having moved.
   The two cases that do need it are a check that reads the PR's merge ref (e.g.
   vendored-catalog drift after an upstream re-vendor) and real conflicts.
+  A Docker build that must also cover newer `main` commits needs no sync
+  either: build from a throwaway detached worktree with `origin/main` merged in,
+  then remove it. The pushed branch stays as reviewed.
 - **Auto-merge + prune** any PR that is green CI + review-clean (no
   changes-requested, no conflicts): `gh pr merge <N> --squash --delete-branch`.
   No need to ask first.
