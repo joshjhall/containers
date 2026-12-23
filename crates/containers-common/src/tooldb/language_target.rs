@@ -52,6 +52,14 @@ pub enum RenderError {
         /// `major` or `minor`.
         component: &'static str,
     },
+    /// `{version}` would expand to text that is not safe to write unescaped
+    /// into a config file.
+    #[error("version {version:?} is empty or has a character outside [A-Za-z0-9._+-]")]
+    UnsafeVersion {
+        /// The version being rendered. Displayed escaped, since it may hold
+        /// newlines.
+        version: String,
+    },
 }
 
 /// Why [`newest_compatible`] could not pick a version.
@@ -87,11 +95,16 @@ impl ConfigTarget {
     /// Components are numbers, so a calver version loses its zero padding:
     /// `2026.04` renders `{minor}` as `4` and `{version}` as `2026.4`.
     ///
+    /// Callers write the result into config files as is, and an opaque version
+    /// can hold any text, so `{version}` accepts only `[A-Za-z0-9._+-]`.
+    ///
     /// # Errors
     ///
     /// [`RenderError::BadFormat`] for an unsupported placeholder, and
     /// [`RenderError::MissingComponent`] when the version lacks a component
     /// the template asks for (an opaque version, or a one-part calver).
+    /// [`RenderError::UnsafeVersion`] when the template uses `{version}` and
+    /// the version is empty or has a character outside that set.
     pub fn render(&self, version: &Version) -> Result<String, RenderError> {
         let bad_format = || RenderError::BadFormat { format: self.format.clone() };
         let (major, minor) = match version {
@@ -117,7 +130,7 @@ impl ConfigTarget {
             out.push_str(&match name {
                 "major" => component(major, "major")?,
                 "minor" => component(minor, "minor")?,
-                "version" => version.to_string(),
+                "version" => safe_version(version)?,
                 _ => return Err(bad_format()),
             });
             rest = tail;
@@ -125,6 +138,16 @@ impl ConfigTarget {
         out.push_str(rest);
         Ok(out)
     }
+}
+
+/// The version as text, if it can go into a config file unescaped.
+fn safe_version(version: &Version) -> Result<String, RenderError> {
+    let text = version.to_string();
+    let safe = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
+    if text.is_empty() || !text.chars().all(safe) {
+        return Err(RenderError::UnsafeVersion { version: text });
+    }
+    Ok(text)
 }
 
 /// Picks the newest of a tool's `versions` whose `requires[]` admits the
@@ -394,6 +417,30 @@ mod tests {
         assert_eq!(pick(&[needs_ruby("1.0.0", ">=2.7.0")], "4.1.0-rc.1"), None);
         let named = [needs_ruby("1.0.0", ">=4.1.0-rc.0")];
         assert_eq!(pick(&named, "4.1.0-rc.1").as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn prerelease_language_is_admitted_by_wildcards_and_a_missing_edge() {
+        let unconstrained = tool_version("1.0.0", &json!([]));
+        for v in [needs_ruby("1.0.0", "*"), needs_ruby("1.0.0", "any"), unconstrained] {
+            let picked = pick(std::slice::from_ref(&v), "4.1.0-rc.1");
+            assert_eq!(picked.as_deref(), Some("1.0.0"), "{:?}", v.requires);
+        }
+    }
+
+    #[test]
+    fn renders_an_opaque_version() {
+        let head = Version::Opaque("edge-2026.a".into());
+        assert_eq!(render("{version}", &head).unwrap(), "edge-2026.a");
+    }
+
+    #[test]
+    fn rejects_a_version_unsafe_to_write_to_a_config_file() {
+        for text in ["", "4.0\nEvil: true", "4.0\r", "4.0\"", "4.0'", "4 0", "4.0#", "４.0"] {
+            let err = render("{version}", &Version::Opaque(text.into())).unwrap_err();
+            assert_eq!(err, RenderError::UnsafeVersion { version: text.into() });
+            assert!(!err.to_string().contains(['\n', '\r']), "must print escaped: {err}");
+        }
     }
 
     #[test]

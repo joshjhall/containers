@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
-use containers_common::tooldb::InstalledDependency;
+use containers_common::tooldb::{InstallMethodKind, InstalledDependency};
 
 use crate::error::{LuggageError, Result};
 use crate::resolver::ResolvedInstall;
@@ -113,7 +113,8 @@ impl Installer {
     }
 
     /// Verify the downloaded artifact, returning any warnings the tier
-    /// produced.
+    /// produced, plus the one every gem install carries about its unverified
+    /// runtime dependencies.
     ///
     /// Each warning is logged here as well as returned. The two destinations
     /// serve different readers and neither substitutes for the other: the log
@@ -137,7 +138,7 @@ impl Installer {
         if let Some(l) = logger {
             l.step(&format!("verify (tier {})", resolved.verification_tier));
         }
-        let warnings = verify::dispatch(
+        let mut warnings = verify::dispatch(
             &resolved.tool,
             &resolved.version,
             artifact,
@@ -146,6 +147,9 @@ impl Installer {
             self.http.as_ref(),
             self.options.catalog_root.as_deref(),
         )?;
+        if resolved.method_kind == Some(InstallMethodKind::LanguagePackageManager) {
+            warnings.push(methods::gem::dependency_warning(resolved, artifact.digest));
+        }
         for w in &warnings {
             if let Some(l) = logger {
                 l.message(&format!("WARNING: {}", w.message));
@@ -175,6 +179,7 @@ impl Installer {
         let cache_dirs = resolved.cache_dirs.clone().unwrap_or_default();
         methods::dispatch(
             resolved.method_kind,
+            resolved.package_manager_language.as_deref(),
             &resolved.method_name,
             &MethodContext {
                 artifact,

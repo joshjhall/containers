@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "ruby",
+  "display_name": "Ruby",
+  "kind": "language",
+  "activity": {
+    "score": "very-active",
+    "scan_cadence_days": 30,
+    "scanned_at": "2026-12-22T00:00:00Z"
+  },
+  "default_version": "4.0.10",
+  "available": [
+    {
+      "version": "4.0.10"
+    }
+  ]
+}

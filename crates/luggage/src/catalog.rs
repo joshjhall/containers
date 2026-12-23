@@ -13,13 +13,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use containers_common::tooldb::{ActivityScore, Kind, Tool, ToolVersion};
+use containers_common::tooldb::{ActivityScore, Dependency, Kind, Tool, ToolVersion};
 use containers_common::version::{Version, VersionStyle};
 
 use crate::error::{LuggageError, Result};
 use crate::platform::Platform;
 use crate::policy::ResolutionPolicy;
-use crate::resolver::{self, ResolvedInstall, VersionSpec};
+use crate::resolver::{self, LanguageSelection, ResolvedInstall, VersionSpec};
 
 /// Where to load the catalog from.
 ///
@@ -138,14 +138,62 @@ impl Catalog {
         Ok(self.with_system_deps(resolver::resolve_with_policy(entry, spec, platform, policy)?))
     }
 
+    /// Resolve `tool` to the newest release within `spec` that supports
+    /// `language` at `language_version`, with the tool's config value rendered
+    /// for that version into [`ResolvedInstall::language`].
+    ///
+    /// The language must be in this catalog, since its entry says how to read
+    /// the version. The version itself need not be.
+    ///
+    /// # Errors
+    ///
+    /// [`LuggageError::ToolNotFound`] when either id is not in the catalog,
+    /// [`LuggageError::VersionParse`] when `language_version` does not parse,
+    /// [`LuggageError::Catalog`] when it is a bare semver major such as `3`,
+    /// and whatever [`resolver::resolve_for_language`] returns.
+    pub fn resolve_for_language(
+        &self,
+        tool: &str,
+        spec: &VersionSpec,
+        platform: &Platform,
+        policy: &ResolutionPolicy,
+        language: &str,
+        language_version: &str,
+    ) -> Result<ResolvedInstall> {
+        let find =
+            |id: &str| self.tools.get(id).ok_or_else(|| LuggageError::ToolNotFound(id.into()));
+        let entry = find(tool)?;
+        let style = find(language)?.index.version_style.unwrap_or(VersionStyle::Semver);
+        let version = Version::parse(language_version, style)?;
+        // Parsing pads `3` to 3.0.0, which would pick and render for 3.0
+        // whichever 3.x is installed.
+        let core = language_version.split(['-', '+']).next().unwrap_or_default();
+        if style == VersionStyle::Semver && !core.contains('.') {
+            return Err(LuggageError::Catalog(format!(
+                "`{language}` version `{language_version}` needs at least `<major>.<minor>`"
+            )));
+        }
+        let selection = LanguageSelection { tool: language.to_owned(), version, style };
+        Ok(self.with_system_deps(resolver::resolve_for_language(
+            entry, spec, platform, policy, &selection,
+        )?))
+    }
+
     /// Resolve the plan's dependencies to host packages from this catalog's
     /// `system_package` entries (the resolver only sees the tool itself).
+    ///
+    /// The language a `language-package-manager` method runs under is left
+    /// out: it is a catalog tool installed beforehand, not a host package.
     fn with_system_deps(&self, mut resolved: ResolvedInstall) -> ResolvedInstall {
-        resolved.system_deps = crate::sysdeps::resolve_system_deps(
-            resolved.dependencies.as_deref().unwrap_or_default(),
-            &resolved.platform,
-            self,
-        );
+        let language = resolved.package_manager_language.as_deref();
+        let deps: Vec<Dependency> = resolved
+            .dependencies
+            .iter()
+            .flatten()
+            .filter(|dep| Some(dep.tool.as_str()) != language)
+            .cloned()
+            .collect();
+        resolved.system_deps = crate::sysdeps::resolve_system_deps(&deps, &resolved.platform, self);
         resolved
     }
 

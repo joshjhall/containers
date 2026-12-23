@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "tool": "rubocop",
+  "version": "1.50.2",
+  "channel": "stable",
+  "requires": [
+    {
+      "tool": "ruby",
+      "version_constraint": ">=2.6.0"
+    }
+  ],
+  "install_methods": [
+    {
+      "name": "rubocop-gem",
+      "method_kind": "language-package-manager",
+      "dependencies": [
+        {
+          "tool": "ruby"
+        },
+        {
+          "tool": "bash"
+        }
+      ],
+      "source_url_template": "https://rubygems.org/downloads/rubocop-{version}.gem",
+      "verification": {
+        "tier": 2,
+        "algorithm": "sha256",
+        "pinned_checksum": "7cfeb0616f686ac61d049beae89f31446792d7e9f5728152657548f70aa78650"
+      }
+    }
+  ],
+  "metadata": {
+    "added_at": "2026-12-22T00:00:00Z",
+    "schema_version": 1
+  }
+}

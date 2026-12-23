@@ -100,6 +100,12 @@ pub fn print_human(r: &ResolvedInstall) {
         r.platform.os_version.as_deref().unwrap_or("any"),
         r.platform.arch,
     );
+    if let Some(language) = &r.language {
+        println!("  language: {}@{}", language.tool, language.version);
+        if let Some(config) = &language.config {
+            println!("  config: {} {} = {}", config.file, config.key, config.value);
+        }
+    }
     if let Some(url) = &r.source_url_template {
         println!("  source: {url}");
     }
