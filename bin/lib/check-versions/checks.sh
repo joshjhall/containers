@@ -356,6 +356,20 @@ check_npm() {
     progress_done
 }
 
+# Latest version of a Go module, from the module proxy.
+check_go_module() {
+    local tool="$1"
+    local module="$2"
+    progress_msg "  $tool..."
+    # The proxy protocol writes an uppercase letter as "!" plus its lowercase.
+    local escaped latest
+    escaped=$(command sed -E 's/([A-Z])/!\1/g' <<<"$module" | command tr '[:upper:]' '[:lower:]')
+    latest=$(fetch_url "https://proxy.golang.org/$escaped/@latest" |
+        jq -r '.Version // "null"' 2>/dev/null | command sed 's/^v//')
+    set_latest "$tool" "$latest"
+    progress_done
+}
+
 check_maven_central() {
     local tool="$1"
     local group_id="$2"

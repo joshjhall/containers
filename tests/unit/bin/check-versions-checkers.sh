@@ -219,6 +219,36 @@ test_check_npm_missing_latest_is_error() {
     assert_equals "error" "${VERSION_STATUS[0]}" "a registry document with no dist-tags.latest is an error, not current"
 }
 
+test_check_go_module_mock() {
+    setup_check_env
+
+    add_tool "ko" "0.19.1" "go-tools.txt"
+    add_tool "benchstat" "0.0.0-20261209194708-331cfee220ce" "go-tools.txt"
+    add_tool "upper" "1.0.0" "go-tools.txt"
+    add_tool "missing" "1.0.0" "go-tools.txt"
+
+    fetch_url() {
+        case "$1" in
+            https://proxy.golang.org/github.com/google/ko/@latest) echo '{"Version":"v0.19.2"}' ;;
+            https://proxy.golang.org/golang.org/x/perf/@latest) echo '{"Version":"v0.0.0-20261209194708-331cfee220ce"}' ;;
+            'https://proxy.golang.org/github.com/!burnt!sushi/toml/@latest') echo '{"Version":"v1.1.0"}' ;;
+            *) echo '' ;;
+        esac
+    }
+
+    source "$PROJECT_ROOT/bin/lib/check-versions/checks.sh"
+    check_go_module "ko" "github.com/google/ko"
+    check_go_module "benchstat" "golang.org/x/perf"
+    check_go_module "upper" "github.com/BurntSushi/toml"
+    check_go_module "missing" "example.com/missing"
+
+    assert_equals "0.19.2" "${LATEST_VERSIONS[0]}" "the v prefix is stripped"
+    assert_equals "outdated" "${VERSION_STATUS[0]}" "older pin is reported outdated"
+    assert_equals "current" "${VERSION_STATUS[1]}" "a matching pseudo-version is current"
+    assert_equals "1.1.0" "${LATEST_VERSIONS[2]}" "uppercase letters are escaped for the proxy"
+    assert_equals "error" "${VERSION_STATUS[3]}" "a failed lookup is an error, not current"
+}
+
 test_check_rubygems_mock() {
     setup_check_env
 
@@ -424,6 +454,7 @@ run_test test_check_gitlab_release_mock "check_gitlab_release with mock API resp
 run_test test_check_crates_io_mock "check_crates_io with mock API response"
 run_test test_check_npm_mock "check_npm with mock API response"
 run_test test_check_npm_missing_latest_is_error "check_npm with no dist-tags.latest reports error"
+run_test test_check_go_module_mock "check_go_module reads the module proxy"
 run_test test_check_rubygems_mock "check_rubygems with mock API response"
 run_test test_check_rubygems_missing_gem "check_rubygems falls back to null on an empty response"
 run_test test_check_maven_central_mock "check_maven_central with mock API response"

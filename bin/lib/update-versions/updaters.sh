@@ -132,6 +132,8 @@ pin_action() {
 # file-size ceiling (tests/unit/file-size-ceiling.sh).
 # shellcheck source=bin/lib/update-versions/gitleaks-pins.sh
 source "$(dirname "${BASH_SOURCE[0]}")/gitleaks-pins.sh"
+# shellcheck source=bin/lib/update-versions/go-tools-pins.sh
+source "$(dirname "${BASH_SOURCE[0]}")/go-tools-pins.sh"
 # bump_ccache_pin (evidence-run.yml static ccache, #1611) lives in ccache-pin.sh.
 # shellcheck source=bin/lib/update-versions/ccache-pin.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ccache-pin.sh"
@@ -620,6 +622,10 @@ update_version() {
                     return "$RC_NO_UPDATER_CASE"
                     ;;
             esac
+            ;;
+        go-tools.txt)
+            # golang-dev's `go install` pins, one table row per tool.
+            bump_go_tool_pin "$PROJECT_ROOT/lib/features/lib/golang/$file" "$tool" "$latest" || return
             ;;
         ci.yml)
             # Update GitHub Actions versions

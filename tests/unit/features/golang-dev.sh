@@ -390,6 +390,181 @@ test_golang_no_large_heredocs() {
     fi
 }
 
+# Rows of the go install table: BINARY MODULE SUBDIR VERSION
+GO_TOOLS_TABLE="$PROJECT_ROOT/lib/features/lib/golang/go-tools.txt"
+go_tools_rows() {
+    command awk 'NF && $1 !~ /^#/' "$GO_TOOLS_TABLE"
+}
+
+# Test: every row pins an exact version (#2041)
+test_go_tools_table_pins() {
+    local bad dupes
+    assert_greater_than "$(go_tools_rows | command wc -l)" 25 "the table lists the Go tools"
+
+    bad="$(go_tools_rows | command grep -vE \
+        '^[a-z0-9-]+ +[a-z0-9.-]+\.[a-z]+/[A-Za-z0-9._/-]+ +(\.|[a-z][a-z0-9/-]*) +[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || true)"
+    assert_empty "$bad" "every row is well formed with an exact version: $bad"
+
+    dupes="$(go_tools_rows | command awk '{print $1}' | command sort | command uniq -d)"
+    assert_empty "$dupes" "each tool is listed once: $dupes"
+}
+
+# Test: golang-dev.sh installs only through the table, and swallows nothing
+test_go_tools_no_unpinned_install() {
+    local script="$PROJECT_ROOT/lib/features/golang-dev.sh" code
+    code="$(command grep -vE '^[[:space:]]*#' "$script")"
+
+    assert_not_contains "$code" "@latest" "no @latest install"
+    assert_not_contains "$code" "/go install" "no go install outside the table"
+    assert_equals "install_go_tools /tmp/build-scripts/features/lib/golang/go-tools.txt" \
+        "$(command grep '^ *install_go_tools' <<<"$code")" "the table install can abort the build"
+    assert_contains "$code" 'export GOBIN="/usr/local/bin"' "tools go into the image, not /cache"
+    assert_contains "$code" 'export GOTOOLCHAIN="auto"' "an older GO_VERSION can fetch a newer toolchain"
+}
+
+# Runs install_go_tools on table $1 with a stub go that logs its arguments to
+# $TEST_TEMP_DIR/calls and fails for packages containing $FAIL_ON: always, or
+# only the first time when $FAIL_ONCE is a path to use as a marker. The stub also
+# reads stdin, which must not consume table rows.
+run_install_go_tools() {
+    : >"$TEST_TEMP_DIR/calls"
+    command cat >"$TEST_TEMP_DIR/go" <<'EOF'
+#!/bin/bash
+command cat >/dev/null
+echo "$*" >>"$CALLS"
+[ -n "${FAIL_ON:-}" ] && [[ "$*" == *"$FAIL_ON"* ]] || exit 0
+[ -n "${FAIL_ONCE:-}" ] && [ -e "$FAIL_ONCE" ] && exit 0
+[ -z "${FAIL_ONCE:-}" ] || : >"$FAIL_ONCE"
+exit 1
+EOF
+    chmod +x "$TEST_TEMP_DIR/go"
+    CALLS="$TEST_TEMP_DIR/calls" RETRY_MAX_ATTEMPTS="${ATTEMPTS:-1}" RETRY_INITIAL_DELAY=0 env -u BASH_ENV bash -c '
+        set -euo pipefail
+        log_message() { echo "$*"; }
+        log_error() { echo "ERROR: $*"; }
+        log_command() { shift; "$@"; }
+        source "$1/lib/base/retry-utils.sh"
+        source "$1/lib/features/lib/golang/install-go-tools.sh"
+        install_go_tools "$2" "$3"
+        echo "install finished"
+    ' _ "$PROJECT_ROOT" "$1" "$TEST_TEMP_DIR/go" 2>&1 </dev/null
+}
+
+# Test: the real table is installed row for row at its pins
+test_go_tools_install_requests_pins() {
+    local out expected
+    out="$(run_install_go_tools "$GO_TOOLS_TABLE")" || true
+    assert_contains "$out" "install finished" "every install succeeded"
+
+    expected="$(go_tools_rows | command awk '{print "install " $2 ($3 == "." ? "" : "/" $3) "@v" $4}')"
+    assert_equals "$expected" "$(command cat "$TEST_TEMP_DIR/calls")" "one pinned install per row"
+    assert_contains "$expected" "install github.com/go-delve/delve/cmd/dlv@v" "subdirectory packages are joined"
+    assert_contains "$expected" "install github.com/google/ko@v" "module-root packages have no suffix"
+}
+
+# Test: a failed install stops the build and names the tool
+test_go_tools_install_failure_aborts() {
+    local out rc=0
+    out="$(FAIL_ON=staticcheck run_install_go_tools "$GO_TOOLS_TABLE")" || rc=$?
+    assert_equals "1" "$rc" "a failed install fails the script"
+    assert_contains "$out" "ERROR: Failed to install staticcheck" "the error names the tool"
+    assert_not_contains "$out" "install finished" "nothing runs after the failure"
+}
+
+# Test: an install that fails once is retried
+test_go_tools_install_retries() {
+    local out
+    out="$(ATTEMPTS=2 FAIL_ON=staticcheck FAIL_ONCE="$TEST_TEMP_DIR/failed" \
+        run_install_go_tools "$GO_TOOLS_TABLE")" || true
+    assert_contains "$out" "install finished" "a second attempt succeeds"
+    assert_equals "2" "$(command grep -c 'cmd/staticcheck@' "$TEST_TEMP_DIR/calls")" "staticcheck was tried twice"
+}
+
+# Test: SKIP_LSP_INSTALL skips gopls, logs it, and installs the rest
+test_go_tools_install_skips_gopls() {
+    local out calls
+    out="$(SKIP_LSP_INSTALL=true run_install_go_tools "$GO_TOOLS_TABLE")" || true
+    calls="$(command cat "$TEST_TEMP_DIR/calls")"
+    assert_contains "$out" "Skipping gopls (SKIP_LSP_INSTALL=true)" "the skip is logged"
+    assert_not_contains "$calls" "gopls" "gopls is not installed"
+    assert_equals "$(($(go_tools_rows | command wc -l) - 1))" \
+        "$(command wc -l <"$TEST_TEMP_DIR/calls")" "every other tool is installed"
+}
+
+# Runs golang-dev.sh's final version checks, echoing each command. The one that
+# contains $FAIL_ON fails.
+run_final_checks() {
+    local block
+    block="$(command sed -n '/^log_message "Verifying key/,/^# Export directory/p' \
+        "$PROJECT_ROOT/lib/features/golang-dev.sh")"
+    env -u BASH_ENV bash -c "set -euo pipefail
+log_message() { :; }
+log_warning() { :; }
+log_command() { shift; echo \"\$*\"; [ -z \"\${FAIL_ON:-}\" ] || [[ \"\$*\" != *\"\$FAIL_ON\"* ]]; }
+$block
+echo \"checks finished\""
+}
+
+# Test: a tool that can't run fails the build
+test_final_checks_abort_on_failure() {
+    local tool out rc
+    for tool in gopls golangci-lint staticcheck air; do
+        rc=0
+        out="$(FAIL_ON="/$tool " SKIP_LSP_INSTALL=false run_final_checks)" || rc=$?
+        assert_equals "1" "$rc" "a broken $tool fails the build"
+        assert_contains "$out" "/usr/local/bin/$tool " "$tool was checked"
+        assert_not_contains "$out" "checks finished" "nothing runs after a broken $tool"
+    done
+}
+
+# Test: the final checks run gopls only when it was installed
+test_final_checks_skip_gopls() {
+    local skip out
+    for skip in false true; do
+        out="$(SKIP_LSP_INSTALL="$skip" run_final_checks)"
+        assert_contains "$out" "checks finished" "the checks pass (skip=$skip)"
+        assert_contains "$out" "/usr/local/bin/staticcheck -version" "staticcheck is checked (skip=$skip)"
+        if [ "$skip" = "true" ]; then
+            assert_not_contains "$out" "gopls" "a skipped gopls is not checked"
+        else
+            assert_contains "$out" "/usr/local/bin/gopls version" "an installed gopls is checked"
+        fi
+    done
+}
+
+# Test: a last row without a newline is still installed
+test_go_tools_install_keeps_unterminated_row() {
+    printf 'impl example.com/impl . 1.0.0\nko example.com/ko . 2.0.0' >"$TEST_TEMP_DIR/table"
+    run_install_go_tools "$TEST_TEMP_DIR/table" >/dev/null || true
+    assert_equals "install example.com/impl@v1.0.0
+install example.com/ko@v2.0.0" "$(command cat "$TEST_TEMP_DIR/calls")" "both rows are installed"
+}
+
+# Test: a bad or empty table is an error, not a smaller image
+test_go_tools_install_rejects_bad_table() {
+    local table="$TEST_TEMP_DIR/table" row rc out
+    for row in "ko github.com/google/ko 0.19.2" "ko github.com/google/ko . 0.19.2 extra" "# only a comment"; do
+        printf '%s\n' "$row" >"$table"
+        rc=0
+        out="$(run_install_go_tools "$table")" || rc=$?
+        assert_equals "1" "$rc" "rejected: $row"
+        assert_contains "$out" "ERROR: " "an error is logged for: $row"
+        assert_empty "$(command cat "$TEST_TEMP_DIR/calls")" "nothing is installed for: $row"
+    done
+}
+
+# Test: test-golang-dev checks exactly the tools the image installs
+test_go_tools_match_verification_script() {
+    local checked installed
+    checked="$(command sed -nE 's/^for tool in (.*); do$/\1/p' \
+        "$PROJECT_ROOT/lib/features/lib/golang/test-golang-dev.sh" | command tr ' ' '\n' | command sort)"
+    installed="$({
+        go_tools_rows | command awk '{print $1}'
+        echo golangci-lint
+    } | command sort)"
+    assert_equals "$installed" "$checked" "test-golang-dev lists every installed tool"
+}
+
 # Run all tests
 run_test test_go_dev_tools "Go development tools"
 run_test test_gopls_config "Gopls configuration"
@@ -397,6 +572,17 @@ run_test test_golangci_config "Golangci-lint configuration"
 run_test test_golangci_install_pinned "Golangci-lint pinned install"
 run_test test_golangci_major_guard "Golangci-lint major version guard"
 run_test test_golangci_shadow_warning "Golangci-lint shadow warning"
+run_test test_go_tools_table_pins "Go tools table pins exact versions"
+run_test test_go_tools_no_unpinned_install "No unpinned or swallowed go install"
+run_test test_go_tools_install_requests_pins "Go tools install at their pins"
+run_test test_go_tools_install_failure_aborts "A failed Go tool install aborts"
+run_test test_go_tools_install_retries "A failed Go tool install is retried"
+run_test test_go_tools_install_skips_gopls "SKIP_LSP_INSTALL skips only gopls"
+run_test test_final_checks_abort_on_failure "A broken tool fails the final checks"
+run_test test_go_tools_install_keeps_unterminated_row "A last row without a newline is installed"
+run_test test_final_checks_skip_gopls "Final checks skip gopls with SKIP_LSP_INSTALL"
+run_test test_go_tools_install_rejects_bad_table "A bad Go tools table is rejected"
+run_test test_go_tools_match_verification_script "test-golang-dev lists every installed tool"
 run_test test_delve_debugger "Delve debugger"
 run_test test_air_config "Air configuration"
 run_test test_go_workspace "Go workspace"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # @tier: weekly
 # @ci: scheduled — builds its own golang-dev image; golang-dev is over the PR-tier budget (#1006) and its merge-tier variant is parked (#508)
-# Test the golang-dev build: pinned golangci-lint v2 and its shipped config (#2040)
+# Test the golang-dev build: pinned golangci-lint v2 and its shipped config
+# (#2040), and every go-tools.txt tool at its pinned version (#2041)
 #
 # `config verify` alone is not enough: it exits 0 on unknown linter names such
 # as golint, which only `run` rejects. So this suite also runs the linter, on a
@@ -44,6 +45,21 @@ test_pinned_version() {
     # A login shell puts GOPATH/bin first; no second copy may win there.
     assert_command_in_container "$IMAGE" "bash -lc 'command -v golangci-lint'" \
         "/usr/local/bin/golangci-lint" "login shells resolve the pinned binary"
+}
+
+test_go_tools_installed() {
+    local table="$CONTAINERS_DIR/lib/features/lib/golang/go-tools.txt"
+    local expected
+    expected="$(command awk 'NF && $1 !~ /^#/ {print "pin:", $1, $2, "v" $4}' "$table")"
+    assert_not_empty "$expected" "parsed the Go tools table" || return 1
+
+    # Each binary's embedded build info, in the same shape as $expected. The
+    # prefix separates these lines from the entrypoint's startup output.
+    assert_command_in_container "$IMAGE" "for tool in $(command awk '{printf "%s ", $2}' <<<"$expected"); do
+    test -x /usr/local/bin/\$tool || { echo \"pin: \$tool MISSING\"; continue; }
+    go version -m /usr/local/bin/\$tool | command awk -v t=\$tool '\$1 == \"mod\" {print \"pin:\", t, \$2, \$3}'
+done" "" "read the build info of every tool" || return 1
+    assert_equals "$expected" "$(command grep '^pin: ' <<<"$TEST_OUTPUT")" "every tool is in the image at its pinned version"
 }
 
 test_config_verify() {
@@ -99,6 +115,7 @@ rc=0; golangci-lint run ./... 2>&1 || rc=\$?; echo \"lint-exit=\$rc\"" \
 
 run_test test_build "golang-dev image builds"
 run_test test_pinned_version "golangci-lint is the pinned version"
+run_test test_go_tools_installed "Every pinned Go tool is in the image"
 run_test test_config_verify "Shipped config passes config verify"
 run_test test_run_clean_module "Shipped config runs on a clean module"
 run_test test_run_flags_problems "Shipped config flags known problems"
