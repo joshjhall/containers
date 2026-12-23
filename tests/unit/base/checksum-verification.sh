@@ -555,16 +555,19 @@ test_unexpected_tier2_status_hard_fails() {
 }
 
 test_unexpected_tier3_status_hard_fails() {
-    local category status override exit_code
+    local category status stub_rc override exit_code
     for category in language tool; do
         for status in 127 3; do
+            stub_rc="$status"
             override=""
-            [ "$status" -ne 127 ] ||
+            if [ "$status" -eq 127 ]; then # a missing function is 127
+                stub_rc=1
                 override="unset -f verify_published_checksum verify_tool_published_checksum"
+            fi
 
             exit_code=0
             TIER_OVERRIDE="$override" \
-                _run_verify_download_with_bad_pin "$category" "2.0.0" "$status" || exit_code=$?
+                _run_verify_download_with_bad_pin "$category" "2.0.0" "$stub_rc" || exit_code=$?
 
             assert_equals "1" "$exit_code" "$category hard-fails on Tier 3 status $status"
             assert_file_contains "$TEST_TEMP_DIR/errors.log" "Tier 3 .*(status $status)" \
