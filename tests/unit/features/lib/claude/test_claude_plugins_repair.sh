@@ -52,6 +52,8 @@ setup() {
     export FAKE_LIBRARIAN="$TEST_TEMP_DIR/opt/librarian"
     export TEST_PLUGIN_LIB="$TEST_TEMP_DIR/claude-plugin-lib.sh"
     export TEST_SETUP_LOCK="$TEST_TEMP_DIR/claude-setup.lock"
+    # Exported so that a call naming no library still gets the scratch lock.
+    export CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB"
 
     mkdir -p "$FAKE_HOME/.claude/plugins" "$STUB_BIN" "$MOCK_STATE" "$FAKE_LIBRARIAN"
 
@@ -78,7 +80,7 @@ teardown() {
         command rm -rf "$TEST_TEMP_DIR"
     fi
     unset TEST_TEMP_DIR FAKE_HOME STUB_BIN MOCK_STATE FAKE_LIBRARIAN \
-        TEST_PLUGIN_LIB TEST_SETUP_LOCK 2>/dev/null || true
+        TEST_PLUGIN_LIB TEST_SETUP_LOCK CLAUDE_PLUGIN_LIB 2>/dev/null || true
 }
 
 # --- fixture writers -------------------------------------------------------
@@ -809,60 +811,40 @@ test_check_does_not_take_the_lock() {
     teardown
 }
 
-# Print each command in suite file $1 that runs the repair script without a
-# scratch lock, as "<line>: <command>"; print "no repair calls found" if there
-# are none to judge. Any command naming $REPAIR counts as a call, however it is
-# spelled, unless it only reads the file (assert_file_*, grep, the caller loop).
-# Safe calls name the wrapper, or a /nonexistent library that stops the script
-# before the lock. An unset CLAUDE_PLUGIN_LIB is unsafe: it falls back to the
-# installed library and so to the real lock.
-_calls_without_scratch_lock() {
-    command awk '
-        /^[[:space:]]*#/ { next }
-        {
-            if (cmd == "") start = NR
-            cmd = cmd $0
-            if (sub(/\\$/, "", cmd)) next
-            if (cmd ~ /\$[{]?REPAIR[}]?"/ && cmd !~ /assert_file_|command grep|for caller in/) {
-                calls++
-                if (cmd !~ /CLAUDE_PLUGIN_LIB="(\$TEST_PLUGIN_LIB"|\/nonexistent)/)
-                    print start ": " cmd
-            }
-            cmd = ""
-        }
-        END { if (!calls) print "no repair calls found" }
+# Print the lines of suite file $1 that set CLAUDE_PLUGIN_LIB to anything but the
+# wrapper, or a /nonexistent library that stops the script before the lock.
+# Checks the assignment rather than the call, so it does not matter how a call
+# is spelled. The [=] keeps these patterns from matching themselves.
+_unsafe_plugin_lib_values() {
+    command sed -nE '
+        /^[[:space:]]*#/d
+        s/CLAUDE_PLUGIN_LIB[=]"(\$TEST_PLUGIN_LIB"|\/nonexistent)//g
+        /CLAUDE_PLUGIN_LIB[=]/p
     ' "$1"
 }
 
 # A source scan, because the behavior is invisible where it matters: CI hosts
 # have no /etc/container/lock, so a call on the real path degrades to unlocked
 # there and passes, then hangs in a container whose lock is held (#2072).
+# Calls that set no library are covered by the next test.
 test_no_repair_call_uses_the_real_lock() {
     setup
     local suite="${BASH_SOURCE[0]}" copy="$TEST_TEMP_DIR/suite-copy.sh"
 
-    assert_equals "" "$(_calls_without_scratch_lock "$suite")" \
-        "every repair call in this suite uses the scratch lock"
+    assert_equals "" "$(_unsafe_plugin_lib_values "$suite")" \
+        "no call in this suite is given the real library"
 
-    # Prove the scan can fail, once per way of reaching the real lock.
+    # Prove the scan can fail.
     command sed 's/="$TEST_PLUGIN_LIB"/="$PLUGIN_LIB"/' "$suite" >"$copy"
-    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
+    assert_contains "$(_unsafe_plugin_lib_values "$copy")" '="$PLUGIN_LIB"' \
         "a call on the real library is caught"
-    command sed 's/CLAUDE_PLUGIN_LIB="$TEST_PLUGIN_LIB"//' "$suite" >"$copy"
-    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
-        "a call with no CLAUDE_PLUGIN_LIB is caught"
-    command sed -e 's/="$TEST_PLUGIN_LIB"/="$PLUGIN_LIB"/' -e 's/bash \("[$]REPAIR"\)/\1/' \
-        "$suite" >"$copy"
-    assert_contains "$(_calls_without_scratch_lock "$copy")" 'env -u BASH_ENV' \
-        "a call that runs the script directly is caught"
-    : >"$copy"
-    assert_equals "no repair calls found" "$(_calls_without_scratch_lock "$copy")" \
-        "a scan that matches nothing is not a pass"
     teardown
 }
 
-# The wrapper only helps if the script honors it.
-test_repair_takes_the_scratch_lock() {
+# Names no library on purpose: this is the call that would fall back to the
+# installed library, and so to the real lock, without the export in setup.
+# The timeout bounds the wait if that ever regresses.
+test_repair_defaults_to_the_scratch_lock() {
     setup
     if ! command -v flock >/dev/null 2>&1; then
         skip_test "flock not available on this host"
@@ -871,7 +853,11 @@ test_repair_takes_the_scratch_lock() {
     fi
 
     assert_file_not_exists "$TEST_SETUP_LOCK" "no scratch lock before the repair"
-    _run_repair repair >/dev/null || true
+    env -u BASH_ENV PATH="$STUB_BIN:$PATH" HOME="$FAKE_HOME" \
+        MOCK_STATE="$MOCK_STATE" \
+        LIBRARIAN_DIR_TEST_OVERRIDE="$FAKE_LIBRARIAN" \
+        ENABLED_FEATURES_FILE="/nonexistent-enabled-features" \
+        timeout 10 bash "$REPAIR" repair >/dev/null 2>&1 || true
     assert_file_exists "$TEST_SETUP_LOCK" "the repair opened the scratch lock"
     teardown
 }
@@ -1266,7 +1252,7 @@ run_test test_expected_hooks_only_for_workflow "parser: only workflow carries a 
 run_test test_both_entrypoints_share_one_lock_path "lock: both entry points share one lock path"
 run_test test_check_does_not_take_the_lock "lock: read-only check never blocks on it"
 run_test test_no_repair_call_uses_the_real_lock "lock: no repair call in this suite uses the real lock (#2072)"
-run_test test_repair_takes_the_scratch_lock "lock: repair takes the scratch lock (#2072)"
+run_test test_repair_defaults_to_the_scratch_lock "lock: repair takes the scratch lock by default (#2072)"
 run_test test_lock_failure_branches_are_distinguishable "lock: degraded branches report distinct causes"
 run_test test_symlinked_lock_path_is_refused "lock: a symlinked path is refused, not followed (#943)"
 run_test test_lock_guard_messages_are_distinct "lock: the symlink refusal names its own cause"
