@@ -22,13 +22,13 @@ it).
   opt-level=s → ~3.1 MB binary (budget 15 MB). No `panic=abort` (keeps test
   semantics). Scoped to distribution builds only (`--profile dist`), NOT
   workspace-wide `[profile.release]` — see [[dist-profile-scoping]] (#700).
-- **Release CI**: `.github/workflows/release-binaries.yml`, tag-triggered,
-  native matrix over 6 triples (linux/darwin/windows × amd64/arm64). Linux
-  arm64 cross-links with `gcc-aarch64-linux-gnu` +
-  `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER` — same pattern as
-  `evidence-run.yml`. Uploads `tar.gz`/`zip` + `.sha256` to the SAME release
-  ci.yml creates (immutable-guarded, 422-skip). `workflow_dispatch` builds
-  without uploading.
+- **Release CI**: `.github/workflows/release-binaries.yml`, called by `ci.yml`
+  on `v*` tags after `build` and `Rust Tests` pass (#2075), native matrix over 6 triples
+  (linux/darwin/windows × amd64/arm64). Uploads `tar.gz`/`zip` + `.sha256`.
+  This upload CREATES the GitHub Release, and releases here are immutable once
+  published. So it must never get its own tag trigger back (it would publish
+  whether or not tests passed), and `ci.yml`'s `release` job must run after it.
+  `workflow_dispatch` builds without uploading.
 - **Install**: `bin/install-stibbons.sh` maps host uname→triple, downloads +
   checksum-verifies + installs the matching asset.
 

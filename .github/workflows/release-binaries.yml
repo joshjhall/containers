@@ -3,7 +3,11 @@
 #
 # stibbons is the host-facing successor to the legacy Go `igor` binary. Rather
 # than committing a fat binary to git, we build one artifact per target triple
-# on tag push and attach them to the same Release that ci.yml creates.
+# and attach them to the tag's GitHub Release.
+#
+# ci.yml calls this on `v*` tags once its images and Rust tests have passed. It must not
+# have its own tag trigger: the upload creates the Release when none exists, so
+# it would publish one whether or not the tests passed (#2075).
 #
 # Cross-compilation strategy: native CI matrix (one runner per OS/arch), with
 # rustup targets per triple. The Linux arm64 leg builds on a native
@@ -14,10 +18,15 @@
 name: Release Binaries (stibbons)
 
 on:
-  push:
-    tags: ["v*"]
-  # Manual dispatch builds the binaries without uploading (no tag context),
-  # useful for validating the matrix and size gate on a branch.
+  workflow_call:
+    inputs:
+      publish:
+        description: Attach the binaries to the tag's GitHub Release
+        type: boolean
+        default: false
+  # Manual dispatch builds the binaries without uploading, even on a tag:
+  # `publish` is only ever set by ci.yml. Useful for validating the matrix and
+  # size gate.
   workflow_dispatch:
 
 permissions:
@@ -26,6 +35,9 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.target }}
+    # Explicit so ci.yml's skipped jobs can't skip this one: without a status
+    # check, GitHub adds success().
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -112,9 +124,12 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     needs: build
-    # Only publish on a real tag push — workflow_dispatch has no release to
-    # attach to and just validates the build matrix above.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publish only when ci.yml asks, on a tag. A manual run just validates the
+    # build matrix above. The status check is explicit because ci.yml has
+    # skipped jobs upstream on a tag.
+    if: >-
+      !cancelled() && inputs.publish && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success'
     permissions:
       contents: write
     steps:
@@ -122,16 +137,18 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          # A called run shares ci.yml's artifacts; take only the binaries.
+          pattern: stibbons-*
           merge-multiple: true
 
       - name: Extract version from tag
         id: version
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
-      # ci.yml's release job creates the GitHub Release for this tag; this job
-      # only appends the stibbons binaries. If that release is already
-      # immutable, action-gh-release returns 422 on asset upload — skip in that
-      # case (the binaries are still retained as workflow artifacts above).
+      # This upload creates the GitHub Release if the tag has none yet. If the
+      # release is already immutable (a re-run), action-gh-release returns 422
+      # on asset upload — skip in that case (the binaries are still retained as
+      # workflow artifacts above).
       - name: Check release immutability
         id: release_state
         env:
@@ -153,6 +170,8 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.version.outputs.VERSION }}
+          # A release published without binaries could never get them.
+          fail_on_unmatched_files: true
           files: |
             dist/*.tar.gz
             dist/*.zip

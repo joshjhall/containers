@@ -134,6 +134,11 @@ git push origin v4.0.1
 
 When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
 
+1. **Run the Rust tests on Linux, macOS and Windows.** Nothing below happens
+   until all three pass (#2075). If GitHub had no free macOS runner, the run
+   fails without publishing anything; retry with
+   `gh run rerun <run-id> --failed`.
+
 1. **Build the published container variants** (the `build` job matrix in
    `.github/workflows/ci.yml`):
 
@@ -156,11 +161,14 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
    Pushes to `main` also update the rolling `<variant>-latest` tags, for
    example `ghcr.io/joshjhall/containers:minimal-latest`.
 
-1. **Create GitHub Release**:
+1. **Build the stibbons binaries and create the GitHub Release**
+   (`release-binaries.yml`, called by `ci.yml`). This starts only after every
+   image is pushed. A published release can't be changed, so none is created if
+   an image or a binary fails to build. Retry with the same command as above.
 
-   - Extracts release notes from CHANGELOG.md
-   - Attaches build artifacts
-   - Links to container images
+1. **Sign and attest the images** with Cosign. The SBOMs, image digests and
+   release notes made here are not attached to the release yet (#2076). Images
+   are signed even when the binaries failed and no release was created.
 
 ## Versioning Strategy
 

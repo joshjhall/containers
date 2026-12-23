@@ -19,11 +19,11 @@ picked up. There were about 9 runs queued and 0 in progress. githubstatus showed
 operational, so this looks like free-account or throttling capacity, not an outage.
 
 **macOS can starve too, and it hides more (2026-12-23).** The `macos-26` job was cancelled after
-15 minutes with zero steps run, on several `main` pushes in a row. The merge-tier image builds,
-integration tests and security checks depend on that job, so they were skipped, not failed. Weekly
-scheduled runs can be green on the same commit, but they skip those jobs as well. Before a release,
-check that the image builds really ran on the final commit. If they didn't, retry with
-`gh run rerun <id> --failed`.
+15 minutes with zero steps run, on several `main` pushes in a row, and every image build, integration
+test and security check was skipped with it. Since #2075 those run on branch pushes without macOS,
+and only `Rust Tests` fails. A `v*` tag still waits for macOS and publishes nothing without it; retry
+with `gh run rerun <id> --failed`. Nightly runs skip the image jobs, so a green nightly says nothing
+about them.
 
 **Why:** a golem PR's wall-clock time is set by the CI queue, not by how fast the golem works. Each
 review-fix push queues another full pipeline, so superseded runs compound the wait.
