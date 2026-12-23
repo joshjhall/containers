@@ -314,6 +314,10 @@ test_binaries_workflow_publishes_only_when_called() {
     # also fetch test results and Docker build records.
     out=$(run_yq '.jobs.release.steps[] | select(.uses == "actions/download-artifact*") | .with.pattern' "$BINARIES_WORKFLOW") || out="FAILED"
     assert_equals "stibbons-*" "$out" "it downloads only the binaries"
+    out=$(run_yq '.jobs.build.steps[] | select(.uses == "actions/upload-artifact*") | .with.name' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals 'stibbons-${{ matrix.target }}' "$out" "the build uploads under a name that download matches"
+    out=$(run_yq '.jobs.release.steps[] | select(.uses == "softprops/action-gh-release*") | .with.fail_on_unmatched_files' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "true" "$out" "missing binaries fail the upload instead of publishing without them"
     # build result | ref | publish | expected | why
     local row build ref publish want why violations=0
     for row in \
