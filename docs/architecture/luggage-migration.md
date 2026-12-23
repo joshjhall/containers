@@ -296,9 +296,10 @@ system package.
 **Runtime dependencies are not verified.** A gem names them by version range
 and the catalog cannot pin them, so `gem` fetches any that are missing from the
 host's configured gem sources (`https://rubygems.org` by default). Every gem
-install records that in `InstallReport.warnings[]`, and
-`--require-verified-downloads` refuses to install gems at all. #2061 tracks
-pinning them.
+install writes a `WARNING:` line about that to the build log, and a successful
+one also records it in `InstallReport.warnings[]`, which failure reports leave
+empty at every tier. `--require-verified-downloads` refuses to install gems at
+all. #2061 tracks pinning them.
 
 **Downgrades fail.** `gem` keeps versions side by side and runs the newest, so
 installing an older release than one already present fails validation. Uninstall

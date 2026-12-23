@@ -68,7 +68,7 @@ pub fn preflight(
     Ok(())
 }
 
-/// The warning every gem install carries: `digest` covers the gem, not what
+/// The warning raised for every verified gem: `digest` covers the gem, not what
 /// `gem` fetches for it.
 #[must_use]
 pub fn dependency_warning(resolved: &ResolvedInstall, digest: &str) -> VerificationWarning {

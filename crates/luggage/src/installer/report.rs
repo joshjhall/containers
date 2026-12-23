@@ -95,7 +95,9 @@ pub struct InstallReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_dependencies: Vec<String>,
     /// Verifications that succeeded on weaker grounds than the tier name
-    /// alone suggests — currently only tier-4 TOFU acceptances.
+    /// alone suggests: tier-4 TOFU acceptances, and gems, whose runtime
+    /// dependencies are not verified. Only set on success; a failed install
+    /// leaves its warnings in the build log.
     ///
     /// This is the field that keeps a TOFU acceptance from being a
     /// console-only event: without it, an artifact accepted with no publisher

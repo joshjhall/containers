@@ -115,6 +115,19 @@ fn a_language_that_cannot_affect_the_pick_is_refused() {
     assert!(matches!(err, LuggageError::VersionParse(_)), "{err:?}");
 }
 
+/// Only the older release requires ruby, and the spec leaves it out.
+#[test]
+fn a_release_that_dropped_its_constraint_can_still_be_picked() {
+    let mut entry = catalog().tool_entry("rubocop").unwrap().clone();
+    entry.index.language_target = None;
+    entry.versions.values_mut().find(|doc| doc.version == "1.93.0").unwrap().requires = None;
+    let spec = VersionSpec::Exact("1.93.0".into());
+    let policy = ResolutionPolicy::default();
+    let resolved =
+        resolve_for_language(&entry, &spec, &platform(), &policy, &ruby("4.0.10")).unwrap();
+    assert_eq!(resolved.version, "1.93.0");
+}
+
 #[test]
 fn policy_still_applies_to_the_pick() {
     let floor = |e: &mut ToolEntry| e.index.minimum_recommended = Some("1.60.0".into());
