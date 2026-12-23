@@ -291,8 +291,8 @@ EOF
 install_source_tree() {
     local root="$TEST_TEMP_DIR" runtime="$CONTAINERS_DIR/lib/runtime"
     command mkdir -p "$root/opt" "$root/usr/local/bin" "$root/etc/container/startup"
-    command cp -r "$runtime" "$root/opt/container-runtime"
-    command cp -r "$CONTAINERS_DIR/lib/shared" "$root/opt/container-runtime/shared"
+    command cp -R "$runtime" "$root/opt/container-runtime"
+    command cp -R "$CONTAINERS_DIR/lib/shared" "$root/opt/container-runtime/shared"
     command cp "$runtime/entrypoint.sh" "$root/usr/local/bin/entrypoint"
     command cp "$runtime/workspace-fs-health-cron.sh" "$root/usr/local/bin/workspace-fs-health-cron"
     command cp "$CONTAINERS_DIR/bin/healthcheck.sh" "$root/usr/local/bin/healthcheck"
