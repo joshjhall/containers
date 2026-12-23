@@ -213,7 +213,8 @@ verify_published_checksum() {
 #
 # Returns:
 #   0 if verification succeeded (Tier 1, 2, or 3)
-#   1 if verification failed (checksum mismatch or TOFU blocked by policy)
+#   1 if verification failed (checksum mismatch, a Tier 2, 3 or 4 check that
+#     couldn't run, or TOFU blocked by policy)
 #   2 if no verification available (Tier 4 TOFU fallback)
 #
 # Environment:
@@ -249,8 +250,10 @@ verify_download() {
     verify_pinned_checksum "$category" "$name" "$version" "$file" "$arch" || _t2_rc=$?
     if [ "$_t2_rc" -eq 0 ]; then
         return 0 # Tier 2 passed
-    elif [ "$_t2_rc" -eq 2 ]; then
-        return 1 # Checksum mismatch or unreadable database — hard fail
+    elif [ "$_t2_rc" -ne 1 ]; then
+        # Mismatch, unreadable database, or a check that didn't run — hard fail
+        log_error "Tier 2 check for $name $version failed (status $_t2_rc)"
+        return 1
     fi
     # _t2_rc=1 means no pinned checksum — fall through to Tier 3
 
@@ -260,8 +263,10 @@ verify_download() {
         verify_published_checksum "$name" "$version" "$file" "$arch" || _lang_t3_rc=$?
         if [ "$_lang_t3_rc" -eq 0 ]; then
             return 0 # Tier 3 passed
-        elif [ "$_lang_t3_rc" -eq 2 ]; then
-            return 1 # Checksum mismatch — hard fail
+        elif [ "$_lang_t3_rc" -ne 1 ]; then
+            # Mismatch, or a check that didn't run — hard fail
+            log_error "Tier 3 check for $name $version failed (status $_lang_t3_rc)"
+            return 1
         fi
         # _lang_t3_rc=1 means checksum unavailable — fall through to Tier 4
     elif [ "$category" = "tool" ]; then
@@ -269,8 +274,10 @@ verify_download() {
         verify_tool_published_checksum "$name" "$version" "$file" "$arch" || _tool_t3_rc=$?
         if [ "$_tool_t3_rc" -eq 0 ]; then
             return 0 # Tier 3 passed
-        elif [ "$_tool_t3_rc" -eq 2 ]; then
-            return 1 # Checksum mismatch — hard fail
+        elif [ "$_tool_t3_rc" -ne 1 ]; then
+            # Mismatch, or a check that didn't run — hard fail
+            log_error "Tier 3 check for $name $version failed (status $_tool_t3_rc)"
+            return 1
         fi
         # _tool_t3_rc=1 means no fetcher or fetch failed — fall through to Tier 4
     fi
@@ -278,6 +285,11 @@ verify_download() {
     # TIER 4: Calculated Checksum (Fallback)
     local tier4_rc=0
     verify_calculated_checksum "$file" || tier4_rc=$?
+    if [ "$tier4_rc" -ne 2 ]; then
+        # Tier 4 only ever returns 2, so anything else means it didn't run
+        log_error "Tier 4 check for $name $version failed (status $tier4_rc)"
+        return 1
+    fi
 
     local _rvd="${REQUIRE_VERIFIED_DOWNLOADS:-}"
     if [ "$_rvd" != "true" ] && [ "$_rvd" != "false" ]; then
@@ -297,7 +309,7 @@ verify_download() {
     local tofu_log="${BUILD_LOG_DIR:-/tmp/container-build}/tofu-downloads.log"
     echo "${name} ${version}" >>"$tofu_log" 2>/dev/null || true
 
-    return "$tier4_rc"
+    return 2
 }
 
 # Wrapper: verify_download that returns 1 on verification failure.

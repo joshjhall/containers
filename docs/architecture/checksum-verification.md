@@ -130,11 +130,11 @@ Total: ~20 direct dependents.
 
 For `verify_download`:
 
-| Code | Meaning                                        |
-| ---- | ---------------------------------------------- |
-| `0`  | Verification passed                            |
-| `1`  | Verification failed (mismatch or policy block) |
-| `2`  | No verification available (TOFU)               |
+| Code | Meaning                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| `0`  | Verification passed                                                      |
+| `1`  | Verification failed (mismatch, policy block, or a check that didn't run) |
+| `2`  | No verification available (TOFU)                                         |
 
 This 3-way return code lets callers distinguish "verified clean" from "failed
 verification" from "no verification was possible", enabling policy decisions
@@ -144,11 +144,16 @@ The Tier 2 and Tier 3 functions (`verify_pinned_checksum`,
 `verify_published_checksum`, `verify_tool_published_checksum`) use a different
 convention, which `verify_download` translates:
 
-| Code | Meaning                                                      |
-| ---- | ------------------------------------------------------------ |
-| `0`  | Checksum matched                                             |
-| `1`  | No checksum available (fall through to the next tier)        |
-| `2`  | Checksum mismatch (hard fail — `verify_download` returns `1`) |
+| Code  | Meaning                                                                         |
+| ----- | ------------------------------------------------------------------------------- |
+| `0`   | Checksum matched                                                                |
+| `1`   | No checksum available (fall through to the next tier)                           |
+| `2`   | Checksum mismatch (hard fail — `verify_download` returns `1`)                   |
+| other | The check didn't run, e.g. `127` for a missing function (hard fail, like `2`)  |
+
+The Tier 4 function (`verify_calculated_checksum`) only returns `2`. Any other
+status means it didn't run, so `verify_download` returns `1` and
+`verify_download_or_fail` rejects the download.
 
 `lookup_pinned_checksum` and `verify_pinned_checksum` also return `2` when `checksums.json` can't be read.
 
