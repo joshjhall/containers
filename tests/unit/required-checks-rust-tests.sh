@@ -274,6 +274,7 @@ test_rollup_verdict_macos() {
         "false|skipped|success|true|$WITHOUT_MACOS|1|macOS ran nowhere"
         "false|skipped|success|true||1|no matrix is never proof that macOS ran"
         "false|success|success|true|$FULL|1|a macOS job the detector did not ask for"
+        "false|skipped|skipped|false|$SKIP_MATRIX|0|a no-Rust PR passes with macOS in no matrix"
         "false|cancelled|skipped|false|$SKIP_MATRIX|1|a cancelled macOS job fails even a no-Rust PR"
         "true|cancelled|skipped|false|$SKIP_MATRIX|1|the no-Rust pass cannot hide a macOS failure"
         "|skipped|success|true|$FULL|1|no placement output is never a pass"
