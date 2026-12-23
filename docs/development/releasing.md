@@ -167,7 +167,8 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
    an image or a binary fails to build. Retry with the same command as above.
 
 1. **Sign and attest the images** with Cosign. The SBOMs, image digests and
-   release notes made here are not attached to the release yet (#2076).
+   release notes made here are not attached to the release yet (#2076). Images
+   are signed even when the binaries failed and no release was created.
 
 ## Versioning Strategy
 

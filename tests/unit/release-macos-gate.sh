@@ -183,8 +183,8 @@ test_tag_scenarios() {
         "push|$tag|skipped|success|success|success|$none|macOS never running publishes nothing" \
         "push|$tag|success|failure|success|success|$none|a Linux/Windows failure publishes nothing" \
         "push|$tag|success|success|failure|success|build=failure rust-tests=success binaries=skipped release=skipped|a broken image build publishes nothing" \
-        "push|$tag|success|success|success|failure|build=success rust-tests=success binaries=failure release=skipped|a release never goes out without its binaries" \
-        "push|$tag|success|success|success|cancelled|build=success rust-tests=success binaries=cancelled release=skipped|the same when the binaries lose their runner" \
+        "push|$tag|success|success|success|failure|build=success rust-tests=success binaries=failure release=success|the pushed images still get signed when the binaries failed" \
+        "push|$tag|success|success|success|cancelled|build=success rust-tests=success binaries=cancelled release=success|the same when the binaries lose their runner" \
         "workflow_dispatch|$tag|success|success|success|success|build=success rust-tests=success binaries=success release=success|dispatching on a tag releases like a push" \
         "workflow_dispatch|$tag|cancelled|success|success|success|$none|dispatching on a tag is gated like a push"
 }
@@ -291,7 +291,7 @@ test_release_jobs_shape() {
     local out
     out="$(_needs "$CI_WORKFLOW" release | /usr/bin/paste -sd, -)" || out="FAILED"
     assert_equals "build,rust-test-result,release-binaries" "$out" \
-        "release needs the images, the Rust verdict, and the binaries attached first"
+        "release needs the images and the Rust verdict, and waits for the binaries"
     out="$(_needs "$CI_WORKFLOW" release-binaries | /usr/bin/paste -sd, -)" || out="FAILED"
     assert_equals "build,rust-test-result" "$out" "the binaries need the images and the Rust verdict"
     out=$(run_yq '.jobs["release-binaries"].uses' "$CI_WORKFLOW") || out="FAILED"
@@ -319,7 +319,7 @@ test_release_jobs_shape() {
     for row in "success|success|success|0" "success|failure|success|1" \
         "success|cancelled|success|1" "success|skipped|success|1" \
         "failure|success|success|1" "skipped|success|success|1" \
-        "success|success|failure|1" "success|success|skipped|1"; do
+        "success|success|failure|0" "success|success|cancelled|0"; do
         IFS='|' read -r build verdict binaries want <<<"$row"
         RESULT=(["build"]="$build" ["rust-test-result"]="$verdict" ["release-binaries"]="$binaries")
         rc=0
@@ -329,7 +329,11 @@ test_release_jobs_shape() {
             violations=$((violations + 1))
         fi
     done
-    assert_equals 0 "$violations" "release requires the images, the Rust verdict and the binaries itself"
+    assert_equals 0 "$violations" "release requires the images and the Rust verdict itself, and signs without the binaries"
+    # The job runs without the binaries, so its publish step has to check them.
+    out=$(run_yq '.jobs.release.steps[] | select(.uses == "softprops/action-gh-release*") | .if' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals "steps.release_state.outputs.skip != 'true' && needs.release-binaries.result == 'success'" "$out" \
+        "a release is never published without its binaries"
     # A called workflow can't raise its token above the caller's.
     out=$(run_yq '.jobs["release-binaries"].permissions.contents' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "write" "$out" "the caller grants the permission the upload needs"
@@ -345,6 +349,8 @@ test_binaries_workflow_publishes_only_when_called() {
     out=$(run_yq '(.on // .["on"]).workflow_dispatch.inputs.publish // "none"' "$BINARIES_WORKFLOW") || out="FAILED"
     assert_equals "none" "$out" "a manual run can't ask to publish"
 
+    out=$(run_yq '[.jobs.release.needs] | flatten | join(",")' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "build" "$out" "the upload waits for the binary builds"
     cond=$(run_yq '.jobs.release.if' "$BINARIES_WORKFLOW") || cond="FAILED"
     # Without a status function GitHub adds success(), which is false here: on a
     # tag the caller has a skipped ancestor (rust-test-macos).
@@ -380,10 +386,11 @@ test_binaries_workflow_publishes_only_when_called() {
     assert_equals 0 "$violations" "the upload job runs only for a called tag run with good binaries"
 }
 
-# _release_creators DIR: every job that can create a release, as file:job.
+# _release_creators DIR: every job that creates a release in one of the usual
+# ways, as file:job.
 _release_creators() {
     local file jobs job
-    local pattern='softprops/action-gh-release|gh release create|actions/create-release'
+    local pattern='action-gh-release|create-release|release-action|goreleaser|gh release create|createRelease|gh api .*(POST|--method|-f ).*releases|releases.*(POST|--method|-f )'
     for file in "$1"/*.yml "$1"/*.yaml; do
         [ -f "$file" ] || continue
         jobs="$(run_yq ".jobs | to_entries | .[] | select([.value.steps[] | (.uses // \"\") + \" \" + (.run // \"\")] | join(\" \") | test(\"$pattern\")) | .key" "$file")" || return 1
@@ -400,6 +407,21 @@ test_no_other_release_creator() {
     local out
     out="$(_release_creators "$WORKFLOW_DIR" | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
     assert_equals "ci.yml:release,release-binaries.yml:release" "$out" "only the two gated jobs can create a release"
+
+    # The scan has to recognise each form, and leave a read-only lookup alone.
+    local dir="$TEST_TEMP_DIR/creators" n=0 step
+    /usr/bin/mkdir -p "$dir"
+    for step in 'uses: softprops/action-gh-release@v2' 'uses: actions/create-release@v1' \
+        'uses: ncipollo/release-action@v1' 'uses: goreleaser/goreleaser-action@v6' \
+        'run: gh release create v1' 'run: gh api -X POST repos/o/r/releases' \
+        'run: gh api repos/o/r/releases -f tag_name=v1' 'run: github.rest.repos.createRelease()'; do
+        n=$((n + 1))
+        /usr/bin/printf 'jobs:\n  bad:\n    steps:\n      - %s\n' "$step" >"$dir/$n.yaml"
+    done
+    /usr/bin/printf 'jobs:\n  ok:\n    steps:\n      - run: gh api repos/o/r/releases/tags/v1 --jq .immutable\n' >"$dir/ok.yml"
+    out="$(_release_creators "$dir" | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
+    assert_equals "1.yaml:bad,2.yaml:bad,3.yaml:bad,4.yaml:bad,5.yaml:bad,6.yaml:bad,7.yaml:bad,8.yaml:bad" "$out" \
+        "the scan recognises each way to create a release"
 }
 
 run_test test_tag_scenarios "v* tag: nothing is published unless macOS passed"

@@ -1383,14 +1383,14 @@ jobs:
     name: Create Release
     runs-on: ubuntu-26.04
     timeout-minutes: 45
-    # Requires release-binaries: a published release is immutable, so binaries
-    # that failed could never be added. Unpublished, the tag can be re-run.
+    # Waits for release-binaries but runs even if it failed: the images are
+    # already public, so they still get signed. Only the publish step at the end
+    # needs the binaries.
     needs: [build, rust-test-result, release-binaries]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
-      needs.rust-test-result.result == 'success' &&
-      needs.release-binaries.result == 'success'
+      needs.rust-test-result.result == 'success'
     permissions:
       contents: write
       packages: write # Required for Cosign to push signature blobs
@@ -1613,8 +1613,12 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # A published release is immutable, so binaries that failed could never be
+      # added. Left unpublished, the tag can be re-run.
       - name: Create GitHub Release
-        if: steps.release_state.outputs.skip != 'true'
+        if: >-
+          steps.release_state.outputs.skip != 'true' &&
+          needs.release-binaries.result == 'success'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: release-notes.md

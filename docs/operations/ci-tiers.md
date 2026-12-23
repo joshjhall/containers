@@ -203,7 +203,7 @@ job when it has no free runner, and that used to skip every image build on main:
   and security checks run without it. `Rust Tests` and the run still fail.
 - **`v*` tag:** macOS stays in the `rust-test` matrix, so `build` can't push
   release images before it passes. `release-binaries` creates the GitHub Release
-  and needs both `build` and `Rust Tests`; `release` needs all three. Base images
+  and needs both `build` and `Rust Tests`; `release` signs the images after it. Base images
   (`build-base-images.yml`) have their own versions and don't wait for it.
 - **PR and nightly:** macOS stays in the matrix; `build` doesn't run.
 
