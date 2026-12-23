@@ -286,7 +286,7 @@ verify_download() {
     local tier4_rc=0
     verify_calculated_checksum "$file" || tier4_rc=$?
     if [ "$tier4_rc" -ne 2 ]; then
-        # Tier 4 only ever returns 2, so anything else means it didn't run
+        # No hash could be computed (1), or the check didn't run
         log_error "Tier 4 check for $name $version failed (status $tier4_rc)"
         return 1
     fi

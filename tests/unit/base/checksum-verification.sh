@@ -345,6 +345,50 @@ test_verify_calculated_checksum_returns_2_for_binary_file() {
     assert_equals "2" "$exit_code" "verify_calculated_checksum returns 2 for binary files"
 }
 
+test_verify_calculated_checksum_logs_only_the_hash() {
+    local expected
+    echo "test file content" >"$TEST_TEMP_DIR/testfile.tgz"
+    expected=$(sha256sum "$TEST_TEMP_DIR/testfile.tgz" | command awk '{print $1}')
+
+    _run_checksum_subshell "
+        log_message() { echo \"\$*\" >>'$TEST_TEMP_DIR/messages.log'; }
+        verify_calculated_checksum '$TEST_TEMP_DIR/testfile.tgz'
+    " || true
+
+    assert_file_contains "$TEST_TEMP_DIR/messages.log" "Calculated SHA256: $expected\$" \
+        "the logged value is the hash without the file name"
+}
+
+test_verify_calculated_checksum_returns_1_without_a_hash() {
+    # Feature scripts may not set pipefail, so the result can't depend on it.
+    local pipefail exit_code
+    echo "content" >"$TEST_TEMP_DIR/file.tgz"
+    for pipefail in -o +o; do
+        exit_code=0
+        _run_checksum_subshell "
+            set $pipefail pipefail
+            verify_calculated_checksum '$TEST_TEMP_DIR/absent.tgz'
+        " || exit_code=$?
+        assert_equals "1" "$exit_code" "returns 1 for a nonexistent file (set $pipefail pipefail)"
+
+        exit_code=0
+        _run_checksum_subshell "
+            set $pipefail pipefail
+            sha256sum() { echo 'abc123  file.tgz'; return 1; }
+            verify_calculated_checksum '$TEST_TEMP_DIR/file.tgz'
+        " || exit_code=$?
+        assert_equals "1" "$exit_code" "returns 1 when sha256sum fails (set $pipefail pipefail)"
+
+        exit_code=0
+        _run_checksum_subshell "
+            set $pipefail pipefail
+            sha256sum() { :; }
+            verify_calculated_checksum '$TEST_TEMP_DIR/file.tgz'
+        " || exit_code=$?
+        assert_equals "1" "$exit_code" "returns 1 when the hash is empty (set $pipefail pipefail)"
+    done
+}
+
 # ============================================================================
 # Functional Tests - verify_pinned_checksum()
 # ============================================================================
@@ -579,7 +623,7 @@ test_unexpected_tier3_status_hard_fails() {
 }
 
 test_unexpected_tier4_status_hard_fails() {
-    # 0 is unexpected too: Tier 4 can't verify anything, so it only returns 2.
+    # 0 is unexpected too: Tier 4 can't verify anything, so it never passes.
     local category fn status override exit_code
     for category in language tool; do
         for fn in verify_download verify_download_or_fail; do
@@ -597,6 +641,23 @@ test_unexpected_tier4_status_hard_fails() {
                 assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
                     "$category $fn records no TOFU acceptance after Tier 4 status $status"
             done
+        done
+    done
+}
+
+test_uncomputable_tier4_hash_hard_fails() {
+    local category fn exit_code
+    for category in language tool; do
+        for fn in verify_download verify_download_or_fail; do
+            exit_code=0
+            VERIFY_FN="$fn" TIER_OVERRIDE="command rm -f '$TEST_TEMP_DIR/pinned.tgz'" \
+                _run_verify_download_with_bad_pin "$category" "2.0.0" 1 || exit_code=$?
+
+            assert_equals "1" "$exit_code" "$category $fn rejects a nonexistent file"
+            assert_file_contains "$TEST_TEMP_DIR/errors.log" "Tier 4 .*(status 1)" \
+                "$category $fn logs the Tier 4 failure"
+            assert_file_not_exists "$TEST_TEMP_DIR/tofu-downloads.log" \
+                "$category $fn records no TOFU acceptance for a nonexistent file"
         done
     done
 }
@@ -1122,6 +1183,8 @@ run_test test_lookup_pinned_checksum_arch_fallback_to_noarch "lookup_pinned_chec
 # verify_calculated_checksum
 run_test test_verify_calculated_checksum_returns_2 "verify_calculated_checksum returns 2 (unverified/TOFU)"
 run_test test_verify_calculated_checksum_returns_2_for_binary_file "verify_calculated_checksum returns 2 for binary files"
+run_test test_verify_calculated_checksum_logs_only_the_hash "verify_calculated_checksum logs only the hash"
+run_test test_verify_calculated_checksum_returns_1_without_a_hash "verify_calculated_checksum returns 1 when no hash can be computed"
 
 # verify_pinned_checksum
 run_test test_verify_pinned_checksum_match "verify_pinned_checksum returns 0 when checksum matches"
@@ -1136,6 +1199,7 @@ run_test test_unpinned_version_falls_through "Unpinned version falls through to 
 run_test test_unexpected_tier2_status_hard_fails "Unexpected Tier 2 status hard-fails, never Tier 3"
 run_test test_unexpected_tier3_status_hard_fails "Unexpected Tier 3 status hard-fails, never TOFU"
 run_test test_unexpected_tier4_status_hard_fails "Unexpected Tier 4 status hard-fails, also via verify_download_or_fail"
+run_test test_uncomputable_tier4_hash_hard_fails "Tier 4 without a hash hard-fails, also via verify_download_or_fail"
 run_test test_verify_download_or_fail_accepts_tofu "verify_download_or_fail still accepts TOFU"
 
 # Tier architecture (static analysis)
