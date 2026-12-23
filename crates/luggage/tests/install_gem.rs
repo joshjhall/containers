@@ -197,6 +197,18 @@ fn a_failed_gem_install_reports_its_stderr() {
     assert_eq!(report.error_class, Some(ErrorClass::InstallMethod));
 }
 
+/// `gem` keeps versions side by side and the command runs the newest one.
+#[test]
+fn a_downgrade_under_a_newer_gem_fails_validation() {
+    let host = Host::new();
+    fs::write(host.bin("rubocop"), "#!/bin/sh\necho 1.94.0\n").unwrap();
+    let (report, result) = host.install(&rubocop());
+    let err = result.unwrap_err();
+    assert!(matches!(err, LuggageError::ValidationFailed { .. }), "{err:?}");
+    assert_eq!(report.error_class, Some(ErrorClass::Validate));
+    assert_eq!(host.runner.streaming_calls().len(), 1);
+}
+
 /// The file has no exec bit, so starting it fails whatever the host has.
 #[test]
 fn a_gem_that_cannot_start_asks_whether_ruby_is_installed() {

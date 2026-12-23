@@ -2,6 +2,7 @@
 //! entries in `testdata/fixtures-catalog`: rubocop 1.93.0 needs ruby 2.7,
 //! 1.50.2 needs 2.6.
 
+use std::fs;
 use std::path::PathBuf;
 
 use containers_common::tooldb::Dependency;
@@ -156,6 +157,8 @@ fn the_config_is_only_rendered_for_the_targeted_language() {
     })
     .unwrap();
     assert_eq!(resolved.version, "1.93.0");
+    // The target, not the `requires` edge on ruby, names the package manager.
+    assert_eq!(resolved.package_manager_language.as_deref(), Some("node"));
     let language = resolved.language.unwrap();
     assert_eq!((language.tool.as_str(), language.version.as_str()), ("ruby", "4.0.10"));
     assert!(language.config.is_none(), "{:?}", language.config);
@@ -226,4 +229,38 @@ fn a_partial_language_version_needs_a_minor() {
 
     let err = pick(&VersionSpec::Latest, "ruby", "3").unwrap_err();
     assert!(matches!(err, LuggageError::Catalog(_)), "{err:?}");
+}
+
+/// Only semver pads: a one-part calver version is already complete.
+#[test]
+fn a_dotless_version_is_accepted_for_a_calver_language() {
+    let root = tempfile::TempDir::new().unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/fixtures-catalog");
+    for tool in ["ruby", "rubocop"] {
+        let from = fixtures.join("tools").join(tool);
+        let to = root.path().join("tools").join(tool);
+        fs::create_dir_all(to.join("versions")).unwrap();
+        let mut index: serde_json::Value =
+            serde_json::from_slice(&fs::read(from.join("index.json")).unwrap()).unwrap();
+        if tool == "ruby" {
+            index["version_style"] = json!("calver");
+        }
+        fs::write(to.join("index.json"), index.to_string()).unwrap();
+        for file in fs::read_dir(from.join("versions")).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), to.join("versions").join(file.file_name())).unwrap();
+        }
+    }
+    let catalog = Catalog::load(CatalogSource::LocalPath(root.path().to_owned())).unwrap();
+    let resolve = |version| {
+        let policy = ResolutionPolicy::default();
+        let latest = VersionSpec::Latest;
+        catalog.resolve_for_language("rubocop", &latest, &platform(), &policy, "ruby", version)
+    };
+    // The config template needs a minor, so getting that far means the version
+    // was accepted and matched as calver.
+    let err = resolve("2026").unwrap_err();
+    assert!(matches!(err, LuggageError::ConfigValue { .. }), "{err:?}");
+    let config = resolve("2026.04").unwrap().language.unwrap().config.unwrap();
+    assert_eq!(config.value, "2026.4");
 }
