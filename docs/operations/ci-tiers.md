@@ -234,7 +234,7 @@ after merge. PR-tier jobs are the required contexts or feed one.
 | `lint-ai-templates`                             | ✅ (no-op unless templates change) | ✅ | ✅ | ✅ | Seconds when skipped; cheap |
 | `rust-changes` (Rust Test Matrix)               | ✅ | ✅ | ✅ | ✅ | Decides whether rust-test runs, and on which OSes |
 | `rust-test` (Rust Tests (stibbons) — *os*)      | skipped unless Rust paths change, then all 3 | Linux + Windows | all 3 | all 3 | macOS/Windows are the scarce, 10×/2×-billed runners |
-| `rust-test-macos` (Rust Tests (stibbons) — macos-26) | — | ✅ | — | — (in `rust-test`) | Keeps `build` from waiting for a macOS runner (#2075) |
+| `rust-test-macos` (Rust Tests (stibbons, separate) — macos-26) | — | ✅ | — | — (in `rust-test`) | Keeps `build` from waiting for a macOS runner (#2075) |
 | `rust-test-result` (Rust Tests)                 | ✅ | ✅ | ✅ | ✅ | Required-context rollup |
 | `rust-latest-stable`                            | ✅ if Rust paths change (non-blocking) | ✅ | ✅ | ✅ | One ubuntu runner; early warning for the next MSRV bump |
 | `build` (Build (Merge Tier))                    | — | ✅ | — | ✅ | Merge tier; the PR tier covers PRs |

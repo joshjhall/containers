@@ -610,8 +610,11 @@ jobs:
   # The macOS leg on branch pushes and dispatches (#2075). Never add this job to
   # `build`'s needs: `build` would wait for the macOS runner again. It still
   # counts: `Rust Tests` below fails unless it passes.
+  #
+  # Its name must differ from the matrix leg's. `gh pr checks` shows one result
+  # per name, so on a PR this job's skip would hide a macOS leg still running.
   rust-test-macos:
-    name: Rust Tests (stibbons) — macos-26
+    name: Rust Tests (stibbons, separate) — macos-26
     needs: rust-changes
     if: needs.rust-changes.outputs.macos_separate == 'true'
     runs-on: macos-26

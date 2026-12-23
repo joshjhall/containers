@@ -248,6 +248,13 @@ test_macos_job_shape() {
     assert_contains "$out" "macos-" "rust-test-macos runs on macOS"
     assert_contains "$(bash "$MATRIX_SCRIPT" push main refs/tags/v1)" "\"$out\"" \
         "it is the same macOS image as the gating matrix"
+    # gh pr checks keeps one result per name, so a shared name lets this job's
+    # skip on a PR hide the matrix's macOS leg while it is still queued.
+    local leg
+    leg=$(run_yq '.jobs["rust-test"].name' "$CI_WORKFLOW") || leg="FAILED"
+    assert_contains "$leg" '${{ matrix.os }}' "the matrix legs are named after their OS"
+    want=$(run_yq '.jobs["rust-test-macos"].name' "$CI_WORKFLOW") || want="FAILED"
+    assert_not_equals "${leg/'${{ matrix.os }}'/$out}" "$want" "its check name differs from the matrix's macOS leg"
     want='needs.rust-changes.outputs.macos_separate == '"'true'"
     out=$(run_yq '.jobs["rust-test-macos"].if' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "$want" "$out" "rust-test-macos runs exactly when the detector takes macOS out of the matrix"
