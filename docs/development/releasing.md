@@ -39,8 +39,8 @@ Options:
   --auto-commit          Automatically commit changes
   --auto-tag             Automatically create git tag
   --auto-push            Automatically push to remote
-  --auto-github-release  Automatically create GitHub release
-  --full-auto            Enable all auto flags (commit, tag, push, release)
+  --auto-github-release  No effect: CI publishes the release for the tag
+  --full-auto            Enable all auto flags (commit, tag, push)
 
 Examples:
   ./bin/release.sh patch                    # Bump patch version
@@ -161,14 +161,49 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
    Pushes to `main` also update the rolling `<variant>-latest` tags, for
    example `ghcr.io/joshjhall/containers:minimal-latest`.
 
-1. **Build the stibbons binaries and create the GitHub Release**
-   (`release-binaries.yml`, called by `ci.yml`). This starts only after every
-   image is pushed. A published release can't be changed, so none is created if
-   an image or a binary fails to build. Retry with the same command as above.
+1. **Build the stibbons binaries** (`release-binaries.yml`, called by `ci.yml`),
+   once every image is pushed.
 
-1. **Sign and attest the images** with Cosign. The SBOMs, image digests and
-   release notes made here are not attached to the release yet (#2076). Images
-   are signed even when the binaries failed and no release was created.
+1. **Sign and attest the images** with Cosign, and generate the SBOMs, digests,
+   provenance files and release notes. Images are signed even if the binaries
+   failed.
+
+1. **Publish the GitHub Release** (`bin/publish-github-release.sh`), only if the
+   binaries succeeded too. A published release can't be changed, so the script
+   fills a draft, checks that it has the notes and every file, and publishes it
+   last.
+
+#### If the release step fails
+
+Nothing was published; at most a draft is left. Retry with
+`gh run rerun <run-id> --failed`, which finishes that draft. Re-running a
+finished release is safe: the script only checks it.
+
+If the script says the tag is **already published and can't be amended**, the
+release is missing the files it lists. That can't be repaired; cut a new patch
+release.
+
+#### Rehearsing a release
+
+After changing the publish script or either workflow, rehearse on your branch:
+
+```bash
+gh workflow run release-binaries.yml --ref <branch> -f rehearse=true
+```
+
+This builds the real binaries, attaches them and stand-in SBOM, digest and
+provenance files to a draft named `rehearsal-<run-id>-<attempt>`, checks it, and
+deletes it. It never publishes and creates no tag. Afterwards, confirm that this
+prints nothing:
+
+```bash
+gh api --paginate 'repos/joshjhall/containers/releases?per_page=100' \
+  --jq '.[] | select(.draft) | .tag_name'
+```
+
+Publishing itself can't be rehearsed here, because the result would be public
+and permanent. To try it, run the script with `GH_REPO` set to a scratch
+repository that has immutable releases enabled.
 
 ## Versioning Strategy
 

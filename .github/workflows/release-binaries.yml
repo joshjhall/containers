@@ -1,13 +1,13 @@
 # Cross-compile the stibbons host CLI for all supported host targets and
-# publish the binaries as GitHub Release assets (issue #286).
+# keep them as workflow artifacts (issue #286).
 #
 # stibbons is the host-facing successor to the legacy Go `igor` binary. Rather
-# than committing a fat binary to git, we build one artifact per target triple
-# and attach them to the tag's GitHub Release.
+# than committing a fat binary to git, we build one artifact per target triple.
 #
-# ci.yml calls this on `v*` tags once its images and Rust tests have passed. It must not
-# have its own tag trigger: the upload creates the Release when none exists, so
-# it would publish one whether or not the tests passed (#2075).
+# ci.yml calls this on `v*` tags once its images and Rust tests have passed, and
+# its `release` job attaches the artifacts to the GitHub Release. Nothing here
+# may publish one: a published release can't be changed, so whatever else
+# belongs on it would be lost (#2076).
 #
 # Cross-compilation strategy: native CI matrix (one runner per OS/arch), with
 # rustup targets per triple. The Linux arm64 leg builds on a native
@@ -19,15 +19,14 @@ name: Release Binaries (stibbons)
 
 on:
   workflow_call:
+  # Manual dispatch validates the matrix and size gate, and can rehearse the
+  # release on top.
+  workflow_dispatch:
     inputs:
-      publish:
-        description: Attach the binaries to the tag's GitHub Release
+      rehearse:
+        description: Also create a draft release with the binaries, check it, and delete it
         type: boolean
         default: false
-  # Manual dispatch builds the binaries without uploading, even on a tag:
-  # `publish` is only ever set by ci.yml. Useful for validating the matrix and
-  # size gate.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -119,61 +118,42 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    name: Attach binaries to release
+  # Real draft, real binaries, stand-ins for the files only a tag run makes. The
+  # draft is deleted again and never published (#2076).
+  rehearse:
+    name: Rehearse the release draft
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     needs: build
-    # Publish only when ci.yml asks, on a tag. A manual run just validates the
-    # build matrix above. The status check is explicit because ci.yml has
-    # skipped jobs upstream on a tag.
-    if: >-
-      !cancelled() && inputs.publish && startsWith(github.ref, 'refs/tags/v') &&
-      needs.build.result == 'success'
+    if: inputs.rehearse
     permissions:
       contents: write
     steps:
-      - name: Download all build artifacts
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download the stibbons binaries
         uses: actions/download-artifact@v4
         with:
           path: dist
-          # A called run shares ci.yml's artifacts; take only the binaries.
           pattern: stibbons-*
           merge-multiple: true
 
-      - name: Extract version from tag
-        id: version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+      - name: Write stand-in release files
+        run: |
+          echo "Release rehearsal. Safe to delete." >release-notes.md
+          echo "rehearsal" >image-digests.txt
+          for variant in minimal python-dev node-dev polyglot; do
+            echo '{"rehearsal": true}' >"sbom-${variant}.json"
+            echo '{"rehearsal": true}' >"provenance-${variant}.json"
+          done
 
-      # This upload creates the GitHub Release if the tag has none yet. If the
-      # release is already immutable (a re-run), action-gh-release returns 422
-      # on asset upload — skip in that case (the binaries are still retained as
-      # workflow artifacts above).
-      - name: Check release immutability
-        id: release_state
+      - name: Create, fill, check and delete a draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.VERSION }}
           GH_REPO: ${{ github.repository }}
+          TAG: rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          IMMUTABLE=$(gh api "repos/${GH_REPO}/releases/tags/${VERSION}" \
-            --jq '.immutable // false' 2>/dev/null || echo "false")
-          if [ "${IMMUTABLE}" = "true" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Release ${VERSION} is immutable — skipping asset upload."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Attach binaries to GitHub Release
-        if: steps.release_state.outputs.skip != 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          tag_name: ${{ steps.version.outputs.VERSION }}
-          # A release published without binaries could never get them.
-          fail_on_unmatched_files: true
-          files: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/*.sha256
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ./bin/publish-github-release.sh --rehearse "$TAG" release-notes.md \
+            dist/*.tar.gz dist/*.zip dist/*.sha256 \
+            sbom-*.json image-digests.txt provenance-*.json

@@ -24,11 +24,12 @@ it).
   workspace-wide `[profile.release]` — see [[dist-profile-scoping]] (#700).
 - **Release CI**: `.github/workflows/release-binaries.yml`, called by `ci.yml`
   on `v*` tags after `build` and `Rust Tests` pass (#2075), native matrix over 6 triples
-  (linux/darwin/windows × amd64/arm64). Uploads `tar.gz`/`zip` + `.sha256`.
-  This upload CREATES the GitHub Release, and releases here are immutable once
-  published. So it must never get its own tag trigger back (it would publish
-  whether or not tests passed), and `ci.yml`'s `release` job must run after it.
-  `workflow_dispatch` builds without uploading.
+  (linux/darwin/windows × amd64/arm64). Keeps `tar.gz`/`zip` +
+  `.sha256` as workflow artifacts and must never publish: releases here are
+  immutable, so whoever publishes first decides what the release will ever hold.
+  Only `ci.yml`'s `release` job publishes, as its last step, via
+  `bin/publish-github-release.sh` (draft, attach, check, publish; #2076).
+  `workflow_dispatch` with `rehearse=true` tries this on a draft it then deletes.
 - **Install**: `bin/install-stibbons.sh` maps host uname→triple, downloads +
   checksum-verifies + installs the matching asset.
 

@@ -175,38 +175,29 @@ test_git_automation_auto_tag() {
 }
 
 # ============================================================================
-# Test: No gh CLI — prints warning
+# Test: the release flag never creates a release (#2076)
 # ============================================================================
-test_git_automation_no_gh_cli() {
-    setup_release_env "false" "false" "false" "true"
+test_git_automation_leaves_release_to_ci() {
+    # Everything on, as with --full-auto.
+    setup_release_env "true" "true" "true" "true"
 
     mkdir -p "$TEST_TEMP_DIR/.git"
 
     source "$PROJECT_ROOT/bin/lib/release/git-automation.sh"
 
-    git() {
-        echo "git $*" >>"$MOCK_LOG"
-        if [ "${1:-}" = "rev-parse" ] && [ "${2:-}" = "--abbrev-ref" ]; then
-            echo "main"
-        fi
-        return 0
-    }
-    export -f git
+    git() { echo "git $*" >>"$MOCK_LOG"; }
+    gh() { echo "gh $*" >>"$MOCK_LOG"; }
+    export -f git gh
 
-    # Ensure gh is not found by overriding command -v
     local output
-    output=$(
-        command() {
-            if [ "$1" = "-v" ] && [ "$2" = "gh" ]; then
-                return 1
-            fi
-            builtin command "$@"
-        }
-        cd "$TEST_TEMP_DIR" && perform_git_automation "5.0.0" 2>&1
-    )
+    output=$(cd "$TEST_TEMP_DIR" && perform_git_automation "5.0.0" 2>&1)
 
-    assert_contains "$output" "gh CLI not found" \
-        "Prints gh CLI not found warning"
+    assert_contains "$(command cat "$MOCK_LOG")" "git push origin v5.0.0" \
+        "The tag is still pushed"
+    assert_not_contains "$(command cat "$MOCK_LOG")" "gh " \
+        "gh is never called"
+    assert_contains "$output" "CI publishes the GitHub release" \
+        "Says who publishes the release"
 }
 
 # ============================================================================
@@ -247,7 +238,7 @@ run_test test_git_automation_auto_commit "Auto-commit calls git add + commit"
 run_test test_git_automation_auto_push "Auto-push calls git push"
 run_test test_git_automation_push_failure "Push failure exits with error"
 run_test test_git_automation_auto_tag "Auto-tag creates and pushes tag"
-run_test test_git_automation_no_gh_cli "No gh CLI prints warning"
+run_test test_git_automation_leaves_release_to_ci "Release flag leaves publishing to CI"
 run_test test_git_automation_manual_steps "Manual steps printed when automation disabled"
 
 # Generate test report
