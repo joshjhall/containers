@@ -138,17 +138,22 @@ pub fn run(ctx: &MethodContext<'_>) -> Result<()> {
             }
         })
         .map_err(|e| failed(format!("could not run `{program}`; is ruby installed? ({e})")))?;
+
+    // After the install, unlike the other methods: `gem` runs as root, so
+    // chowning first would leave whatever it wrote there root-owned. A failed
+    // install may have written there too, but its own error is the one to report.
+    let chowned = prepare_cache_dirs(ctx);
     if !outcome.success() {
+        if let Err(e) = chowned {
+            tracing::warn!("cache directories may be left root-owned: {e}");
+        }
         return Err(failed(format!(
             "`gem install` exited with status {:?}: {}",
             outcome.status,
             String::from_utf8_lossy(&outcome.stderr).trim_end(),
         )));
     }
-
-    // After the install, unlike the other methods: `gem` runs as root, so
-    // chowning first would leave whatever it wrote there root-owned.
-    prepare_cache_dirs(ctx)
+    chowned
 }
 
 /// `gem install` reads its argument as a file only when it ends in `.gem`.

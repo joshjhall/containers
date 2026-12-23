@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use containers_common::tooldb::Dependency;
+use containers_common::tooldb::{Dependency, InstallMethodKind};
 use containers_common::version::{Version, VersionStyle};
 use luggage::catalog::ToolEntry;
 use luggage::resolver::resolve_for_language;
@@ -263,4 +263,16 @@ fn a_dotless_version_is_accepted_for_a_calver_language() {
     assert!(matches!(err, LuggageError::ConfigValue { .. }), "{err:?}");
     let config = resolve("2026.04").unwrap().language.unwrap().config.unwrap();
     assert_eq!(config.value, "2026.4");
+}
+
+/// Set for another method kind, it would drop that dependency from the plan.
+#[test]
+fn other_method_kinds_have_no_package_manager_language() {
+    let resolved = pick_edited(&ruby("4.0.10"), |e| {
+        for method in e.versions.values_mut().flat_map(|doc| &mut doc.install_methods) {
+            method.method_kind = Some(InstallMethodKind::ScriptInstaller);
+        }
+    })
+    .unwrap();
+    assert_eq!(resolved.package_manager_language, None);
 }

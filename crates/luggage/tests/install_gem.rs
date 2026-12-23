@@ -248,8 +248,21 @@ fn cache_dirs_are_exported_and_chowned_after_the_install() {
 
     let gem_home = host.root.path().join("cache/gems").display().to_string();
     assert_eq!(host.runner.streaming_calls()[0].env.get("GEM_HOME"), Some(&gem_home));
-    let programs: Vec<String> = host.runner.calls().into_iter().map(|(p, _)| p).collect();
-    assert_eq!(programs, ["gem", "chown"]);
+    let programs = |host: &Host| -> Vec<String> {
+        host.runner.calls().into_iter().map(|(program, _)| program).collect()
+    };
+    assert_eq!(programs(&host), ["gem", "chown"]);
+
+    // A failed install may have written there too. Its error wins over chown's.
+    let mut host = Host::new();
+    host.options.user_override = Some("nobody".into());
+    for program in ["gem", "chown"] {
+        let outcome = CommandOutcome { status: Some(1), stdout: Vec::new(), stderr: Vec::new() };
+        host.runner.set_outcome(program, outcome);
+    }
+    let err = host.install(&resolved).1.unwrap_err();
+    assert!(matches!(err, LuggageError::InstallStageFailed { stage: "gem", .. }), "{err:?}");
+    assert_eq!(programs(&host), ["gem", "chown"]);
 }
 
 /// `gem` hands everything after `--` to the extension build, so a gem path
