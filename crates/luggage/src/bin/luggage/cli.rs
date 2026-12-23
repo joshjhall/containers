@@ -85,6 +85,11 @@ pub struct CommonArgs {
     #[arg(long)]
     pub channel: Option<String>,
 
+    /// Language version the tool must support (e.g. `ruby@4.0.10`). Picks the
+    /// newest compatible release, within `--version` or `--channel` if given.
+    #[arg(long, value_name = "LANGUAGE@VERSION")]
+    pub language: Option<String>,
+
     /// Override target OS (defaults to the value from `/etc/os-release`).
     #[arg(long)]
     pub os: Option<String>,
@@ -171,8 +176,9 @@ pub struct InstallArgs {
     #[arg(long)]
     pub allow_unknown_deps: bool,
 
-    /// Refuse tier-4 TOFU verification instead of accepting it with a
-    /// warning. A tier-4 artifact has no publisher checksum, so nothing
+    /// Refuse downloads that luggage would only accept with a warning: tier-4
+    /// TOFU verification, and gems, whose runtime dependencies are not
+    /// pinned. A tier-4 artifact has no publisher checksum, so nothing
     /// establishes its authenticity — pass this where that is unacceptable
     /// (production images), and pin a known-good checksum in the catalog for
     /// any tool it then refuses.

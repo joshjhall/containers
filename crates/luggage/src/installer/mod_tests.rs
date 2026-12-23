@@ -5,10 +5,11 @@
 //! `download_tests.rs` and `idempotency_tests.rs`.
 
 use super::*;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::Platform;
-use containers_common::tooldb::{Dependency, InstallMethodKind, Verification};
+use crate::{ErrorClass, Platform};
+use containers_common::tooldb::{Dependency, Verification};
 
 /// A set-but-non-UTF-8 tuning variable is a hard error naming it, never
 /// the "unset → default" fallback `env::var(..).ok()` used to give it;
@@ -55,6 +56,8 @@ pub(super) fn sample_resolved_with_deps() -> ResolvedInstall {
         version: "1.96.0".into(),
         method_name: "rustup".into(),
         method_kind: Some(InstallMethodKind::ScriptInstaller),
+        package_manager_language: None,
+        language: None,
         verification_tier: 3,
         verification: Verification {
             tier: 3,

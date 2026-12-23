@@ -244,6 +244,9 @@ run never fetches an artifact it has already decided it cannot verify. It
 surfaces as a verification failure — not a "not implemented" error — because it
 is a policy refusal of a tier luggage does support.
 
+Gems are refused the same way, whatever tier the gem itself is verified at:
+see [Gems and language versions](#gems-and-language-versions).
+
 ### Where an acceptance is recorded
 
 An operator auditing which images installed unverified artifacts has two
@@ -262,6 +265,38 @@ places to look:
 Each warning is also written to the per-feature build log as a `WARNING:` line
 (falling back to the tracing logger if that log cannot be opened), so an
 acceptance is visible during the build as well as after it.
+
+## Gems and language versions
+
+A tool such as rubocop depends on the language it runs under. Pass the
+language version and luggage picks the newest release that supports it:
+
+```console
+$ luggage resolve rubocop --language ruby@4.0.10
+rubocop@1.93.0 method=rubocop-gem tier=2
+  platform: debian/13/amd64
+  language: ruby@4.0.10
+  config: .rubocop.yml AllCops.TargetRubyVersion = 4.0
+```
+
+- `--version` and `--channel` narrow the candidates. `default_version` is not
+  consulted. If no candidate supports the language version, luggage exits 1.
+- With `--json`, a template reads the setting from `.language.config`
+  (`file`, `key`, `value`). A version with characters outside
+  `[A-Za-z0-9._+-]` is refused rather than rendered through `{version}`.
+- The language must be in the catalog. Luggage does not install it: ruby has to
+  be there already when a gem is installed.
+
+A `language-package-manager` method for ruby downloads the `.gem`, verifies it
+at the catalog's tier, and passes that file to `gem install`. The language comes
+from the tool's `language_target`, or else from its only `requires[]` entry. The
+language may be listed in the method's `dependencies`; it is not treated as a
+system package.
+
+**Runtime dependencies are not verified.** A gem names them by version range
+and the catalog cannot pin them, so `gem` fetches any that are missing over
+TLS. Every gem install records that in `InstallReport.warnings[]`, and
+`--require-verified-downloads` refuses to install gems at all.
 
 ## Porting recipe
 

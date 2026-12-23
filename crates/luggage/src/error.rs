@@ -10,7 +10,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use containers_common::tooldb::ActivityScore;
+use containers_common::tooldb::{ActivityScore, CompatibilityError, RenderError};
 use containers_common::version::VersionError;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -87,6 +87,10 @@ impl From<&LuggageError> for ErrorClass {
             | LuggageError::Parse { .. }
             | LuggageError::ToolNotFound(_)
             | LuggageError::VersionNotFound { .. }
+            | LuggageError::NoCompatibleVersion { .. }
+            | LuggageError::NotLanguageDependent { .. }
+            | LuggageError::Compatibility(_)
+            | LuggageError::ConfigValue { .. }
             | LuggageError::UnsupportedPlatform(_)
             | LuggageError::NoMatchingInstallMethod { .. }
             | LuggageError::VersionParse(_)
@@ -214,6 +218,46 @@ pub enum LuggageError {
         tool: String,
         /// Human-readable description of the spec.
         spec: String,
+    },
+
+    /// Versions matched the spec, but none of them supports the selected
+    /// language version.
+    #[error("no version of `{tool}` matching `{spec}` is compatible with {language} {version}")]
+    NoCompatibleVersion {
+        /// Tool whose versions were searched.
+        tool: String,
+        /// Human-readable description of the spec.
+        spec: String,
+        /// Catalog id of the language.
+        language: String,
+        /// Selected language version.
+        version: String,
+    },
+
+    /// A language version was given for a tool that has no relation to that
+    /// language, so it could not have influenced the pick.
+    #[error("`{tool}` does not depend on `{language}`, so its version cannot be picked by it")]
+    NotLanguageDependent {
+        /// Tool being resolved.
+        tool: String,
+        /// Catalog id of the language.
+        language: String,
+    },
+
+    /// Catalog data did not allow a pick by language version.
+    ///
+    /// Boxed to keep the enum small enough for `clippy::result_large_err`.
+    #[error("cannot pick a version by language: {0}")]
+    Compatibility(#[source] Box<CompatibilityError>),
+
+    /// The tool's config value could not be derived from the language version.
+    #[error("cannot derive the config value for `{tool}`: {source}")]
+    ConfigValue {
+        /// Tool whose `language_target` was rendered.
+        tool: String,
+        /// Why rendering failed.
+        #[source]
+        source: RenderError,
     },
 
     /// The host platform is explicitly unsupported by this tool version.

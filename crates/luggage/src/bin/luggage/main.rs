@@ -170,7 +170,20 @@ fn resolve_for(tool: &str, common: &CommonArgs) -> Result<ResolvedInstall, Lugga
     let spec = build_spec(common.version.as_deref(), common.channel.as_deref());
     let platform = build_platform(common)?;
     let policy = build_policy(common);
-    catalog.resolve_with_policy(tool, &spec, &platform, &policy)
+    let Some(selected) = common.language.as_deref() else {
+        return catalog.resolve_with_policy(tool, &spec, &platform, &policy);
+    };
+    let (language, version) = match split_tool_version(selected) {
+        (language, Some(version)) if !language.is_empty() && !version.is_empty() => {
+            (language, version)
+        }
+        _ => {
+            return Err(LuggageError::Catalog(format!(
+                "`--language` must be `<language>@<version>` (e.g. `ruby@4.0.10`), got `{selected}`"
+            )));
+        }
+    };
+    catalog.resolve_for_language(tool, &spec, &platform, &policy, language, version)
 }
 
 fn split_tool_version(s: &str) -> (&str, Option<&str>) {
@@ -181,6 +194,7 @@ fn clone_common(c: &CommonArgs) -> CommonArgs {
     CommonArgs {
         version: c.version.clone(),
         channel: c.channel.clone(),
+        language: c.language.clone(),
         os: c.os.clone(),
         os_version: c.os_version.clone(),
         arch: c.arch.clone(),
@@ -433,6 +447,7 @@ mod tests {
         CommonArgs {
             version: None,
             channel: None,
+            language: None,
             os: None,
             os_version: None,
             arch: None,

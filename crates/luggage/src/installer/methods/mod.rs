@@ -8,9 +8,10 @@
 //! all.
 //!
 //! [`InstallMethodKind::ScriptInstaller`],
-//! [`InstallMethodKind::BinaryTarball`], and
-//! [`InstallMethodKind::SourceBuild`] are wired up; `package-manager`
-//! and `language-package-manager` return
+//! [`InstallMethodKind::BinaryTarball`],
+//! [`InstallMethodKind::SourceBuild`], and
+//! [`InstallMethodKind::LanguagePackageManager`] for ruby ([`gem`]) are wired
+//! up; `package-manager` and other languages' package managers return
 //! [`crate::LuggageError::NotImplemented`] and ship in follow-up issues per
 //! #405's decomposition note.
 //!
@@ -31,6 +32,7 @@ use crate::error::{LuggageError, Result};
 
 pub mod archive_limit;
 pub mod archive_path;
+pub mod gem;
 pub mod layout;
 pub mod script_installer;
 pub mod source_build;
@@ -277,18 +279,23 @@ pub struct MethodContext<'a> {
 /// Dispatch on the catalog's `install_methods[].method_kind`.
 ///
 /// `method_name` is passed for diagnostics only — it never selects the
-/// implementation.
+/// implementation. `language` is the plan's
+/// [`package_manager_language`](crate::ResolvedInstall::package_manager_language),
+/// which picks the package manager for `language-package-manager` and is
+/// ignored by every other kind.
 ///
 /// # Errors
 ///
 /// - [`LuggageError::NotImplemented`] for a kind that is valid but not yet
-///   wired up (`package-manager`, `language-package-manager`).
+///   wired up (`package-manager`), and for a language whose package manager
+///   is not.
 /// - [`LuggageError::Catalog`] when the entry carries no `method_kind`, or
 ///   one this build doesn't recognise. Both are catalog defects rather
 ///   than missing luggage features, and both are reported rather than
 ///   guessed at from `method_name`.
 pub fn dispatch(
     kind: Option<InstallMethodKind>,
+    language: Option<&str>,
     method_name: &str,
     ctx: &MethodContext<'_>,
 ) -> Result<()> {
@@ -298,9 +305,10 @@ pub fn dispatch(
         Some(InstallMethodKind::PackageManager) => {
             Err(LuggageError::NotImplemented("install method kind `package-manager` not yet wired"))
         }
-        Some(InstallMethodKind::LanguagePackageManager) => Err(LuggageError::NotImplemented(
-            "install method kind `language-package-manager` not yet wired",
-        )),
+        Some(InstallMethodKind::LanguagePackageManager) => {
+            require_package_manager(language, method_name)?;
+            gem::run(ctx)
+        }
         Some(InstallMethodKind::SourceBuild) => source_build::run(ctx),
         Some(InstallMethodKind::Unknown) => Err(LuggageError::Catalog(format!(
             "install method `{method_name}` declares a `method_kind` this build of luggage \
@@ -309,6 +317,26 @@ pub fn dispatch(
         None => Err(LuggageError::Catalog(format!(
             "install method `{method_name}` has no `method_kind`; luggage dispatches on that \
              field and will not infer it from the method name",
+        ))),
+    }
+}
+
+/// Check that `language` is one whose package manager is wired up. Only ruby
+/// is.
+///
+/// # Errors
+///
+/// [`LuggageError::Catalog`] when the catalog names no single language, and
+/// [`LuggageError::NotImplemented`] for any language but ruby.
+pub(super) fn require_package_manager(language: Option<&str>, method_name: &str) -> Result<()> {
+    match language {
+        Some("ruby") => Ok(()),
+        Some(_) => Err(LuggageError::NotImplemented(
+            "install method kind `language-package-manager` is only wired for ruby",
+        )),
+        None => Err(LuggageError::Catalog(format!(
+            "install method `{method_name}` is a `language-package-manager`, but the catalog \
+             does not say which language: set `language_target`, or require exactly one",
         ))),
     }
 }
@@ -358,9 +386,13 @@ mod tests {
     /// coverage below.
     #[test]
     fn dispatch_unwired_kinds_return_not_implemented() {
-        for (kind, needle) in [
-            (InstallMethodKind::PackageManager, "`package-manager`"),
-            (InstallMethodKind::LanguagePackageManager, "`language-package-manager`"),
+        for (kind, language, needle) in [
+            (InstallMethodKind::PackageManager, None, "`package-manager`"),
+            (
+                InstallMethodKind::LanguagePackageManager,
+                Some("python"),
+                "`language-package-manager`",
+            ),
         ] {
             let runner = RecordingRunner::new();
             let env = BTreeMap::new();
@@ -371,7 +403,7 @@ mod tests {
             let artifact = Path::new("/tmp/x");
             let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
 
-            let err = dispatch(Some(kind), "some-method", &c).unwrap_err();
+            let err = dispatch(Some(kind), language, "some-method", &c).unwrap_err();
             match err {
                 LuggageError::NotImplemented(msg) => assert!(
                     msg.contains(needle),
@@ -398,7 +430,7 @@ mod tests {
         let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
 
         // `rustup-init` is precisely the name the old dispatch matched on.
-        let err = dispatch(None, "rustup-init", &c).unwrap_err();
+        let err = dispatch(None, None, "rustup-init", &c).unwrap_err();
         match err {
             LuggageError::Catalog(msg) => {
                 assert!(msg.contains("rustup-init"), "should name the method: {msg}");
@@ -423,7 +455,8 @@ mod tests {
         let artifact = Path::new("/tmp/x");
         let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
 
-        let err = dispatch(Some(InstallMethodKind::Unknown), "future-method", &c).unwrap_err();
+        let err =
+            dispatch(Some(InstallMethodKind::Unknown), None, "future-method", &c).unwrap_err();
         match err {
             LuggageError::Catalog(msg) => {
                 assert!(msg.contains("future-method"), "should name the method: {msg}");
@@ -457,7 +490,7 @@ mod tests {
         let args: Vec<String> = vec![];
         let c = ctx(&artifact, &args, &env, cache.path(), bin.path(), &cache_dirs, &runner);
 
-        dispatch(Some(InstallMethodKind::ScriptInstaller), "nvm-install", &c).unwrap();
+        dispatch(Some(InstallMethodKind::ScriptInstaller), None, "nvm-install", &c).unwrap();
         assert!(
             runner.calls().iter().any(|(p, _)| p == "su"),
             "script-installer should have run regardless of the method name"
@@ -478,11 +511,29 @@ mod tests {
         let artifact = Path::new("/tmp/Python-3.13.1.tgz");
         let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
 
-        let err = dispatch(Some(InstallMethodKind::SourceBuild), "python-source", &c).unwrap_err();
+        let err =
+            dispatch(Some(InstallMethodKind::SourceBuild), None, "python-source", &c).unwrap_err();
         match err {
             LuggageError::Catalog(msg) => assert!(msg.contains("build_steps"), "{msg}"),
             other => panic!("source-build should reach the source-build method, got {other:?}"),
         }
+        assert_eq!(runner.calls(), []);
+    }
+
+    /// Without a language there is no way to tell which package manager to
+    /// run, and guessing ruby would hand `gem` some other ecosystem's file.
+    #[test]
+    fn dispatch_language_package_manager_without_a_language_is_a_catalog_error() {
+        let runner = RecordingRunner::new();
+        let env = BTreeMap::new();
+        let cache_dirs = BTreeMap::new();
+        let args: Vec<String> = vec![];
+        let path = Path::new("/tmp/x.gem");
+        let c = ctx(path, &args, &env, path, path, &cache_dirs, &runner);
+
+        let kind = Some(InstallMethodKind::LanguagePackageManager);
+        let err = dispatch(kind, None, "some-gem", &c).unwrap_err();
+        assert!(matches!(&err, LuggageError::Catalog(m) if m.contains("some-gem")), "{err:?}");
         assert_eq!(runner.calls(), []);
     }
 
@@ -501,7 +552,8 @@ mod tests {
         let artifact = Path::new("/tmp/payload.bin");
         let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
 
-        let err = dispatch(Some(InstallMethodKind::BinaryTarball), "go-tarball", &c).unwrap_err();
+        let err =
+            dispatch(Some(InstallMethodKind::BinaryTarball), None, "go-tarball", &c).unwrap_err();
         assert!(
             matches!(err, LuggageError::UnsupportedArchiveFormat { .. }),
             "binary-tarball should reach the tarball method, got {err:?}"

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "rubocop",
+  "display_name": "RuboCop",
+  "kind": "cli",
+  "activity": {
+    "score": "very-active",
+    "scan_cadence_days": 30,
+    "scanned_at": "2026-12-22T00:00:00Z"
+  },
+  "channels": {
+    "stable": {
+      "default": true,
+      "description": "RubyGems releases."
+    }
+  },
+  "default_version": "1.93.0",
+  "language_target": {
+    "tool": "ruby",
+    "config": {
+      "file": ".rubocop.yml",
+      "key": "AllCops.TargetRubyVersion",
+      "format": "{major}.{minor}"
+    }
+  },
+  "available": [
+    {
+      "version": "1.93.0"
+    },
+    {
+      "version": "1.50.2"
+    }
+  ]
+}

@@ -47,7 +47,10 @@ pub use policy::{PolicyPreset, ResolutionPolicy};
 pub use reconcile::{
     CellReport, CellStatus, VersionReconciliation, reconcile_version, reconcile_version_with,
 };
-pub use resolver::{ResolutionWarning, ResolvedInstall, VersionSpec};
+pub use resolver::{
+    LanguageSelection, ResolutionWarning, ResolvedConfig, ResolvedInstall, ResolvedLanguage,
+    VersionSpec,
+};
 
 /// Kill in-flight version probes when this process gets SIGINT or SIGTERM,
 /// then let the signal's default action terminate it (#1370).

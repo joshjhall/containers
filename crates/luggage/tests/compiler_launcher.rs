@@ -61,6 +61,8 @@ fn resolved(prefix: &str) -> ResolvedInstall {
         version: "1.0".into(),
         method_name: "source".into(),
         method_kind: Some(InstallMethodKind::SourceBuild),
+        package_manager_language: None,
+        language: None,
         verification_tier: 4,
         verification: Verification {
             tier: 4,
