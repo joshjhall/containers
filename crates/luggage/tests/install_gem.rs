@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use containers_common::tooldb::Invoke;
 use luggage::installer::download::MockHttpClient;
-use luggage::installer::methods::{CommandOutcome, RecordingRunner};
+use luggage::installer::methods::{CommandOutcome, ProcessRunner, RecordingRunner};
 use luggage::installer::verify::sha::digest_hex;
 use luggage::{
     Catalog, CatalogSource, ErrorClass, InstallReport, Installer, InstallerOptions, LuggageError,
@@ -197,6 +197,22 @@ fn a_failed_gem_install_reports_its_stderr() {
     assert_eq!(report.error_class, Some(ErrorClass::InstallMethod));
 }
 
+/// The file has no exec bit, so starting it fails whatever the host has.
+#[test]
+fn a_gem_that_cannot_start_asks_whether_ruby_is_installed() {
+    let host = Host::new();
+    fs::write(host.bin("gem"), "").unwrap();
+    let http = MockHttpClient::new();
+    http.insert(GEM_URL, GEM.to_vec());
+    let err = Installer::with_runners(host.options, Arc::new(http), Arc::new(ProcessRunner))
+        .unwrap()
+        .run_with_report(&rubocop())
+        .1
+        .unwrap_err();
+    assert!(matches!(err, LuggageError::InstallStageFailed { stage: "gem", .. }), "{err:?}");
+    assert!(err.to_string().contains("is ruby installed?"), "{err}");
+}
+
 /// A ruby built into `bin_root` wins over whatever `gem` is on `PATH`.
 #[test]
 fn prefers_the_gem_in_bin_root() {
@@ -206,10 +222,13 @@ fn prefers_the_gem_in_bin_root() {
     assert_eq!(host.runner.streaming_calls()[0].program, host.bin("gem"));
 }
 
-/// `gem` runs as root, so the chown has to come after it.
+/// Validate needs the same `GEM_HOME` as the install, or the installed command
+/// cannot find its gem. `gem` runs as root, so the chown has to come after it.
 #[test]
 fn cache_dirs_are_exported_and_chowned_after_the_install() {
     let mut host = Host::new();
+    let shim = "#!/bin/sh\ncase \"$GEM_HOME\" in */cache/gems) echo 1.93.0 ;; *) exit 1 ;; esac\n";
+    fs::write(host.bin("rubocop"), shim).unwrap();
     host.options.user_override = Some("nobody".into());
     let mut resolved = rubocop();
     resolved.cache_dirs = Some(BTreeMap::from([("GEM_HOME".into(), "gems".into())]));

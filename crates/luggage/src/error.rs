@@ -955,6 +955,20 @@ mod tests {
             LuggageError::Catalog("x".into()),
             LuggageError::UnknownDependency { manager: "Apt".into(), ids: "frobnicator".into() },
             LuggageError::TemplateMissingKey("x".into()),
+            LuggageError::NoCompatibleVersion {
+                tool: "rubocop".into(),
+                spec: "latest".into(),
+                language: "ruby".into(),
+                version: "2.0.0".into(),
+            },
+            LuggageError::NotLanguageDependent { tool: "rubocop".into(), language: "go".into() },
+            LuggageError::Compatibility(Box::new(CompatibilityError::Unordered {
+                tool: "rubocop".into(),
+            })),
+            LuggageError::ConfigValue {
+                tool: "rubocop".into(),
+                source: RenderError::BadFormat { format: "{".into() },
+            },
         ];
         for err in &cases {
             assert_eq!(ErrorClass::from(err), ErrorClass::Unknown, "{err}");
