@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for what macOS gates in .github/workflows/ci.yml (#2075).
+# Unit tests for what macOS gates in .github/workflows/ci.yml (#2075), and
+# that one job publishes the release, last and with everything attached (#2076).
 #
 #   - On a branch push or dispatch, the image builds never wait for macOS, but
 #     the `Rust Tests` check still fails without it.
@@ -10,6 +11,7 @@
 # from the shipped files: the detector script runs for real, its answer decides
 # where macOS runs, the shipped rollup step runs on the results, and the
 # shipped `needs` and `if:` of build and both release jobs are evaluated.
+# The publishing itself is tested in publish-github-release.sh.
 #
 # Run via: ./tests/run_unit_tests.sh
 
@@ -54,18 +56,16 @@ _ancestors_succeeded() {
     done <<<"$needs"
 }
 
-# _eval_if EXPR EVENT REF PUBLISH: evaluate an `if:` made of terms joined by &&.
+# _eval_if EXPR EVENT REF: evaluate an `if:` made of terms joined by &&.
 # 0 = true, 1 = false, 2 = a term this model doesn't know. Unknown is never
 # guessed: a rewritten condition has to be modelled here before it can pass.
 _eval_if() {
-    local expr event="$2" ref="$3" publish="$4" term verdict=0 alt hit
+    local expr event="$2" ref="$3" term verdict=0 alt hit
     expr="$(/usr/bin/tr '\n' ' ' <<<"$1")"
     while IFS= read -r term; do
         term="$(/usr/bin/sed -E 's/^ +//; s/ +$//' <<<"$term")"
         if [[ "$term" == '!cancelled()' ]]; then
             continue # the simulated run itself is never cancelled
-        elif [[ "$term" == "inputs.publish" ]]; then
-            [ "$publish" = "true" ] || verdict=1
         elif [[ "$term" =~ ^startsWith\(github\.ref,\ \'([^\']+)\'\)$ ]]; then
             [[ "$ref" == "${BASH_REMATCH[1]}"* ]] || verdict=1
         elif [[ "$term" =~ ^needs\.([a-z-]+)\.result\ ==\ \'([a-z]+)\'$ ]]; then
@@ -92,7 +92,7 @@ _runs() {
     if ! [[ "$cond" =~ (cancelled|always|failure|success)\(\) ]]; then
         _ancestors_succeeded "$1" || return $?
     fi
-    _eval_if "$cond" "$2" "$3" ""
+    _eval_if "$cond" "$2" "$3"
 }
 
 # _simulate EVENT REF MACOS_OUTCOME OTHER_OUTCOME BUILD_OUTCOME BINARIES_OUTCOME
@@ -211,16 +211,16 @@ test_model_discriminates() {
     local rc
     RESULT=(["a"]=success ["b"]=skipped)
     rc=0
-    _eval_if "needs.a.result == 'success'" push refs/heads/x "" || rc=$?
+    _eval_if "needs.a.result == 'success'" push refs/heads/x || rc=$?
     assert_equals 0 "$rc" "a met condition is true"
     rc=0
-    _eval_if "needs.a.result == 'success' && needs.b.result == 'success'" push refs/heads/x "" || rc=$?
+    _eval_if "needs.a.result == 'success' && needs.b.result == 'success'" push refs/heads/x || rc=$?
     assert_equals 1 "$rc" "one unmet term makes the condition false"
     rc=0
-    _eval_if "needs.zzz.result == 'success'" push refs/heads/x "" || rc=$?
+    _eval_if "needs.zzz.result == 'success'" push refs/heads/x || rc=$?
     assert_equals 1 "$rc" "a job outside the simulation never counts as passed"
     rc=0
-    _eval_if "contains(github.ref, 'v')" push refs/tags/v1 "" 2>/dev/null || rc=$?
+    _eval_if "contains(github.ref, 'v')" push refs/tags/v1 2>/dev/null || rc=$?
     assert_equals 2 "$rc" "an unknown term is an error, not a guess"
 
     # The implicit success() looks at the whole chain, not only direct needs.
@@ -296,8 +296,6 @@ test_release_jobs_shape() {
     assert_equals "build,rust-test-result" "$out" "the binaries need the images and the Rust verdict"
     out=$(run_yq '.jobs["release-binaries"].uses' "$CI_WORKFLOW") || out="FAILED"
     assert_equals "./.github/workflows/release-binaries.yml" "$out" "ci.yml calls the binaries workflow"
-    out=$(run_yq '.jobs["release-binaries"].with.publish' "$CI_WORKFLOW") || out="FAILED"
-    assert_equals "true" "$out" "ci.yml asks it to publish"
     # Checked on their own: in a simulated run a failed Rust verdict stops build
     # first, which would hide the loss of a direct dependency on it.
     local cond row build verdict binaries want rc violations=0
@@ -307,7 +305,7 @@ test_release_jobs_shape() {
         IFS='|' read -r build verdict want <<<"$row"
         RESULT=(["build"]="$build" ["rust-test-result"]="$verdict")
         rc=0
-        _eval_if "$cond" push refs/tags/v1.2.3 "" || rc=$?
+        _eval_if "$cond" push refs/tags/v1.2.3 || rc=$?
         if [ "$rc" != "$want" ]; then
             /usr/bin/echo "  binaries: build=$build rust-tests=$verdict: expected $want, got $rc"
             violations=$((violations + 1))
@@ -323,74 +321,93 @@ test_release_jobs_shape() {
         IFS='|' read -r build verdict binaries want <<<"$row"
         RESULT=(["build"]="$build" ["rust-test-result"]="$verdict" ["release-binaries"]="$binaries")
         rc=0
-        _eval_if "$cond" push refs/tags/v1.2.3 "" || rc=$?
+        _eval_if "$cond" push refs/tags/v1.2.3 || rc=$?
         if [ "$rc" != "$want" ]; then
             /usr/bin/echo "  build=$build rust-tests=$verdict binaries=$binaries: expected $want, got $rc"
             violations=$((violations + 1))
         fi
     done
     assert_equals 0 "$violations" "release requires the images and the Rust verdict itself, and signs without the binaries"
-    # The job runs without the binaries, so its publish step has to check them.
-    out=$(run_yq '.jobs.release.steps[] | select(.uses == "softprops/action-gh-release*") | .if' "$CI_WORKFLOW") || out="FAILED"
-    assert_equals "steps.release_state.outputs.skip != 'true' && needs.release-binaries.result == 'success'" "$out" \
-        "a release is never published without its binaries"
-    # A called workflow can't raise its token above the caller's.
-    out=$(run_yq '.jobs["release-binaries"].permissions.contents' "$CI_WORKFLOW") || out="FAILED"
-    assert_equals "write" "$out" "the caller grants the permission the upload needs"
 }
 
-test_binaries_workflow_publishes_only_when_called() {
+# The release can't be changed once published, so everything has to be made
+# before the publish step, handed to it, and nothing may follow it.
+test_release_publishes_last_with_everything() {
     require_yq || return 0
-    local out cond rc
-    out=$(run_yq '(.on // .["on"]) | keys | sort_by(.) | join(",")' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "workflow_call,workflow_dispatch" "$out" "it has no tag trigger of its own"
-    out=$(run_yq '(.on // .["on"]).workflow_call.inputs.publish | .type + "," + (.default | tostring)' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "boolean,false" "$out" "publishing is opt-in"
-    out=$(run_yq '(.on // .["on"]).workflow_dispatch.inputs.publish // "none"' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "none" "$out" "a manual run can't ask to publish"
-
-    out=$(run_yq '[.jobs.release.needs] | flatten | join(",")' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "build" "$out" "the upload waits for the binary builds"
-    cond=$(run_yq '.jobs.release.if' "$BINARIES_WORKFLOW") || cond="FAILED"
-    # Without a status function GitHub adds success(), which is false here: on a
-    # tag the caller has a skipped ancestor (rust-test-macos).
-    assert_contains "$cond" '!cancelled()' "the upload isn't skipped by ci.yml's skipped jobs"
-    out=$(run_yq '.jobs.build.if' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals '${{ !cancelled() }}' "$out" "nor are the binary builds"
+    local out script glob
+    out=$(run_yq '.jobs.release.steps | .[-1].name' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals "Publish GitHub Release" "$out" "publishing is the job's last step"
+    # Only the binaries steps are conditional: signing must not depend on them.
+    out=$(run_yq '[.jobs.release.steps[] | select(.if) | .name + "=" + .if] | join("|")' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals "Download the stibbons binaries=needs.release-binaries.result == 'success'|Publish GitHub Release=needs.release-binaries.result == 'success'" \
+        "$out" "without the binaries the images are signed but nothing is published"
+    out=$(run_yq '[(.jobs.release, .jobs.release.steps[]) | select(has("continue-on-error"))] | length' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals 0 "$out" "no failure in the job is swallowed"
+    script=$(run_yq '.jobs.release.steps | .[-1].run' "$CI_WORKFLOW") || script="FAILED"
+    assert_contains "$script" './bin/publish-github-release.sh "$VERSION" release-notes.md' "it publishes the tag with the generated notes"
+    assert_not_contains "$script" "--rehearse" "a real release isn't a rehearsal"
+    for glob in 'dist/*.tar.gz' 'dist/*.zip' 'dist/*.sha256' 'sbom-*.json' image-digests.txt 'provenance-*.json'; do
+        assert_contains "$script" " $glob" "it attaches $glob"
+    done
     # A called run shares ci.yml's artifacts, so an unfiltered download would
     # also fetch test results and Docker build records.
-    out=$(run_yq '.jobs.release.steps[] | select(.uses == "actions/download-artifact*") | .with.pattern' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "stibbons-*" "$out" "it downloads only the binaries"
+    out=$(run_yq '.jobs.release.steps[] | select(.uses == "actions/download-artifact*") | .with.pattern + "," + .with.path + "," + (.with["merge-multiple"] | tostring)' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals "stibbons-*,dist,true" "$out" "it downloads only the binaries, to where they are attached from"
     out=$(run_yq '.jobs.build.steps[] | select(.uses == "actions/upload-artifact*") | .with.name' "$BINARIES_WORKFLOW") || out="FAILED"
     assert_equals 'stibbons-${{ matrix.target }}' "$out" "the build uploads under a name that download matches"
-    out=$(run_yq '.jobs.release.steps[] | select(.uses == "softprops/action-gh-release*") | .with.fail_on_unmatched_files' "$BINARIES_WORKFLOW") || out="FAILED"
-    assert_equals "true" "$out" "missing binaries fail the upload instead of publishing without them"
-    # build result | ref | publish | expected | why
-    local row build ref publish want why violations=0
-    for row in \
-        "success|refs/tags/v1.2.3|true|0|a called tag run publishes" \
-        "success|refs/tags/v1.2.3||1|a manual run on a tag does not publish" \
-        "success|refs/tags/v1.2.3|false|1|a caller that doesn't ask does not publish" \
-        "success|refs/heads/main|true|1|a branch never publishes" \
-        "failure|refs/tags/v1.2.3|true|1|a failed binary build does not publish" \
-        "cancelled|refs/tags/v1.2.3|true|1|a cancelled binary build does not publish"; do
-        IFS='|' read -r build ref publish want why <<<"$row"
-        RESULT=(["build"]="$build")
-        rc=0
-        _eval_if "$cond" push "$ref" "$publish" || rc=$?
-        if [ "$rc" != "$want" ]; then
-            /usr/bin/echo "  build=$build $ref publish=${publish:-<unset>}: expected $want, got $rc — $why"
-            violations=$((violations + 1))
-        fi
+}
+
+# The notes used to name images that don't exist (minimal-v1.2.3).
+test_release_notes_name_real_images() {
+    require_yq || return 0
+    local script suffix variant
+    suffix=$(run_yq '.jobs.build.steps[] | select(.id == "meta") | .with.tags' "$CI_WORKFLOW") || suffix="FAILED"
+    assert_contains "$suffix" 'type=ref,event=tag,suffix=-${{ matrix.variant.name }}' "images are tagged <version>-<variant>"
+    script=$(run_yq '.jobs.release.steps[] | select(.id == "notes") | .run' "$CI_WORKFLOW") || script="FAILED"
+    for variant in minimal python-dev node-dev polyglot; do
+        assert_contains "$script" ":\${VERSION}-$variant" "the notes name the $variant image by its real tag"
+        assert_not_contains "$script" ":$variant-\${VERSION}" "and not the other way round"
     done
-    assert_equals 0 "$violations" "the upload job runs only for a called tag run with good binaries"
+}
+
+test_binaries_workflow_never_publishes() {
+    require_yq || return 0
+    local out cond
+    out=$(run_yq '(.on // .["on"]) | keys | sort_by(.) | join(",")' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "workflow_call,workflow_dispatch" "$out" "it has no tag trigger of its own"
+    # Without a status function GitHub adds success(), which is false here: on a
+    # tag the caller has a skipped ancestor (rust-test-macos).
+    out=$(run_yq '.jobs.build.if' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals '${{ !cancelled() }}' "$out" "the binary builds aren't skipped by ci.yml's skipped jobs"
+    out=$(run_yq '.permissions.contents' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "read" "$out" "the binary builds can't write to the repo"
+
+    out=$(run_yq '.jobs | keys | join(",")' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "build,rehearse" "$out" "besides the builds there is only the rehearsal"
+    cond=$(run_yq '.jobs.rehearse.if' "$BINARIES_WORKFLOW") || cond="FAILED"
+    assert_equals "inputs.rehearse" "$cond" "the rehearsal runs only on request"
+    out=$(run_yq '(.on // .["on"]).workflow_call.inputs.rehearse // "none"' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "none" "$out" "which ci.yml can't make"
+    out=$(run_yq '(.on // .["on"]).workflow_dispatch.inputs.rehearse.default' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_equals "false" "$out" "and a manual run has to"
+    out=$(run_yq '.jobs.rehearse.steps[] | select(.run == "*publish-github-release*") | .run' "$BINARIES_WORKFLOW") || out="FAILED"
+    assert_contains "$out" './bin/publish-github-release.sh --rehearse "$TAG"' "it only ever rehearses"
+    assert_equals 1 "$(/usr/bin/grep -c 'publish-github-release.sh' <<<"$out")" "in a single call"
+    # Same arguments as the real thing, or the rehearsal proves little.
+    local real
+    real=$(run_yq '.jobs.release.steps | .[-1].run' "$CI_WORKFLOW") || real="FAILED"
+    assert_equals "$(/usr/bin/tail -n +2 <<<"$real")" "$(/usr/bin/tail -n +2 <<<"$out")" "it attaches the same files as a release"
+    # GitHub rejects a call whose nested jobs ask for more than the caller has.
+    out=$(run_yq '.jobs["release-binaries"].permissions.contents' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals "$(run_yq '.jobs.rehearse.permissions.contents' "$BINARIES_WORKFLOW")" "$out" \
+        "ci.yml grants what the nested rehearsal job declares"
 }
 
 # _release_creators DIR: every job that creates a release in one of the usual
 # ways, as file:job.
 _release_creators() {
     local file jobs job
-    local pattern='action-gh-release|create-release|release-action|goreleaser|gh release create|createRelease|gh api .*(POST|--method|-f ).*releases|releases.*(POST|--method|-f )'
+    local pattern='publish-github-release|action-gh-release|create-release|release-action|goreleaser|gh release create|createRelease|gh api .*(POST|--method|-f ).*releases|releases.*(POST|--method|-f )'
     for file in "$1"/*.yml "$1"/*.yaml; do
         [ -f "$file" ] || continue
         jobs="$(run_yq ".jobs | to_entries | .[] | select([.value.steps[] | (.uses // \"\") + \" \" + (.run // \"\")] | join(\" \") | test(\"$pattern\")) | .key" "$file")" || return 1
@@ -406,21 +423,24 @@ test_no_other_release_creator() {
     require_yq || return 0
     local out
     out="$(_release_creators "$WORKFLOW_DIR" | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
-    assert_equals "ci.yml:release,release-binaries.yml:release" "$out" "only the two gated jobs can create a release"
+    assert_equals "ci.yml:release,release-binaries.yml:rehearse" "$out" "only the gated job and the rehearsal can create a release"
+    # Nor may a script do it from a workstation, before CI has tested the tag.
+    out="$(cd "$PROJECT_ROOT" && /usr/bin/grep -rlE 'gh release create|-X POST "\$API"' bin justfile | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
+    assert_equals "bin/publish-github-release.sh" "$out" "only the publish script creates a release"
 
     # The scan has to recognise each form, and leave a read-only lookup alone.
     local dir="$TEST_TEMP_DIR/creators" n=0 step
     /usr/bin/mkdir -p "$dir"
     for step in 'uses: softprops/action-gh-release@v2' 'uses: actions/create-release@v1' \
         'uses: ncipollo/release-action@v1' 'uses: goreleaser/goreleaser-action@v6' \
-        'run: gh release create v1' 'run: gh api -X POST repos/o/r/releases' \
+        'run: gh release create v1' 'run: ./bin/publish-github-release.sh v1 notes a' 'run: gh api -X POST repos/o/r/releases' \
         'run: gh api repos/o/r/releases -f tag_name=v1' 'run: github.rest.repos.createRelease()'; do
         n=$((n + 1))
         /usr/bin/printf 'jobs:\n  bad:\n    steps:\n      - %s\n' "$step" >"$dir/$n.yaml"
     done
     /usr/bin/printf 'jobs:\n  ok:\n    steps:\n      - run: gh api repos/o/r/releases/tags/v1 --jq .immutable\n' >"$dir/ok.yml"
     out="$(_release_creators "$dir" | /usr/bin/sort | /usr/bin/paste -sd, -)" || out="FAILED"
-    assert_equals "1.yaml:bad,2.yaml:bad,3.yaml:bad,4.yaml:bad,5.yaml:bad,6.yaml:bad,7.yaml:bad,8.yaml:bad" "$out" \
+    assert_equals "1.yaml:bad,2.yaml:bad,3.yaml:bad,4.yaml:bad,5.yaml:bad,6.yaml:bad,7.yaml:bad,8.yaml:bad,9.yaml:bad" "$out" \
         "the scan recognises each way to create a release"
 }
 
@@ -430,7 +450,9 @@ run_test test_model_discriminates "the scheduling model rejects unmet and unknow
 run_test test_image_jobs_never_reach_macos_job "image jobs never wait for the macOS job"
 run_test test_macos_job_shape "rust-test-macos runs the same tests on the same image"
 run_test test_release_jobs_shape "both release jobs hang off the Rust verdict"
-run_test test_binaries_workflow_publishes_only_when_called "release-binaries.yml publishes only for ci.yml"
+run_test test_release_publishes_last_with_everything "ci.yml publishes last, with every file"
+run_test test_release_notes_name_real_images "the release notes name images that exist"
+run_test test_binaries_workflow_never_publishes "release-binaries.yml builds and rehearses, never publishes"
 run_test test_no_other_release_creator "no other workflow creates a release"
 
 generate_report

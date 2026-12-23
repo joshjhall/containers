@@ -1360,9 +1360,9 @@ jobs:
   # =====================================
   # Release Stage
   # =====================================
-  # The first upload creates the GitHub Release, which can't be changed once
-  # published. So it waits for the images and the Rust tests, macOS included
-  # (#2075).
+  # A published GitHub Release can't be changed. So `release` is the only job
+  # that creates one, as its last step and with everything attached (#2076),
+  # after the images and the Rust tests, macOS included, have passed (#2075).
   #
   # Both jobs here spell out the results they need. rust-test-macos is skipped
   # on tags, and the implicit success() is false when ANY ancestor was skipped.
@@ -1373,19 +1373,19 @@ jobs:
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
       needs.rust-test-result.result == 'success'
+    # The build jobs only read. GitHub rejects the call unless the caller also
+    # grants what the workflow's rehearsal job asks for, though it never runs here.
     permissions:
       contents: write
     uses: ./.github/workflows/release-binaries.yml
-    with:
-      publish: true
 
   release:
     name: Create Release
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     # Waits for release-binaries but runs even if it failed: the images are
-    # already public, so they still get signed. Only the publish step at the end
-    # needs the binaries.
+    # already public, so they still get signed. Only the publishing steps at the
+    # end need the binaries.
     needs: [build, rust-test-result, release-binaries]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
@@ -1546,15 +1546,15 @@ jobs:
           ## Container Build System Release ${VERSION}
 
           ### Available Images
-          - \`ghcr.io/${{ github.repository }}:minimal-${VERSION}\` - Minimal base container
-          - \`ghcr.io/${{ github.repository }}:python-dev-${VERSION}\` - Python development environment
-          - \`ghcr.io/${{ github.repository }}:node-dev-${VERSION}\` - Node.js development environment
-          - \`ghcr.io/${{ github.repository }}:polyglot-${VERSION}\` - Multi-language environment
+          - \`ghcr.io/${{ github.repository }}:${VERSION}-minimal\` - Minimal base container
+          - \`ghcr.io/${{ github.repository }}:${VERSION}-python-dev\` - Python development environment
+          - \`ghcr.io/${{ github.repository }}:${VERSION}-node-dev\` - Node.js development environment
+          - \`ghcr.io/${{ github.repository }}:${VERSION}-polyglot\` - Multi-language environment
 
           ### Usage
           \`\`\`bash
-          docker pull ghcr.io/${{ github.repository }}:python-dev-${VERSION}
-          docker run -it --rm ghcr.io/${{ github.repository }}:python-dev-${VERSION}
+          docker pull ghcr.io/${{ github.repository }}:${VERSION}-python-dev
+          docker run -it --rm ghcr.io/${{ github.repository }}:${VERSION}-python-dev
           \`\`\`
 
           ### Security: Image Signatures & Digests
@@ -1565,7 +1565,7 @@ jobs:
           cosign verify \\
             --certificate-identity-regexp='^https://github.com/${{ github.repository }}' \\
             --certificate-oidc-issuer=https://token.actions.githubusercontent.com \\
-            ghcr.io/${{ github.repository }}:python-dev-${VERSION}
+            ghcr.io/${{ github.repository }}:${VERSION}-python-dev
           \`\`\`
 
           **Image digests:** See \`image-digests.txt\` in release assets for SHA256 digests of all images.
@@ -1582,7 +1582,7 @@ jobs:
           SLSA provenance attestations are attached as \`provenance-<variant>.json\`.
 
           ### What's Changed
-          See [CHANGELOG.md](CHANGELOG.md) for detailed changes.
+          See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${VERSION}/CHANGELOG.md) for detailed changes.
 
           ### Using as Git Submodule
           \`\`\`bash
@@ -1591,41 +1591,24 @@ jobs:
           \`\`\`
           EOF
 
-      # Skip release-asset upload when the release is already immutable.
-      # Why: GitHub returns 422 ("Cannot delete asset from an immutable
-      # release") if action-gh-release tries to overwrite assets, and any
-      # rerun of this job on an immutable release would otherwise fail.
-      # Cosign signing/attestation above is idempotent against ghcr, so the
-      # rerun's other side effects are still correct.
-      - name: Check release immutability
-        id: release_state
+      # Without the binaries nothing is published, and the tag can be re-run.
+      - name: Download the stibbons binaries
+        if: needs.release-binaries.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          # The run has other artifacts too; take only the binaries.
+          pattern: stibbons-*
+          merge-multiple: true
+
+      # Must stay the last step: whatever isn't attached here never can be.
+      - name: Publish GitHub Release
+        if: needs.release-binaries.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.VERSION }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          IMMUTABLE=$(gh api "repos/${GH_REPO}/releases/tags/${VERSION}" \
-            --jq '.immutable // false' 2>/dev/null || echo "false")
-          if [ "${IMMUTABLE}" = "true" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Release ${VERSION} is immutable — skipping asset upload."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # A published release is immutable, so binaries that failed could never be
-      # added. Left unpublished, the tag can be re-run.
-      - name: Create GitHub Release
-        if: >-
-          steps.release_state.outputs.skip != 'true' &&
-          needs.release-binaries.result == 'success'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          body_path: release-notes.md
-          draft: false
-          prerelease: false
-          token: ${{ secrets.GITHUB_TOKEN }}
-          files: |
-            sbom-*.json
-            image-digests.txt
-            provenance-*.json
+          ./bin/publish-github-release.sh "$VERSION" release-notes.md \
+            dist/*.tar.gz dist/*.zip dist/*.sha256 \
+            sbom-*.json image-digests.txt provenance-*.json

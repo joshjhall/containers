@@ -2,7 +2,7 @@
 # Git automation functions for release.sh
 #
 # Description:
-#   Handles git commit, tag, push, and GitHub release creation
+#   Handles git commit, tag and push
 #   during the automated release process.
 #
 # Expected variables from parent script:
@@ -79,36 +79,11 @@ perform_git_automation() {
         fi
     fi
 
-    # Auto-create GitHub release if requested
+    # Never create the release here: published releases can't be changed, so one
+    # made before CI finishes would stay empty and skip its tests (#2076).
     if [ "$AUTO_GITHUB_RELEASE" = "true" ]; then
         echo ""
-        echo -e "${BLUE}Creating GitHub release...${NC}"
-
-        # Check if gh is installed
-        if ! command -v gh >/dev/null 2>&1; then
-            echo -e "${YELLOW}Warning: gh CLI not found, skipping GitHub release${NC}"
-            echo "Install gh CLI: https://cli.github.com/"
-        else
-            # Switch to config auth if GITHUB_TOKEN is set
-            if [ -n "${GITHUB_TOKEN:-}" ]; then
-                unset GITHUB_TOKEN
-                gh auth switch 2>/dev/null || true
-            fi
-
-            # Generate release notes from CHANGELOG
-            local release_notes
-            release_notes=$(./bin/generate-release-notes.sh "$new_version" 2>/dev/null || echo "See [CHANGELOG.md](https://github.com/joshjhall/containers/blob/v$new_version/CHANGELOG.md) for details.")
-
-            # Create release
-            if gh release create "v$new_version" \
-                --title "Release v$new_version" \
-                --notes "$release_notes"; then
-                echo -e "${GREEN}✓${NC} GitHub release created: https://github.com/joshjhall/containers/releases/tag/v$new_version"
-            else
-                echo -e "${YELLOW}Warning: Failed to create GitHub release${NC}"
-                echo "You can create it manually at: https://github.com/joshjhall/containers/releases/new?tag=v$new_version"
-            fi
-        fi
+        echo "CI publishes the GitHub release once the v$new_version tag's tests and builds pass."
     fi
 
     # Show next steps if not fully automated
@@ -137,5 +112,6 @@ perform_git_automation() {
         echo "The tag push will trigger GitHub Actions to:"
         echo "  - Build all container variants"
         echo "  - Push images to ghcr.io/joshjhall/containers"
+        echo "  - Publish the GitHub release"
     fi
 }
