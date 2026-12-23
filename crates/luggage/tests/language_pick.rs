@@ -240,8 +240,11 @@ fn a_partial_language_version_needs_a_minor() {
     assert_eq!(resolved.version, "1.93.0");
     assert_eq!(resolved.language.unwrap().version, "2.7.0");
 
-    let err = pick(&VersionSpec::Latest, "ruby", "3").unwrap_err();
-    assert!(matches!(err, LuggageError::Catalog(_)), "{err:?}");
+    // The dot in a suffix is not a minor.
+    for major in ["3", "4-rc.1", "4+build.1"] {
+        let err = pick(&VersionSpec::Latest, "ruby", major).unwrap_err();
+        assert!(matches!(err, LuggageError::Catalog(_)), "{major}: {err:?}");
+    }
 }
 
 /// Only semver pads: a one-part calver version is already complete.

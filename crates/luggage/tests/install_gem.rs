@@ -296,6 +296,16 @@ fn catalog_args_go_around_the_gem_file() {
     }
 }
 
+/// Validation then fails, since no real `gem` put a command there.
+#[test]
+fn a_missing_bin_root_is_created() {
+    let mut host = Host::new();
+    host.options.bin_root = host.root.path().join("new/bin");
+    let err = host.install(&rubocop()).1.unwrap_err();
+    assert!(matches!(err, LuggageError::ValidationFailed { .. }), "{err:?}");
+    assert!(host.options.bin_root.is_dir());
+}
+
 /// `gem` runs in the scratch dir, where a relative root would mean another
 /// directory.
 #[test]
