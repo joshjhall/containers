@@ -517,6 +517,10 @@ test_check_android_ndk_skips_betas() {
     <channelRef ref="channel-1"/>
     <url>android-ndk-r31-beta1-linux-x86_64.zip</url>
   </remotePackage>
+  <remotePackage path="ndk;32.0.18000000">
+    <channelRef ref="channel-1"/>
+    <url>android-ndk-r32-linux-x86_64.zip</url>
+  </remotePackage>
   <remotePackage path="ndk;30.0.17000000">
     <channelRef ref="channel-0"/>
     <url>android-ndk-r30b-beta2-linux.zip</url>
