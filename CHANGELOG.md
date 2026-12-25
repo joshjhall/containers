@@ -5,6 +5,106 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.0] - 2026-12-25
+
+### Added
+
+- Report why an existing secrets cache is refused (#1970)
+- Re-resolve the Bifrost key per start and ship the dk leaked rule (#2013)
+- Throttle claude-auth-refresh with fresh-skip and failure back-off (#2017)
+- Warn on quote-wrapped MCP header values and document they are literal (#2020)
+- Derive tool versions from a language version (#2042)
+- Install gems and pick by language version (#2068)
+
+### Changed
+
+- Share forge rc-migration tests between setup-gh and setup-glab (#1967)
+- Split fs-health discovery and worktree repair into sourced fragments (#1973)
+- Split MCP and build-bound skill config out of claude-setup (#1979)
+- Share one list parser across the claude scripts and drop xargs trims (#2022)
+- Move trim-lib and list-loop tests into test_claude_trim_lib.sh (#2034)
+- Split list and autodetect tests out of the MCP lib suite (#2036)
+
+### Documentation
+
+- Move the with-op-secrets consumer section to its own page (#1961)
+- Record probe-shell PAT leak and command-prefix fixer lesson (#2037)
+- Record the Write-hook type drop and tracked-only bundle scan (#2038)
+- Record dropped commit signing and FUSE descriptor exhaustion (#2054)
+- Record lessons from the December release run (#2073)
+
+### Fixed
+
+- Require the gitdir back-pointer when pinning a linked worktree (#1939)
+- Print the vetted physical path from the scripts-dir resolver (#1937)
+- Reject a symlinked or non-0600 secrets cache before sourcing (#1940)
+- Make the stub readiness probe signal uninheritable (#1947)
+- Persist relative PROJECT_ROOT as absolute in fs-health snapshot (#1946)
+- Vendor node 21.5.0-21.6.2 alpine-3.22 amd64 simdjson floor (#1950)
+- Pin fs-health git dirs through getcwd, not git's realpath (#1951)
+- Source the secrets cache from the fd that was checked (#1949)
+- Warn on secret-write failures and clean up in-flight temps (#1956)
+- Cap and neutralize the git reason in fs-health refusals (#1958)
+- Warn on leftover token blocks with edited header lines (#1963)
+- Finish fs-health cd -- hardening, cover relative-root bail-out (#1966)
+- Stop rc migration after a copy-back failure; strip glab hint token (#1971)
+- Print every fs-health %q refusal under the C locale (#1989)
+- Escape mount-derived paths in fs-health report lines (#2005)
+- Skip colonless MCP header segments and keep quoted values (#2007)
+- Strip quotes wrapping the whole CLAUDE_MCPS value (#2012)
+- Honour ANTHROPIC_AUTH_TOKEN_FILE in the auth-check and Zed token readers (#2021)
+- Stop a stray | from truncating multi-line deny-lists (#2027)
+- Refuse the tail of an MCP header value split at a comma (#2029)
+- Back off claude-auth-refresh after a failed token write (#2032)
+- Re-mirror the vendored make index from containers-db (#2050)
+- Make intersect agree with semver's matching (#2051)
+- Install pinned golangci-lint v2 with a v2 config (#2052)
+- Target the installed Ruby in the rubocop template (#2047)
+- Fail the build on a pinned-checksum mismatch (#2056)
+- Keep the tightest repeated calver bound (#2055)
+- Recognize the fs-health fragment loader in runtime-lib-scan (#2060)
+- Fail closed on unexpected checksum tier statuses (#2062)
+- Pin golang-dev's Go tools and fail on install errors (#2064)
+- Reject a Tier 4 download when its hash can't be computed (#2071)
+- Verify tools against differently named checksum files (#2070)
+- Run main image builds without the macOS runner (#2077)
+- Publish releases once, with everything attached (#2078)
+- Build the Android feature on Debian 13 and pin a stable NDK (#2083)
+
+### Miscellaneous
+
+- Update all pinned versions, librarian v0.24.0 (#2083)
+
+### Testing
+
+- Assert with-op-secrets + op-secrets-cache lib are wired into the image (#1931)
+- Mark unpinnable symlinks_contained guards as defense in depth (#1945)
+- Extend fs-health pinning coverage to non-config paths and nested shapes (#1954)
+- Close fs-health refusal-report test gaps (#1962)
+- Cover respelled git dirs for fs-health linked worktrees (#1968)
+- Assert real cache writer output passes the reader guard (#1974)
+- Split fs-health refusal-report tests into a sibling file (#1976)
+- Exercise the -O cache guard when the suite runs as root (#1977)
+- Harden leftover-header warning tests (#1975)
+- Split cache hardening tests out of with-op-secrets.sh (#1978)
+- Cover signal cleanup on the remaining background paths (#1982)
+- Split fs-health pinning suite and tighten swap guards (#1984)
+- Map op-secrets-cache lib to the launcher suites too (#1985)
+- Split bashrc signal tests and cover the background git-identity path (#1988)
+- Map op-cli-bashrc-fixtures.sh to the bashrc op-cli suites at push time (#1991)
+- Split git-dir spelling tests out of fs-health pinning suite (#1993)
+- Pin C-locale sort in run-changed-tests.sh mapping pins (#1994)
+- Drive configure_mcp_list and _install_default_mcp behaviourally (#1995)
+- Drop run_test_with_setup double-setup wrapper repo-wide (#2001)
+- Count trust-gate stub descriptors without a pipeline (#2003)
+- Pin negative fixtures for the run_test wrapper shape scan (#2004)
+- Pin the loopback host-boundary anchor in the MCP http:// guard (#2006)
+- Drive forge MCP auto-detection over scratch git repos (#2016)
+- Make the MCP auto-auth token file overridable and pin the no-token path (#2018)
+- Pin the inner trim in _unquote_list with a padded JSON array (#2033)
+- Split token-consumer tests out of the auth-refresh suite (#2035)
+- Give the claude-plugins-repair suite its own lock (#2074)
+
 ## [4.23.4] - 2026-12-20
 
 ### Changed
@@ -31,6 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Miscellaneous
 
 - Update compatibility matrix for v4.23.3 (#1885)
+- Automated version updates to v4.23.4
 
 ### Testing
 
@@ -1522,12 +1623,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add Cargo workspace with stibbons and containers-common crates
-- Port feature registry and dependency resolution from Go to Rust
-- Port .igor.yml config parsing from Go to Rust
-- Port template rendering and golden file tests from Go to Rust
-- Port TUI wizard from charmbracelet/huh to Rust with inquire
-- Wire up stibbons init file generation and remove Go codebase
 - Update octarine to v0.3.0-beta.1 and require Windows CI
 - Add lefthook + gitleaks, migrate git hooks from pre-commit (#366)
 - Add cspell spell checker
@@ -1535,8 +1630,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### CI/CD
 
-- Add Rust CI job, pre-commit hooks, and editor integration
-- Add v5 branch to CI triggers
 - Remove Go test job and fix Rust CI for octarine dependency
 - Fix octarine fetch in test job and allow Windows failure
 - Install mado and dprint so lefthook lint step passes in CI
@@ -1546,21 +1639,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Migrate markdown hooks to mado + dprint (#377)
 - Replace pre-commit-hooks uvx shims with native equivalents (#382)
 
-### Documentation
-
-- Rewrite README and CLAUDE.md for v5 architecture
-- Add claude memory files for v5 architecture decisions
-
 ### Fixed
 
-- Use HTTPS URL for octarine git dependency
 - Widen curl retry window for tool downloads
 - Gunzip install path produced gzipped binaries; add nmap (#378)
 
 ### Miscellaneous
 
-- Add Rust tooling config and update ignore files
-- Fix cspell dictionary ordering and add ratatui
 - Skip Go tests when cmd/igor/ no longer exists
 - Update Trivy image ref and add memory entries
 - Refresh Cargo lockfile and bump inquire 0.7 → 0.9
@@ -1673,9 +1758,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.15.11] - 2026-03-25
 
+### Added
+
+- Add Cargo workspace with stibbons and containers-common crates
+- Port feature registry and dependency resolution from Go to Rust
+- Port .igor.yml config parsing from Go to Rust
+- Port template rendering and golden file tests from Go to Rust
+- Port TUI wizard from charmbracelet/huh to Rust with inquire
+- Wire up stibbons init file generation and remove Go codebase
+
+### CI/CD
+
+- Add Rust CI job, pre-commit hooks, and editor integration
+- Add v5 branch to CI triggers
+
+### Documentation
+
+- Rewrite README and CLAUDE.md for v5 architecture
+- Add claude memory files for v5 architecture decisions
+
 ### Fixed
 
 - Add MEMORY_FILE_PATH env var and fix comment indentation
+- Use HTTPS URL for octarine git dependency
 - Skip issues with status/on-hold label
 - Measure production code only for file-length thresholds
 - Exclude git submodules from codebase-audit scans
@@ -1683,6 +1788,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Improved
 
 - Parallelize op read calls and background claude-setup
+
+### Miscellaneous
+
+- Add Rust tooling config and update ignore files
+- Fix cspell dictionary ordering and add ratatui
 
 ## [4.15.10] - 2026-03-23
 
@@ -2399,10 +2509,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.12.8] - 2025-12-28
 
-### Fixed
-
-- Ignore devcontainer.json and remove invalid linter key
-
 ### Miscellaneous
 
 - Sync extension recommendations across configs
@@ -2414,6 +2520,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Filter out Go pre-release versions
+- Ignore devcontainer.json and remove invalid linter key
 
 ### Miscellaneous
 
@@ -3132,6 +3239,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix prettier and markdownlint formatting in README
 - Format TLS documentation files
 
+[4.24.0]: https://github.com/joshjhall/containers/compare/v4.23.4...v4.24.0
 [4.23.4]: https://github.com/joshjhall/containers/compare/v4.23.3...v4.23.4
 [4.23.3]: https://github.com/joshjhall/containers/compare/v4.23.2...v4.23.3
 [4.23.2]: https://github.com/joshjhall/containers/compare/v4.23.1...v4.23.2
