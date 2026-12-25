@@ -67,7 +67,7 @@ ANDROID_CMDLINE_TOOLS_VERSION="${ANDROID_CMDLINE_TOOLS_VERSION:-15859902}"
 ANDROID_API_LEVELS="${ANDROID_API_LEVELS:-34,35}"
 
 # NDK version
-ANDROID_NDK_VERSION="${ANDROID_NDK_VERSION:-31.0.16996043}"
+ANDROID_NDK_VERSION="${ANDROID_NDK_VERSION:-30.0.16248370}"
 
 # Parse API levels into array
 IFS=',' read -ra API_LEVELS_ARRAY <<<"$ANDROID_API_LEVELS"
@@ -112,9 +112,12 @@ apt_install \
     wget \
     unzip \
     ca-certificates \
-    libncurses5 \
     libbz2-1.0 \
+    libncurses6 \
     libncursesw6
+
+# Only older SDK/NDK tools link against libncurses5, and Debian 13 dropped it
+apt_install_conditional 12 12 libncurses5
 
 # 32-bit libraries only needed on amd64 for some Android tools
 if [ "$ARCH" = "amd64" ]; then

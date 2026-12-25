@@ -147,7 +147,7 @@ check_jdtls() {
     # downloads from this same snapshots/ directory, so this keeps the
     # discovered "latest" in lockstep with what is actually installable.
     local latest
-    latest=$(fetch_url "https://download.eclipse.org/jdtls/snapshots/" 10 | command grep -oE 'jdt-language-server-[0-9]+\.[0-9]+\.[0-9]+-' | command grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | command sort -V | command tail -1 2>/dev/null)
+    latest=$(fetch_url "https://download.eclipse.org/jdtls/snapshots/" 30 | command grep -oE 'jdt-language-server-[0-9]+\.[0-9]+\.[0-9]+-' | command grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | command sort -V | command tail -1 2>/dev/null)
     if [ -z "$latest" ] || [ "$latest" = "null" ]; then
         set_latest "jdtls" "error"
     else
@@ -158,10 +158,29 @@ check_jdtls() {
 
 check_android_cmdline_tools() {
     progress_msg "  android-cmdline-tools..."
-    # Get the latest cmdline-tools version from the Android Studio download page
-    # The version is embedded in the download filename
+    # Read the SDK repository index, the list sdkmanager itself installs from.
+    # The Android Studio download page no longer names the build number.
+    #
+    # Held at 22.x: from 23.0, sdkmanager hands off to an x86_64-only `android`
+    # binary, so android.sh could no longer install anything on arm64. Raise the
+    # cap only together with a change to how android.sh installs packages.
+    local max_major=22
     local latest
-    latest=$(fetch_url "https://developer.android.com/studio" 10 | command grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' | command head -1 | command grep -oE '[0-9]+' 2>/dev/null)
+    latest=$(fetch_url "https://dl.google.com/android/repository/repository2-3.xml" 30 |
+        command awk -v max="$max_major" '
+            /<remotePackage / {
+                wanted = 0
+                if (match($0, /path="cmdline-tools;[0-9]+\.[0-9]+"/)) {
+                    split(substr($0, RSTART, RLENGTH), part, /[;.]/)
+                    wanted = (part[2] + 0 <= max)
+                }
+            }
+            wanted && match($0, /commandlinetools-linux-[0-9]+_latest\.zip/) {
+                build = substr($0, RSTART, RLENGTH)
+                gsub(/[^0-9]/, "", build)
+                if (build + 0 > best + 0) best = build
+            }
+            END { if (best != "") print best }')
     if [ -z "$latest" ] || [ "$latest" = "null" ]; then
         # Fallback: mark as needing manual check
         set_latest "android-cmdline-tools" "error"
@@ -173,52 +192,25 @@ check_android_cmdline_tools() {
 
 check_android_ndk() {
     progress_msg "  android-ndk..."
-    # Get the latest NDK version from the download page
-    # NDK versions are like r27d, r29, etc. We need to map to the SDK manager format
-    local ndk_release
-    ndk_release=$(fetch_url "https://developer.android.com/ndk/downloads" 10 | command grep -oE 'android-ndk-r[0-9]+[a-z]?' | command sort -V | command tail -1 | command grep -oE 'r[0-9]+[a-z]?' 2>/dev/null)
-
-    if [ -z "$ndk_release" ]; then
-        set_latest "android-ndk" "error"
-    else
-        # Extract major version (e.g., r29 -> 29, r30 -> 30)
-        local major_ver
-        major_ver=$(echo "$ndk_release" | command grep -oE '[0-9]+')
-
-        # Get the current version from what's pinned (format: "29.0.14206865")
-        local current=""
-        for i in "${!TOOLS[@]}"; do
-            if [ "${TOOLS[$i]}" = "android-ndk" ]; then
-                current="${CURRENT_VERSIONS[$i]}"
-                break
-            fi
-        done
-        local current_major
-        current_major=$(echo "$current" | command cut -d. -f1)
-
-        # If major versions match, consider it current
-        if [ "$major_ver" = "$current_major" ]; then
-            set_latest "android-ndk" "$current"
-        else
-            # Different major version available. Try to resolve the full SDK version
-            # from the Android SDK repository XML.
-            local full_version=""
-            local repo_xml
-            repo_xml=$(fetch_url "https://dl.google.com/android/repository/repository2-3.xml" 15)
-            if [ -n "$repo_xml" ]; then
-                # Extract the latest revision for this NDK major version
-                # NDK packages are listed as ndk;MAJOR.MINOR.BUILD in the XML
-                full_version=$(echo "$repo_xml" | command grep -oE "${major_ver}\.[0-9]+\.[0-9]+" | command sort -V | command tail -1 2>/dev/null)
-            fi
-
-            if [ -n "$full_version" ]; then
-                set_latest "android-ndk" "$full_version"
-            else
-                # Fallback: report as MAJOR.0.0 (valid version format for updater)
-                set_latest "android-ndk" "${major_ver}.0.0"
-            fi
-        fi
-    fi
+    # Read the SDK repository index and keep only finished stable releases.
+    # Betas must be skipped twice over: a new major's beta sits in the beta
+    # channel, where sdkmanager cannot find it by default (31.0 was pinned that
+    # way in v4.23.3 and never installed), while older betas are listed in the
+    # stable channel and show only in the archive name (android-ndk-r30-beta1-…).
+    local latest
+    latest=$(fetch_url "https://dl.google.com/android/repository/repository2-3.xml" 30 |
+        command awk '
+            /<remotePackage / {
+                version = ""; stable = 0
+                if (match($0, /path="ndk;[0-9]+\.[0-9]+\.[0-9]+"/))
+                    version = substr($0, RSTART + 10, RLENGTH - 11)
+            }
+            /<channelRef ref="channel-0"\/>/ { stable = 1 }
+            version != "" && stable && /android-ndk-r[0-9]+[a-z]?-linux(-x86_64)?\.zip/ {
+                print version
+                version = ""
+            }' | command sort -V | command tail -1)
+    set_latest "android-ndk" "${latest:-error}"
     progress_done
 }
 

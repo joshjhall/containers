@@ -445,6 +445,112 @@ test_check_r_noise_only_listing_is_error() {
     assert_equals "error" "${LATEST_VERSIONS[0]}" "R check errors when a listing has no r-base-core versions"
 }
 
+# From 23.0, sdkmanager needs an x86_64-only binary, so newer releases are held
+# back; previews and the "latest" alias are ignored.
+test_check_android_cmdline_tools_mock() {
+    setup_check_env
+
+    add_tool "android-cmdline-tools" "15641748" "Dockerfile"
+
+    fetch_url() {
+        case "$1" in
+            *"/android/repository/repository2-3.xml")
+                command cat <<'XML'
+  <remotePackage path="cmdline-tools;latest">
+    <url>commandlinetools-linux-17093898_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="cmdline-tools;23.0">
+    <url>commandlinetools-linux-16111833_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="cmdline-tools;22.0-alpha01">
+    <url>commandlinetools-linux-15900000_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="cmdline-tools;9.0">
+    <url>commandlinetools-linux-9477386_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="cmdline-tools;22.0">
+    <url>commandlinetools-linux-15859902_latest.zip</url>
+    <url>commandlinetools-mac_arm64-15859902_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="cmdline-tools;21.0">
+    <url>commandlinetools-linux-15641748_latest.zip</url>
+  </remotePackage>
+  <remotePackage path="platform-tools">
+    <url>commandlinetools-linux-99999999_latest.zip</url>
+  </remotePackage>
+XML
+                ;;
+        esac
+    }
+
+    source "$PROJECT_ROOT/bin/lib/check-versions/checks.sh"
+    check_android_cmdline_tools
+
+    assert_equals "15859902" "${LATEST_VERSIONS[0]}" "newest stable cmdline-tools up to 22.x is picked"
+    assert_equals "outdated" "${VERSION_STATUS[0]}" "older cmdline-tools pin is outdated"
+}
+
+test_check_android_cmdline_tools_missing_is_error() {
+    setup_check_env
+
+    add_tool "android-cmdline-tools" "15859902" "Dockerfile"
+
+    fetch_url() {
+        echo '<remotePackage path="cmdline-tools;23.0"><url>commandlinetools-linux-16111833_latest.zip</url></remotePackage>'
+    }
+
+    source "$PROJECT_ROOT/bin/lib/check-versions/checks.sh"
+    check_android_cmdline_tools
+
+    assert_equals "error" "${LATEST_VERSIONS[0]}" "cmdline-tools check errors when no usable release is listed"
+}
+
+# A beta must not be picked, whether it is in the beta channel or listed as stable.
+test_check_android_ndk_skips_betas() {
+    setup_check_env
+
+    add_tool "android-ndk" "29.0.14206865" "Dockerfile"
+
+    fetch_url() {
+        command cat <<'XML'
+  <remotePackage path="ndk;31.0.16996043">
+    <channelRef ref="channel-1"/>
+    <url>android-ndk-r31-beta1-linux-x86_64.zip</url>
+  </remotePackage>
+  <remotePackage path="ndk;30.0.17000000">
+    <channelRef ref="channel-0"/>
+    <url>android-ndk-r30b-beta2-linux.zip</url>
+  </remotePackage>
+  <remotePackage path="ndk;30.0.16248370">
+    <channelRef ref="channel-0"/>
+    <url>android-ndk-r30-darwin.zip</url>
+    <url>android-ndk-r30-linux.zip</url>
+  </remotePackage>
+  <remotePackage path="ndk;29.0.14206865">
+    <channelRef ref="channel-0"/>
+    <url>android-ndk-r29-linux.zip</url>
+  </remotePackage>
+XML
+    }
+
+    source "$PROJECT_ROOT/bin/lib/check-versions/checks.sh"
+    check_android_ndk
+
+    assert_equals "30.0.16248370" "${LATEST_VERSIONS[0]}" "newest finished stable NDK is picked"
+}
+
+test_check_android_ndk_missing_is_error() {
+    setup_check_env
+
+    add_tool "android-ndk" "30.0.16248370" "Dockerfile"
+    fetch_url() { :; }
+
+    source "$PROJECT_ROOT/bin/lib/check-versions/checks.sh"
+    check_android_ndk
+
+    assert_equals "error" "${LATEST_VERSIONS[0]}" "NDK check errors on an empty index"
+}
+
 run_test test_check_python_mock "check_python with mock API response"
 run_test test_check_rust_mock "check_rust with mock API response"
 run_test test_check_github_release_mock "check_github_release with mock API response"
@@ -465,6 +571,10 @@ run_test test_check_r_picks_newest_common "check_r version-sorts the common set"
 run_test test_check_r_missing_listing_is_error "check_r reports error when a codename listing is missing"
 run_test test_check_r_disjoint_codenames_is_error "check_r reports error when no version is common to every codename"
 run_test test_check_r_noise_only_listing_is_error "check_r reports error when a listing has no r-base-core entries"
+run_test test_check_android_cmdline_tools_mock "check_android_cmdline_tools holds at the last arm64-capable release"
+run_test test_check_android_cmdline_tools_missing_is_error "check_android_cmdline_tools errors without a usable release"
+run_test test_check_android_ndk_skips_betas "check_android_ndk picks the newest finished stable release"
+run_test test_check_android_ndk_missing_is_error "check_android_ndk errors on an empty index"
 
 # Generate test report
 generate_report
