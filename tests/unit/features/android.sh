@@ -444,6 +444,16 @@ EOF
     fi
 }
 
+# Debian 13 has no libncurses5 package, so an unconditional install aborts the
+# build on the default base image.
+test_libncurses5_is_debian_12_only() {
+    local script="$PROJECT_ROOT/lib/features/android.sh"
+    local uses
+    uses=$(command grep -v '^[[:space:]]*#' "$script" | command grep 'libncurses5' || true)
+    assert_equals "apt_install_conditional 12 12 libncurses5" "$uses" \
+        "libncurses5 is installed on Debian 12 only"
+}
+
 # Run all tests
 run_test test_api_level_validation "API level validation works"
 run_test test_ndk_version_validation "NDK version validation works"
@@ -458,6 +468,7 @@ run_test test_cache_directories "Cache directories are configured"
 run_test test_java_prerequisite "Java prerequisite check works"
 run_test test_api_level_parsing "API level parsing works"
 run_test test_android_verification "Android verification script works"
+run_test test_libncurses5_is_debian_12_only "libncurses5 is limited to Debian 12"
 run_test test_android_helpers "Android helper functions work"
 
 # Generate test report

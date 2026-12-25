@@ -805,6 +805,19 @@
             }
           },
           "added": "2026-12-13"
+        },
+        "2.6.12": {
+          "checksums": {
+            "amd64": {
+              "sha256": "d28f1c467655b1e1dd0a90e3459d6f954c50a9e9f463838042fd82ddb2dee400",
+              "url": "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.12/biome-linux-x64"
+            },
+            "arm64": {
+              "sha256": "2fa8e850408874cdc01302f49d5951273be076521e4d5e0872ac8d455bf9c703",
+              "url": "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.12/biome-linux-arm64"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1180,6 +1193,19 @@
             }
           },
           "added": "2026-12-13"
+        },
+        "0.67.2": {
+          "checksums": {
+            "amd64": {
+              "sha256": "ad35291c4ebbb00541464f74ad47691e265e8d096f17d6a47ad32f853a75ab2b",
+              "url": "https://github.com/dprint/dprint/releases/download/0.67.2/dprint-x86_64-unknown-linux-gnu.zip"
+            },
+            "arm64": {
+              "sha256": "8044ecff93d4e2f1f4c1bc54eef59d2b2a6dbf04d2f7a1c363b7bc13726eaee6",
+              "url": "https://github.com/dprint/dprint/releases/download/0.67.2/dprint-aarch64-unknown-linux-gnu.zip"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1314,6 +1340,19 @@
             }
           },
           "added": "2026-12-20"
+        },
+        "2.8.1": {
+          "checksums": {
+            "amd64": {
+              "sha256": "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f",
+              "url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64"
+            },
+            "arm64": {
+              "sha256": "883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc",
+              "url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_arm64"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1490,6 +1529,19 @@
             }
           },
           "added": "2026-12-13"
+        },
+        "0.4.4": {
+          "checksums": {
+            "amd64": {
+              "sha256": "ca0b6e1508e57ff0dfb370ac6567e08a969a8e89354b31ab41bbf3554e68388e",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.4/rumdl-v0.4.4-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "3da7d55102f93641d27953b262a2f8dd4a7b6b56101744d5cad55d0bf80cb9a9",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.4/rumdl-v0.4.4-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1658,6 +1710,19 @@
             }
           },
           "added": "2026-10-12"
+        },
+        "3.1.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "9254744b9abdc64614d3a1fdd9b651344f5e41d2519e1a17dc41ff65a37bd76d",
+              "url": "https://github.com/rui314/mold/releases/download/v3.1.0/mold-3.1.0-x86_64-linux.tar.gz"
+            },
+            "arm64": {
+              "sha256": "0d909d590c4e4bdba49722cf7a6c5afabc1475823d27e5af677eb58bb8f4118e",
+              "url": "https://github.com/rui314/mold/releases/download/v3.1.0/mold-3.1.0-aarch64-linux.tar.gz"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1926,6 +1991,19 @@
             }
           },
           "added": "2026-12-13"
+        },
+        "1.31.0": {
+          "checksums": {
+            "amd64": {
+              "sha256": "de50c507b1af1c336d4d2f509af572a432a635d5555168d9990648a537ad4e1a",
+              "url": "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.31.0/cargo-binstall-x86_64-unknown-linux-musl.tgz"
+            },
+            "arm64": {
+              "sha256": "73c7779ddadec62e9186622613e2ac6c3afa5501b7dfbbefe06c095e053a54b9",
+              "url": "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.31.0/cargo-binstall-aarch64-unknown-linux-musl.tgz"
+            }
+          },
+          "added": "2026-12-25"
         }
       }
     },
@@ -1948,7 +2026,7 @@
     }
   },
   "metadata": {
-    "generated": "2026-12-20T07:31:34Z",
+    "generated": "2026-12-25T17:29:57Z",
     "description": "Pinned checksums for language runtime downloads",
     "note": "This file is automatically updated by check-versions.sh and should grow over time. Old checksums are never deleted to strengthen security for older versions and enable reproducible builds."
   }

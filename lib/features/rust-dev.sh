@@ -89,7 +89,7 @@ log_feature_start "Rust Development Tools"
 # of this ~20-tool suite exceeded 25min on a cold cache. binstall falls back to
 # `cargo install` automatically for any crate without a prebuilt binary, so the
 # from-source path still works (just slower for that one crate).
-CARGO_BINSTALL_VERSION="${CARGO_BINSTALL_VERSION:-1.30.0}"
+CARGO_BINSTALL_VERSION="${CARGO_BINSTALL_VERSION:-1.31.0}"
 TREE_SITTER_CLI_VERSION="${TREE_SITTER_CLI_VERSION:-0.27.3}"
 CARGO_WATCH_VERSION="${CARGO_WATCH_VERSION:-8.5.3}"
 CARGO_EXPAND_VERSION="${CARGO_EXPAND_VERSION:-1.0.130}"
@@ -106,11 +106,11 @@ BACON_VERSION="${BACON_VERSION:-3.27.0}"
 TOKEI_VERSION="${TOKEI_VERSION:-15.0.0}"
 HYPERFINE_CARGO_VERSION="${HYPERFINE_CARGO_VERSION:-2.0.0}"
 JUST_CARGO_VERSION="${JUST_CARGO_VERSION:-1.60.0}"
-SCCACHE_VERSION="${SCCACHE_VERSION:-0.22.0}"
+SCCACHE_VERSION="${SCCACHE_VERSION:-0.23.0}"
 MDBOOK_VERSION="${MDBOOK_VERSION:-0.5.4}"
 CARGO_RELEASE_VERSION="${CARGO_RELEASE_VERSION:-1.1.7}"
 TAPLO_CLI_VERSION="${TAPLO_CLI_VERSION:-0.10.0}"
-MOLD_VERSION="${MOLD_VERSION:-3.0.0}"
+MOLD_VERSION="${MOLD_VERSION:-3.1.0}"
 
 # ============================================================================
 # Prerequisites Check
