@@ -1,0 +1,43 @@
+# Reports how each release tag's CI run ended, and retries runs that GitHub had
+# no runner for. auto-patch.yml only knows that the tag was pushed; v4.24.1 was
+# announced as deployed while its release had failed.
+#
+# workflow_run always uses this file from main, whatever the tag contains, and
+# fires again for every re-run.
+name: Release Outcome
+
+on:
+  workflow_run:
+    workflows: ["CI/CD Pipeline"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Report or Retry Release
+    # For a tag, head_branch is the tag name. The event check keeps out pull
+    # requests from a branch that is merely named like a tag; the dot, branch v5.
+    if: >-
+      (github.event.workflow_run.event == 'push' ||
+      github.event.workflow_run.event == 'workflow_dispatch') &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      contains(github.event.workflow_run.head_branch, '.')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90 # Includes the wait before a retry
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Report the outcome, or retry
+        env:
+          # Not GITHUB_TOKEN: what it starts may not trigger workflows, and the
+          # re-run has to trigger this one when it ends.
+          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
+          PUSHOVER_USER: ${{ secrets.PUSHOVER_USER }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: ./bin/release-outcome.sh "$TAG" "$RUN_ID"

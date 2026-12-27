@@ -160,6 +160,7 @@ test_fresh_release() {
     assert_equals "$ALL_NAMES" "$(_state '[.[0].assets[].name] | sort_by(.) | join(",")')" "it has every asset"
     assert_contains "$(command grep -- '-X POST' "$WORK/calls")" "draft=true" "it starts as a draft"
     assert_contains "$(command tail -1 "$WORK/calls")" "draft=false" "publishing is the very last call"
+    assert_contains "$(command tail -1 "$WORK/calls")" "make_latest=legacy" "a late release doesn't replace a newer one as Latest"
     assert_equals 1 "$(command grep -c 'draft=false' "$WORK/calls")" "it is published once"
 }
 

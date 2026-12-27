@@ -244,7 +244,8 @@ after merge. PR-tier jobs are the required contexts or feed one.
 | `security-test`, `security-scan`                | — | ✅ | — | ✅ | Need `build`; `security-scan.yml` also runs weekly |
 | `benchmark`                                     | — | ✅ (main only) | — | — | Trend data, not a gate |
 | `release-binaries`                              | — | — | — | ✅ | Calls `release-binaries.yml` after `build` and `Rust Tests` pass; publishes nothing itself |
-| `release`                                       | — | — | — | ✅ | Signs and attests the images, then publishes the GitHub Release with everything attached |
+| `sign-images`                                   | — | — | — | ✅ | Signs and attests the images; a separate job so that retrying the binaries doesn't repeat it |
+| `release`                                       | — | — | — | ✅ | Publishes the GitHub Release with everything attached; skipped unless the binaries and signing succeeded |
 
 Nightly runs only the jobs without a `push`/`workflow_dispatch` gate; the
 merge-tier jobs are deliberately left on push so a nightly is a cheap full

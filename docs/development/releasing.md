@@ -136,8 +136,8 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
 
 1. **Run the Rust tests on Linux, macOS and Windows.** Nothing below happens
    until all three pass (#2075). If GitHub had no free macOS runner, the run
-   fails without publishing anything; retry with
-   `gh run rerun <run-id> --failed`.
+   fails without publishing anything and is
+   [retried automatically](#finding-out-how-it-ended).
 
 1. **Build the published container variants** (the `build` job matrix in
    `.github/workflows/ci.yml`):
@@ -164,14 +164,33 @@ When you push a tag (e.g., `v4.0.1`), GitHub Actions will:
 1. **Build the stibbons binaries** (`release-binaries.yml`, called by `ci.yml`),
    once every image is pushed.
 
-1. **Sign and attest the images** with Cosign, and generate the SBOMs, digests,
-   provenance files and release notes. Images are signed even if the binaries
-   failed.
+1. **Sign and attest the images** with Cosign (the `Sign Images` job), and
+   generate the SBOMs, digests and provenance files. This doesn't wait for the
+   binaries, so images are signed even if those failed.
 
 1. **Publish the GitHub Release** (`bin/publish-github-release.sh`), only if the
-   binaries succeeded too. A published release can't be changed, so the script
+   binaries and the signing both succeeded; otherwise `Create Release` is
+   skipped. A published release can't be changed, so the script
    fills a draft, checks that it has the notes and every file, and publishes it
    last.
+
+#### Finding out how it ended
+
+A pushed tag is not a release. When the tag's CI run ends,
+`release-outcome.yml` checks whether the GitHub Release exists and sends a
+Pushover message:
+
+| Message | Meaning |
+| ------- | ------- |
+| ✅ released | Published, and CI passed |
+| ⏳ delayed, not released yet | GitHub had no free runner; it retries by itself |
+| ⚠️ released, but CI failed | The release is public, but another job failed |
+| ❌ was NOT released | Needs you: a real failure, or no runner in 10 attempts |
+| ⚠️ release status unknown | The check itself failed; look at the run |
+
+It retries only when a missing runner is the sole cause, about every 45 minutes
+for up to 10 attempts. A failing test or build is never retried. The re-run uses
+`AUTO_PATCH_TOKEN`, which needs permission to write Actions.
 
 #### If the release step fails
 
