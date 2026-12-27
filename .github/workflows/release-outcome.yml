@@ -25,7 +25,7 @@ jobs:
       startsWith(github.event.workflow_run.head_branch, 'v') &&
       contains(github.event.workflow_run.head_branch, '.')
     runs-on: ubuntu-26.04
-    timeout-minutes: 60 # Includes the wait before a retry
+    timeout-minutes: 90 # Includes the wait before a retry
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

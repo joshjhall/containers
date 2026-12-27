@@ -32,6 +32,7 @@ SKIP='{"name":"Create Release","conclusion":"skipped","runner_id":null,"steps":[
 STARVED='{"name":"Build x86_64-apple-darwin","conclusion":"cancelled","runner_id":0,"steps":[]}'
 TIMEOUT='{"name":"Slow job","conclusion":"cancelled","runner_id":7,"steps":[{}]}'
 FAILED='{"name":"Sign Images","conclusion":"failure","runner_id":7,"steps":[{}]}'
+LINTS='{"name":"Rust lints on latest stable (non-blocking)","conclusion":"failure","runner_id":7,"steps":[{}]}'
 ROLLUP='{"name":"Rust Tests","conclusion":"failure","runner_id":7,"steps":[{}]}'
 PUBLISHED='[{"tag_name":"v1.2.3","draft":false,"html_url":"https://x/v1.2.3"}]'
 DRAFT='[{"tag_name":"v1.2.3","draft":true,"html_url":"https://x/draft"}]'
@@ -39,7 +40,8 @@ OTHER='[{"tag_name":"v1.2.2","draft":false,"html_url":"https://x/v1.2.2"}]'
 
 # _outcome ATTEMPT CONCLUSION RELEASES JOB...: run the script. Leaves its exit
 # code in RC, and what it did in $WORK/{sent,calls,slept}.
-# FAKE_FAIL=<call prefix> makes that gh call fail; FAKE_NOW is the state after
+# FAKE_FAIL=<part of a call> makes that gh call fail, only FAKE_FAIL_TIMES times
+# if set; FAKE_NOW is the state after
 # the wait.
 _outcome() {
     local attempt="$1" conclusion="$2" releases="$3"
@@ -57,7 +59,14 @@ _outcome() {
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$WORK/calls"
-[ -z "${FAKE_FAIL:-}" ] || [[ "$*" != *"$FAKE_FAIL"* ]] || { echo "HTTP 403" >&2; exit 1; }
+if [ -n "${FAKE_FAIL:-}" ] && [[ "$*" == *"$FAKE_FAIL"* ]]; then
+    printf x >>"$WORK/failures"
+    if [ "$(command wc -c <"$WORK/failures")" -le "${FAKE_FAIL_TIMES:-99}" ]; then
+        echo "HTTP 502 from the fake" >&2
+        [ -z "${FAKE_RERUN_WORKED:-}" ] || printf '{"run_attempt":3,"status":"queued"}' >"$WORK/run.json"
+        exit 1
+    fi
+fi
 [ "$1" = api ] || exit 0
 shift
 while [ $# -gt 0 ]; do
@@ -93,7 +102,8 @@ SLEEP
     export WORK
     GH="$WORK/gh" CURL="$WORK/curl" SLEEP="$WORK/sleep" GH_REPO=o/r \
         PUSHOVER_TOKEN=t PUSHOVER_USER=u FAKE_FAIL="${FAKE_FAIL:-}" FAKE_NOW="${FAKE_NOW:-}" \
-        FAKE_CURL_FAIL="${FAKE_CURL_FAIL:-}" \
+        FAKE_CURL_FAIL="${FAKE_CURL_FAIL:-}" FAKE_FAIL_TIMES="${FAKE_FAIL_TIMES:-}" \
+        FAKE_RERUN_WORKED="${FAKE_RERUN_WORKED:-}" \
         bash "$OUTCOME" v1.2.3 42 >"$WORK/out" 2>&1 || RC=$?
 }
 
@@ -130,6 +140,8 @@ test_missing_runner_is_retried() {
     _expect 0 "" "" 1 "later retries are quiet"
     _outcome 1 failure '[]' "$STARVED" "$ROLLUP"
     _expect 0 "⏳ v1.2.3 delayed, not released yet" -1 1 "the Rust Tests rollup failing with it doesn't prevent that"
+    _outcome 2 failure '[]' "$STARVED" "$LINTS"
+    _expect 0 "" "" 1 "nor do the non-blocking lints"
     _outcome 10 failure '[]' "$STARVED"
     _expect 0 "❌ v1.2.3 was NOT released" 1 0 "after 10 attempts it gives up and says so"
     assert_file_contains "$WORK/sent" "gh run rerun 42 --failed" "with the command to retry"
@@ -161,13 +173,29 @@ test_own_failures_are_loud() {
         _expect 1 "⚠️ v1.2.3: release status unknown" 1 0 "an API error is reported as unknown ($call)"
     done
     FAKE_FAIL="run rerun" _outcome 2 failure '[]' "$STARVED"
-    _expect 0 "❌ v1.2.3 was NOT released" 1 1 "a refused retry alerts"
+    _expect 0 "❌ v1.2.3 was NOT released" 1 5 "a retry that keeps failing alerts"
+    assert_file_contains "$WORK/sent" "HTTP 502 from the fake" "with GitHub's own error"
     FAKE_CURL_FAIL=1 _outcome 1 success "$PUBLISHED" "$OK"
     assert_equals 1 "$RC" "an undeliverable message fails the job"
 }
 
+test_short_outages_are_survived() {
+    FAKE_FAIL="run rerun" FAKE_FAIL_TIMES=2 _outcome 2 failure '[]' "$STARVED"
+    _expect 0 "" "" 3 "a re-run request is repeated until it works"
+    FAKE_FAIL="run rerun" FAKE_RERUN_WORKED=1 _outcome 2 failure '[]' "$STARVED"
+    _expect 0 "" "" 1 "but not when it worked despite the error"
+    local call
+    for call in "api repos/o/r/actions/runs/42 " "runs/42/jobs" "o/r/releases"; do
+        FAKE_FAIL="$call" FAKE_FAIL_TIMES=2 _outcome 1 success "$PUBLISHED" "$OK"
+        _expect 0 "✅ v1.2.3 released" 0 0 "a read is repeated too ($call)"
+    done
+}
+
 test_workflow_wiring() {
     require_yq || return 0
+    assert_equals "Rust lints on latest stable (non-blocking)|Rust Tests" \
+        "$(run_yq '.jobs["rust-latest-stable"].name + "|" + .jobs["rust-test-result"].name' "$WORKFLOW_DIR/ci.yml")" \
+        "the jobs it ignores still have those names"
     local wf="$WORKFLOW_DIR/release-outcome.yml" out
     out=$(run_yq '(.on // .["on"]).workflow_run | (.workflows | join(",")) + "|" + (.types | join(","))' "$wf") || out="FAILED"
     assert_equals "$(run_yq '.name' "$WORKFLOW_DIR/ci.yml")|completed" "$out" "it follows ci.yml by its current name"
@@ -191,6 +219,7 @@ run_test test_missing_runner_is_retried "a missing runner is retried, within lim
 run_test test_real_failures_are_not_retried "real failures alert instead"
 run_test test_manual_rerun_wins "a manual re-run is left alone"
 run_test test_own_failures_are_loud "the script's own failures are reported"
+run_test test_short_outages_are_survived "short GitHub outages don't end the retries"
 run_test test_workflow_wiring "the workflows are wired to it"
 
 generate_report

@@ -17,6 +17,8 @@
 #   PUSHOVER_TOKEN, PUSHOVER_USER
 #   MAX_ATTEMPTS                    run attempts before giving up (default 10)
 #   RETRY_WAIT                      seconds before a re-run (default 1800)
+#   GH_TRIES, GH_DELAY              tries per GitHub call (default 5) and seconds
+#                                   between them (default 60)
 #   GH, CURL, SLEEP                 command overrides for tests
 #
 # Exit: 0 when the outcome was reported or a retry started, 1 when this script
@@ -31,6 +33,8 @@ SLEEP="${SLEEP:-sleep}"
 # 15 minutes before GitHub gives up, so the defaults cover about 7.
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-10}"
 RETRY_WAIT="${RETRY_WAIT:-1800}"
+GH_TRIES="${GH_TRIES:-5}"
+GH_DELAY="${GH_DELAY:-60}"
 
 if [ $# -ne 2 ]; then
     printf 'Usage: %s TAG RUN_ID\n' "${0##*/}" >&2
@@ -54,6 +58,18 @@ _notify() {
         https://api.pushover.net/1/messages.json || return 1
 }
 
+# _gh ARG...: a read-only gh call that survives short GitHub outages. They tend
+# to come with runner shortages, and one failed call would end the retries.
+_gh() {
+    local try=1 out
+    until out="$("$GH" "$@")"; do
+        [ "$try" -lt "$GH_TRIES" ] || return 1
+        "$SLEEP" "$GH_DELAY"
+        try=$((try + 1))
+    done
+    printf '%s\n' "$out"
+}
+
 _give_up() {
     _notify 1 "❌ $TAG was NOT released" "$1
 
@@ -72,23 +88,26 @@ $RUN_URL" || true
 }
 trap _on_error ERR
 
-run="$("$GH" api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.conclusion)"')"
+run="$(_gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.conclusion)"')"
 read -r attempt conclusion <<<"$run"
 [[ "$attempt" =~ ^[0-9]+$ ]]
 
 # Latest attempt of each job. A job GitHub found no runner for is cancelled with
 # runner 0 and no steps. One line per bad job: "starved|failed<TAB>name".
-jobs="$("$GH" api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '
+jobs="$(_gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '
     .jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
     | (if .conclusion == "cancelled" and .runner_id == 0 and (.steps | length) == 0
        then "starved" else "failed" end) + "\t" + .name')"
 starved="$(command sed -n 's/^starved\t//p' <<<"$jobs")"
-# "Rust Tests" only sums up the test jobs, so it always fails along with them.
-failed="$(command sed -n '/^failed\tRust Tests$/d; s/^failed\t//p' <<<"$jobs")"
+# Two failures don't count: "Rust Tests" only sums up the test jobs, so it fails
+# along with them, and the latest-stable lints never block a release.
+failed="$(command sed -n '/^failed\tRust Tests$/d
+    /^failed\tRust lints on latest stable (non-blocking)$/d
+    s/^failed\t//p' <<<"$jobs")"
 all_bad="$(command sed -n 's/^[a-z]*\t//p' <<<"$jobs")"
 
 # The list also tells "not published" (empty) apart from an API error.
-published="$(TAG="$TAG" "$GH" api --paginate "repos/$GH_REPO/releases?per_page=100" \
+published="$(TAG="$TAG" _gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
     --jq '.[] | select(.tag_name == env.TAG and .draft == false) | .html_url')"
 
 if [ -n "$published" ]; then
@@ -129,15 +148,26 @@ fi
 
 printf 'Attempt %s of %s had no runner; re-running in %ss.\n' "$attempt" "$MAX_ATTEMPTS" "$RETRY_WAIT"
 "$SLEEP" "$RETRY_WAIT"
-# Someone may have re-run it by hand during the wait.
-now="$("$GH" api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"')"
-if [ "$now" != "$attempt completed" ]; then
-    printf 'The run was already restarted (%s); leaving it alone.\n' "$now"
-    exit 0
-fi
-if ! "$GH" run rerun "$RUN_ID" --failed -R "$GH_REPO"; then
-    _give_up "GitHub had no runner for:
+try=1
+while :; do
+    # Someone may have re-run it by hand during the wait, or a request that
+    # looked failed may have worked.
+    now="$(_gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"')"
+    if [ "$now" != "$attempt completed" ]; then
+        printf 'The run was already restarted (%s); leaving it alone.\n' "$now"
+        exit 0
+    fi
+    if error="$("$GH" run rerun "$RUN_ID" --failed -R "$GH_REPO" 2>&1)"; then
+        exit 0
+    fi
+    printf 'Re-run request %s failed: %s\n' "$try" "$error" >&2
+    [ "$try" -lt "$GH_TRIES" ] || break
+    "$SLEEP" "$GH_DELAY"
+    try=$((try + 1))
+done
+_give_up "GitHub had no runner for:
 $starved
 
-The automatic retry was refused. AUTO_PATCH_TOKEN needs Actions: write."
-fi
+The automatic retry failed too (if it says 403, AUTO_PATCH_TOKEN may lack
+Actions: write):
+$error"

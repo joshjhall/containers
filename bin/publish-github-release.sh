@@ -183,7 +183,10 @@ if [ "$REHEARSE" = true ]; then
     exit 0
 fi
 
-state="$(command gh api -X PATCH "$API/$ID" -f "tag_name=$TAG" -F draft=false \
+# make_latest=legacy lets GitHub pick "Latest" by date and version. The default
+# takes whatever is published last, and a retried release can finish after a
+# newer one.
+state="$(command gh api -X PATCH "$API/$ID" -f "tag_name=$TAG" -F draft=false -f make_latest=legacy \
     --jq '"\(.draft) \(.tag_name)"')" || _die "could not publish $TAG; re-run to retry"
 [ "$state" = "false $TAG" ] || _die "GitHub did not publish $TAG as asked (draft, tag: $state)"
 printf 'Published %s.\n' "$TAG"
