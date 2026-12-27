@@ -33,7 +33,7 @@ The push to `auto-patch/*` triggers the full CI pipeline:
 
 - Auto-merges the branch to `main`
 - Creates and pushes a version tag (e.g., `v1.2.3`)
-- Sends Pushover success notification
+- Sends a silent Pushover message that the tag exists and the release is building
 - Deletes the auto-patch branch
 
 **Held for review** (`hold/review-required` label, auto-merge disabled, a
@@ -80,17 +80,25 @@ run once the sibling catalog catches up.
 
 The system sends notifications via Pushover for:
 
+### Progress Notifications
+
+- Title: "🏷️ v1.2.3 tagged, not released yet" or "⏳ v1.2.3 delayed, not released yet"
+- Details: The release is still building, or is waiting for a GitHub runner
+- Priority: Low (no sound)
+
 ### Success Notifications
 
-- Title: "✅ Patch Release v1.2.3 Deployed"
-- Details: Version changes, all tests passed
+- Title: "✅ v1.2.3 released"
+- Details: Link to the published GitHub Release. Sent only once it exists
 - Priority: Normal
 - Sound: Default
 
 ### Failure Notifications
 
-- Title: "❌ Patch Release v1.2.3 Failed" or "⚠️ CI Failed"
-- Details: What failed, branch preserved, links to review
+- Before the tag: "❌ Patch Release v1.2.3 … Failed" or "⚠️ … CI Failed", with
+  what failed and links. The branch is preserved
+- After the tag: "❌ v1.2.3 was NOT released", with the jobs that failed and the
+  command to retry. See [Releasing](../development/releasing.md#finding-out-how-it-ended)
 - Priority: High
 - Sound: Persistent (requires acknowledgment)
 
@@ -215,7 +223,8 @@ In the workflow file, adjust priority levels:
 ## Workflow Files
 
 - `.github/workflows/auto-patch.yml` - Automated patch release system
-- `.github/workflows/ci.yml` - Main CI/CD pipeline (runs on auto-patch branches)
+- `.github/workflows/ci.yml` - Main CI/CD pipeline (runs on auto-patch branches and release tags)
+- `.github/workflows/release-outcome.yml` - Reports whether a tag was really released, and retries when GitHub had no runner
 
 ## Benefits
 

@@ -807,7 +807,7 @@ jobs:
           git tag -a "v${VERSION}" -m "Automated patch release v${VERSION}"
           git push origin "v${VERSION}"
 
-          echo "Tag pushed. CI workflow will create GitHub release automatically."
+          echo "Tag pushed. ci.yml builds and publishes the release; release-outcome.yml reports it."
 
       - name: Delete auto-patch branch
         env:
@@ -815,7 +815,9 @@ jobs:
         run: |
           git push origin --delete "$PR_HEAD_REF" || echo "Branch already deleted"
 
-      - name: Send success notification
+      # Only the tag exists at this point. Never word this as a finished release:
+      # release-outcome.yml announces that, once it is really published.
+      - name: Send tagged notification
         if: success()
         env:
           VERSION: ${{ steps.release_info.outputs.version }}
@@ -825,8 +827,8 @@ jobs:
           curl -s --retry 3 \
             --form-string "token=${{ secrets.PUSHOVER_TOKEN }}" \
             --form-string "user=${{ secrets.PUSHOVER_USER }}" \
-            --form-string "title=✅ Patch Release v${VERSION} Deployed" \
-            --form-string "message=Automated patch release succeeded:
+            --form-string "title=🏷️ v${VERSION} tagged, not released yet" \
+            --form-string "message=The patch was merged and tagged. The release is still building:
 
           Version: v${VERSION}
           Branch: ${BRANCH}
@@ -834,9 +836,8 @@ jobs:
           Changes:
           ${COMMIT_MSG}
 
-          All tests passed and changes have been merged to main via PR." \
-            --form-string "priority=0" \
-            --form-string "sound=pushover" \
+          You will get another message when it is published or fails." \
+            --form-string "priority=-1" \
             https://api.pushover.net/1/messages.json
 
       - name: Send failure notification
