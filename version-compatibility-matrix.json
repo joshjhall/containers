@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-25T17:30:30Z",
+  "last_updated": "2026-12-27T08:03:10Z",
   "base_images": [
     {
       "name": "debian:12-slim",
@@ -100,7 +100,7 @@
       "deprecated": []
     },
     "ruby": {
-      "current": "4.0.10",
+      "current": "4.1.0",
       "supported": [
         "3.3.0",
         "3.4.0",
