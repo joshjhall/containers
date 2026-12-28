@@ -169,7 +169,7 @@ line_no() {
 # which reads as "false"; a lost ACTION makes a "true" do nothing.
 assert_wired() {
     local file="$1" input="$2" call="$3" action="$4"
-    local name block source_line input_line call_line action_line fi_line
+    local name block source_line input_line call_line action_line branch_end
     name=$(command basename "$file")
     block=$(run_block "$file" "if $call; then")
     assert_not_empty "$block" "$name branches on $call"
@@ -177,13 +177,15 @@ assert_wired() {
     source_line=$(line_no "$block" 'source bin/lib/ci-gates.sh')
     input_line=$(line_no "$block" "$input")
     action_line=$(line_no "$block" "$action" "${call_line:-0}")
-    fi_line=$(line_no "$block" 'fi' "${call_line:-0}")
+    # The true branch ends at the first else/elif/fi, not only at `fi`.
+    branch_end=$(AFTER="${call_line:-0}" command awk \
+        'NR > ENVIRON["AFTER"] + 0 && /^(else|elif .*|fi)$/ { print NR; exit }' <<<"$block")
     assert_not_empty "$source_line" "$name sources ci-gates.sh in the same step"
     assert_not_empty "$input_line" "$name sets the input in the same step with: $input"
     assert_not_empty "$action_line" "$name acts on a match with: $action"
     assert_less_than "${source_line:-0}" "${call_line:-0}" "$name sources the helper before the call"
     assert_less_than "${input_line:-0}" "${call_line:-0}" "$name sets the input before the call"
-    assert_less_than "${action_line:-0}" "${fi_line:-0}" "$name acts inside the branch"
+    assert_less_than "${action_line:-0}" "${branch_end:-0}" "$name acts inside the true branch"
 }
 
 test_workflows_use_the_helpers() {
