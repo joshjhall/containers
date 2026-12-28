@@ -141,6 +141,7 @@ test_option_like_file_name_is_refused() {
     run_script
     assert_equals "2" "$RC" "a tracked file named --help: exit 2"
     assert_contains "$OUT" 'starts with "-": --help' "the message names the file"
+    assert_equals "" "$(/usr/bin/ls "$FIX/log")" "no check was started"
 }
 
 # Otherwise a wrong pathspec would check nothing and pass.
@@ -150,6 +151,7 @@ test_empty_file_list_fails() {
     run_script
     assert_equals "2" "$RC" "no TOML files to check: exit 2"
     assert_contains "$OUT" "taplo: no tracked files" "the message names the check"
+    assert_equals "" "$(/usr/bin/ls "$FIX/log")" "no check was started"
 }
 
 test_ci_runs_it_before_lefthook() {

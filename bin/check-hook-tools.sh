@@ -33,21 +33,12 @@ fi
 work="$(command mktemp -d)"
 trap 'command rm -rf "$work"' EXIT
 
-names=()
-pids=()
-
-# start <name> <pathspec>... -- <command>...
-# Runs the command over the matching tracked files, in the background.
-start() {
-    local name="$1" specs=() file
+# list <name> <pathspec>...
+# Writes the matching tracked files to $work/<name>.files.
+list() {
+    local name="$1" file
     shift
-    while [ "$1" != "--" ]; do
-        specs+=("$1")
-        shift
-    done
-    shift
-    # git still lists a file deleted but not staged; no tool can read it.
-    command git ls-files -z -- "${specs[@]}" >"$work/$name.tracked"
+    command git ls-files -z -- "$@" >"$work/$name.tracked"
     while IFS= read -r -d '' file; do
         # Read as an option, a name like `--help` could turn the check off.
         case "$file" in
@@ -56,6 +47,7 @@ start() {
                 exit 2
                 ;;
         esac
+        # git still lists a file deleted but not staged; no tool can read it.
         if [ -e "$file" ]; then printf '%s\0' "$file"; fi
     done <"$work/$name.tracked" >"$work/$name.files"
     # An empty list would check nothing and pass (or make shfmt read stdin).
@@ -63,18 +55,33 @@ start() {
         printf 'ERROR: %s: no tracked files to check\n' "$name" >&2
         exit 2
     fi
+}
+
+# Tracked files only: CI checks sibling repos out inside the workspace. All
+# lists come first, so a bad one stops the script before any check is running.
+list shfmt '*.sh' ':!tests/results/'
+list dprint '*.yml' '*.yaml' '*.json'
+list taplo '*.toml'
+list rumdl '*.md' ':!CHANGELOG.md' ':!tests/results/'
+list typos ':/'
+
+names=()
+pids=()
+
+# start <tool> <arg>... — runs the tool over its list, in the background.
+start() {
+    local name="$1" # also the command: "$@" below starts with it
     command xargs -0 "$@" <"$work/$name.files" >"$work/$name.log" 2>&1 &
     names+=("$name")
     pids+=("$!")
 }
 
-# Tracked files only: CI checks sibling repos out inside the workspace.
-start shfmt '*.sh' ':!tests/results/' -- shfmt -d -i 4 -ci
-start dprint '*.yml' '*.yaml' '*.json' -- dprint check
-start taplo '*.toml' -- taplo fmt --check
-start rumdl '*.md' ':!CHANGELOG.md' ':!tests/results/' -- rumdl check
+start shfmt -d -i 4 -ci
+start dprint check
+start taplo fmt --check
+start rumdl check
 # --force-exclude: apply _typos.toml's excludes to explicit paths too (#1410).
-start typos ':/' -- typos --force-exclude
+start typos --force-exclude
 
 failed=0
 for i in "${!pids[@]}"; do
