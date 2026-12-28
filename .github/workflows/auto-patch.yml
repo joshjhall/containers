@@ -264,20 +264,32 @@ jobs:
 
           # Detect if actual GPG key files changed (not just metadata or whitespace)
           # Only alert on .asc files and keyring/* contents, ignore metadata JSON and README
-          # Use --ignore-space-change to skip whitespace-only diffs (e.g., trailing newlines)
-          KEY_FILES_CHANGED=$(git diff --ignore-space-change --name-only lib/gpg-keys/ | grep -E '\.(asc|kbx|gpg)$' || true)
+          # Use --ignore-space-change to skip files where only the amount of
+          # space changed. An added blank line still counts as a change.
+          # Two steps, so a failed diff stops the job instead of reading as "no
+          # key change" (#792).
+          KEY_DIFF=$(git diff --ignore-space-change --name-only lib/gpg-keys/)
+          KEY_FILES_CHANGED=$(grep -E '\.(asc|kbx|gpg)$' <<<"$KEY_DIFF" || true)
 
+          # Shell variables for this step, like UPDATE_SKIPS above; the
+          # $GITHUB_ENV copies are for the notification step only. Reading them
+          # back here as env expressions always gave "", so no PR was ever held
+          # for a key change (#792).
+          GPG_KEYS_CHANGED=false
+          GPG_CHANGES=""
           if [ -z "$KEY_FILES_CHANGED" ]; then
-            echo "No GPG key file changes detected (metadata and whitespace-only changes are ignored)"
+            echo "No GPG key file changes detected (metadata and space-only changes are ignored)"
             echo "gpg_keys_changed=false" >> "$GITHUB_ENV"
           else
             echo "GPG key file changes detected!"
             echo "$KEY_FILES_CHANGED"
+            GPG_KEYS_CHANGED=true
             echo "gpg_keys_changed=true" >> "$GITHUB_ENV"
 
             # Capture detailed changes for notification (only key files)
+            # The `--` lets git accept the path of a deleted key file.
             # shellcheck disable=SC2086 # KEY_FILES_CHANGED is a newline-separated path list; intentional word-split
-            GPG_CHANGES=$(git diff --stat $KEY_FILES_CHANGED | head -20)
+            GPG_CHANGES=$(git diff --stat -- $KEY_FILES_CHANGED | head -20)
             {
               echo "GPG_CHANGES<<EOF"
               echo "$GPG_CHANGES"
@@ -286,7 +298,7 @@ jobs:
 
             # Get more detailed change summary
             # shellcheck disable=SC2086 # KEY_FILES_CHANGED is a newline-separated path list; intentional word-split
-            GPG_DETAIL=$(git diff $KEY_FILES_CHANGED | grep -E '^\+\+\+|^---|\+.*fingerprint|\+.*Key ID' | head -30)
+            GPG_DETAIL=$(git diff -- $KEY_FILES_CHANGED | grep -E '^\+\+\+|^---|\+.*fingerprint|\+.*Key ID' | head -30)
             {
               echo "GPG_DETAIL<<EOF"
               echo "$GPG_DETAIL"
@@ -317,7 +329,8 @@ jobs:
           # Note skipped updates in the commit message. The PR is opened by the
           # separate auto-merge job, which builds its body from this commit
           # message (git log -1), so this is what carries the warning through
-          # to the PR — no cross-job output needed (issue #781).
+          # to the PR (issue #781). The warnings are for people only: the hold
+          # itself comes from the marker line added below (#792).
           if [ "$UPDATE_SKIPS" = "true" ]; then
             cat >> /tmp/commit-message.txt << 'EOF'
 
@@ -335,12 +348,12 @@ jobs:
           fi
 
           # Add GPG key changes to commit message if detected
-          if [ "${{ env.gpg_keys_changed }}" = "true" ]; then
-            cat >> /tmp/commit-message.txt << 'EOF'
+          if [ "$GPG_KEYS_CHANGED" = "true" ]; then
+            cat >> /tmp/commit-message.txt << EOF
 
           ⚠️ GPG Key Changes Detected:
 
-          ${{ env.GPG_CHANGES }}
+          ${GPG_CHANGES}
 
           Review the changes carefully before merging.
           EOF
@@ -352,7 +365,12 @@ jobs:
           and automatically merge if all tests pass.
 
           🤖 Generated with automated patch release system
+
           EOF
+
+          # The line the auto-merge job reads to decide whether to hold the PR.
+          # Always written; hold_marker fails if a flag has no value (#792).
+          hold_marker "gpg_keys_changed=$GPG_KEYS_CHANGED" "updates_skipped=$UPDATE_SKIPS" >> /tmp/commit-message.txt
 
           # Commit through the GitHub API, not git push, so GitHub signs it
           # (#1573): a required_signatures ruleset on main refuses unsigned
@@ -368,23 +386,30 @@ jobs:
 
       - name: Send CRITICAL notification for GPG key changes
         if: env.gpg_keys_changed == 'true'
+        # GPG_DETAIL holds text from downloaded key files. Pass it as a variable:
+        # an expression inside `run` would be executed as shell (#792).
+        env:
+          PATCH_BRANCH: ${{ env.PATCH_BRANCH }}
+          NEW_VERSION: ${{ env.new_version }}
+          GPG_CHANGES: ${{ env.GPG_CHANGES }}
+          GPG_DETAIL: ${{ env.GPG_DETAIL }}
         run: |
           # Build detailed notification message
           NOTIFICATION_MSG="🔐 CRITICAL: GPG Signing Key Changes Detected
 
-          Branch: ${{ env.PATCH_BRANCH }}
-          Version: ${{ env.new_version }}
+          Branch: ${PATCH_BRANCH}
+          Version: ${NEW_VERSION}
 
           SECURITY REVIEW REQUIRED
 
           Files changed:
-          ${{ env.GPG_CHANGES }}
+          ${GPG_CHANGES}
 
           Key details:
-          ${{ env.GPG_DETAIL }}
+          ${GPG_DETAIL}
 
           ⚠️ Action Required:
-          1. Review the changes at: ${{ github.server_url }}/${{ github.repository }}/tree/${{ env.PATCH_BRANCH }}
+          1. Review the changes at: ${{ github.server_url }}/${{ github.repository }}/tree/${PATCH_BRANCH}
           2. Verify fingerprints match official sources
           3. Check timing - did you expect this key change?
           4. Look for anomalies (unexpected keys, wrong fingerprints, suspicious timing)
@@ -472,6 +497,12 @@ jobs:
           fi
           echo "branch_exists=true" >> "$GITHUB_OUTPUT"
 
+          # Load the gate before checking out the patch branch: the code that
+          # decides a hold must come from the default branch, like this
+          # workflow, not from the branch being gated (#792).
+          # shellcheck source=bin/lib/ci-gates.sh
+          source bin/lib/ci-gates.sh
+
           # Extract version changes from the branch
           git fetch origin "$BRANCH_NAME"
           git checkout "$BRANCH_NAME"
@@ -488,25 +519,19 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-          # Detect GPG key changes from commit message
-          if grep -q "GPG Key Changes Detected" <<<"$COMMIT_MSG"; then
-            echo "gpg_keys_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "gpg_keys_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # Detect skipped updates the same way — the update step wrote this
-          # marker into the commit message on exit 2 (issue #781). The PR body
+          # Read the hold flags (gpg_keys_changed, updates_skipped) from the
+          # marker line the build step wrote. A missing or malformed line stops
+          # the job here, before a PR exists, instead of merging unheld (#792).
+          # Read every commit the branch adds, not only the last: a fix pushed
+          # on top has no marker, and must neither drop nor block the hold.
+          #
+          # Why skipped updates hold (issue #783): the PR body
           # is built from steps.check.outputs.updates_summary, which lists every
           # OUTDATED tool detected before any update was attempted; it cannot
           # tell a tool that was rewritten from one that stalled. So a PR can
-          # bullet a bump that never happened. Hold it for review rather than
-          # auto-merging an unreviewed partial update (issue #783).
-          if grep -q "Some version updates were skipped" <<<"$COMMIT_MSG"; then
-            echo "updates_skipped=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "updates_skipped=false" >> "$GITHUB_OUTPUT"
-          fi
+          # bullet a bump that never happened.
+          BRANCH_MSGS=$(git log origin/main..HEAD --pretty=%B)
+          hold_outputs "$BRANCH_MSGS" >> "$GITHUB_OUTPUT"
 
       # The compatibility-matrix update is intentionally NOT done here.
       # Pushing a second commit to the auto-patch branch invalidates the
@@ -552,9 +577,11 @@ jobs:
       # Two independent conditions hold a PR back from auto-merge: changed GPG
       # signing keys (key files only — metadata/date churn is ignored upstream
       # of here), and updates that were skipped (issue #783). They share one
-      # label so there is a single documented un-hold action, but each explains
-      # itself in its own comment. A moved Rust MSRV used to be a third; it is
-      # no longer something auto-patch can do (#1111).
+      # label, but each explains itself in its own comment. The label is only a
+      # marker: nothing reacts to its removal, so a held PR is merged by hand,
+      # with a merge commit like the auto-merge step below (#792). A moved Rust
+      # MSRV used to be a third; it is no longer something auto-patch can do
+      # (#1111).
       - name: Add hold label for changes requiring review
         if: |
           steps.branch_info.outputs.branch_exists == 'true' &&
@@ -579,7 +606,9 @@ jobs:
               --body "⚠️ **GPG Key Changes Detected** — auto-merge disabled.
 
           This release includes changes to GPG signing keys which require manual review.
-          Remove the \`hold/review-required\` label after verifying the key changes are legitimate."
+          After verifying the key changes are legitimate, merge this PR by hand with a
+          merge commit: \`gh pr merge ${PR_URL} --merge\`. Removing the
+          \`hold/review-required\` label does not merge it."
 
             echo "GPG key changes detected — PR held for manual review"
           fi
@@ -594,16 +623,19 @@ jobs:
           with no matching case in \`bin/lib/update-versions/updaters.sh\`.
 
           Check the \"Create auto-patch branch and apply updates\" step log for the
-          tool names, then remove the \`hold/review-required\` label to merge."
+          tool names. If the release is still good, merge this PR by hand with a merge
+          commit: \`gh pr merge ${PR_URL} --merge\`. Removing the
+          \`hold/review-required\` label does not merge it."
 
             echo "Skipped updates detected — PR held for manual review"
           fi
 
+      # == 'false', not != 'true': a missing output must not merge (#792).
       - name: Enable auto-merge (nothing held for review)
         if: |
           steps.branch_info.outputs.branch_exists == 'true' &&
-          steps.branch_info.outputs.gpg_keys_changed != 'true' &&
-          steps.branch_info.outputs.updates_skipped != 'true'
+          steps.branch_info.outputs.gpg_keys_changed == 'false' &&
+          steps.branch_info.outputs.updates_skipped == 'false'
         env:
           GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
