@@ -15,6 +15,8 @@ Every tagged release (`v*`) triggers the following pipeline:
    attached as a downloadable release asset (`sbom-<variant>.json`)
 1. **Record** — All signatures and attestations are recorded in the Rekor
    transparency log
+1. **Verify** — Each image is verified by tag with
+   `bin/verify-image-signature.sh`. If that fails, the release is not published
 
 ## How Keyless Signing Works
 
@@ -60,6 +62,34 @@ The SLSA provenance attestation includes:
 
 ## Verifying Images
 
+### Which reference to use
+
+A release tag points to an image index, which holds the amd64 image and its
+build attestation. `image-digests.txt` lists the index digest, the same one
+`docker pull` reports.
+
+| Reference                                         | Signature | Provenance and SBOM |
+| ------------------------------------------------- | --------- | ------------------- |
+| Tag (`:v1.0.0-minimal`)                           | Yes       | Yes                 |
+| Index digest from `image-digests.txt`             | Yes       | Yes                 |
+| Digest of the amd64 image inside the index        | Yes       | No                  |
+
+**Some images have no SBOM attestation**, whichever reference you use, because
+their SBOM is too large for Rekor. In recent releases that is `polyglot`;
+`image-digests.txt` marks them "provenance only". The default run of
+`verify-image-signature.sh` fails for these, so ask for the other two checks, and
+get the SBOM from the release asset `sbom-<variant>.json`:
+
+```bash
+./bin/verify-image-signature.sh --signature-only --provenance-only \
+  ghcr.io/OWNER/REPO:v1.0.0-polyglot
+```
+
+**Releases up to v4.24.1** signed and attested only the amd64 image, so
+verifying them by tag fails with "no signatures found". Use the digest from that
+release's `image-digests.txt`, which is the amd64 image's:
+`ghcr.io/OWNER/REPO@sha256:...`.
+
 ### Quick Verification
 
 ```bash
@@ -78,20 +108,20 @@ The SLSA provenance attestation includes:
 
 # Verify signature
 cosign verify \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
 
 # Verify SLSA provenance
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=slsaprovenance \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
 
 # Verify SBOM attestation
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=cyclonedx \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
@@ -132,7 +162,7 @@ gh release download v1.0.0 --pattern 'sbom-python-dev.json'
 
 ```bash
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=cyclonedx \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
@@ -184,6 +214,12 @@ For trusted registry enforcement, see
 
 ## Troubleshooting
 
+### "no signatures found" error
+
+- For releases up to v4.24.1, verify by digest instead of by tag. See
+  [Which reference to use](#which-reference-to-use).
+- Branch builds (e.g., `main-minimal`) are not signed.
+
 ### "no matching signatures" error
 
 - **Only release tags are signed.** Branch builds (e.g., `main-minimal`) are
@@ -197,10 +233,9 @@ For trusted registry enforcement, see
 - Attestations are added during the release job. Verify the release workflow
   completed without errors in GitHub Actions.
 - Use `cosign tree <image>` to inspect what's attached to an image.
-- **SBOM attestation is best-effort.** Very large images (e.g., `cloud-ops`
-  with K8s, Terraform, AWS, GCloud, and Cloudflare tools) produce SBOMs that
-  may exceed the Rekor transparency log entry size limit. In this case, the
-  image will still have a valid signature and SLSA provenance attestation, but
+- **SBOM attestation is best-effort.** Very large images (e.g., `polyglot`)
+  produce SBOMs that may exceed the Rekor transparency log entry size limit. In
+  this case, the image will still have a valid signature and SLSA provenance attestation, but
   the SBOM attestation will be missing. The SBOM itself is still uploaded as a
   release artifact.
 

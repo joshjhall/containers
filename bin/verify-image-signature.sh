@@ -22,33 +22,26 @@ set -euo pipefail
 # Default configuration
 GITHUB_REPO="${VERIFY_GITHUB_REPO:-}"
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
-CHECK_SIGNATURE=true
-CHECK_PROVENANCE=true
-CHECK_SBOM=true
+ONLY="" # The checks picked with --*-only flags; empty means all of them
 VERBOSE=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --signature-only)
-            CHECK_PROVENANCE=false
-            CHECK_SBOM=false
+            ONLY+=" signature "
             shift
             ;;
         --provenance-only)
-            CHECK_SIGNATURE=false
-            CHECK_SBOM=false
+            ONLY+=" provenance "
             shift
             ;;
         --sbom-only)
-            CHECK_SIGNATURE=false
-            CHECK_PROVENANCE=false
+            ONLY+=" sbom "
             shift
             ;;
         --all)
-            CHECK_SIGNATURE=true
-            CHECK_PROVENANCE=true
-            CHECK_SBOM=true
+            ONLY=""
             shift
             ;;
         --repo)
@@ -72,6 +65,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --repo OWNER/REPO   GitHub repository (auto-detected from image ref)"
             echo "  --verbose, -v       Show detailed output"
             echo "  --help, -h          Show this help"
+            echo ""
+            echo "The --*-only options can be combined to run several checks."
             echo ""
             echo "Examples:"
             echo "  $0 ghcr.io/myorg/containers:v1.0.0-minimal"
@@ -111,7 +106,13 @@ if [ -z "$GITHUB_REPO" ]; then
     fi
 fi
 
-CERTIFICATE_IDENTITY="^https://github.com/${GITHUB_REPO}"
+# The closing slash matters: without it, OWNER/REPO-other would match as well.
+CERTIFICATE_IDENTITY="^https://github\\.com/${GITHUB_REPO//./\\.}/"
+
+# wants CHECK: whether to run it.
+wants() {
+    [ -z "$ONLY" ] || [[ "$ONLY" == *" $1 "* ]]
+}
 
 # Check prerequisites
 check_prerequisites() {
@@ -131,53 +132,47 @@ log() {
 PASS_COUNT=0
 FAIL_COUNT=0
 
+# run_check LABEL COSIGN_ARGS...: run cosign on the image and count the result.
+# cosign's own output is shown with --verbose; its error is always shown.
+run_check() {
+    local label="$1" err="" rc=0
+    shift
+    set -- "$@" \
+        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
+        --certificate-oidc-issuer="${OIDC_ISSUER}" \
+        "${IMAGE_REF}"
+
+    if [ "$VERBOSE" = "true" ]; then
+        cosign "$@" 2>&1 || rc=$?
+    else
+        err=$(cosign "$@" 2>&1 >/dev/null) || rc=$?
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        echo "[PASS] ${label} verified"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        [ -z "$err" ] || /usr/bin/printf '%s\n' "$err" >&2
+        echo "[FAIL] ${label} verification failed" >&2
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+}
+
 verify_signature() {
     echo "Verifying Cosign signature..."
     log "  Certificate identity: ${CERTIFICATE_IDENTITY}"
     log "  OIDC issuer: ${OIDC_ISSUER}"
-
-    if cosign verify \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] Cosign signature verified"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] Cosign signature verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "Cosign signature" verify
 }
 
 verify_provenance() {
     echo "Verifying SLSA provenance attestation..."
-
-    if cosign verify-attestation \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        --type=slsaprovenance \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] SLSA provenance attestation verified"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] SLSA provenance attestation verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "SLSA provenance attestation" verify-attestation --type=slsaprovenance
 }
 
 verify_sbom() {
     echo "Verifying SBOM attestation..."
-
-    if cosign verify-attestation \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        --type=cyclonedx \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] SBOM attestation verified (CycloneDX)"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] SBOM attestation verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "SBOM attestation (CycloneDX)" verify-attestation --type=cyclonedx
 }
 
 # Main
@@ -187,17 +182,17 @@ echo "Verifying image: ${IMAGE_REF}"
 echo "GitHub repository: ${GITHUB_REPO}"
 echo ""
 
-if [ "$CHECK_SIGNATURE" = "true" ]; then
+if wants signature; then
     verify_signature
     echo ""
 fi
 
-if [ "$CHECK_PROVENANCE" = "true" ]; then
+if wants provenance; then
     verify_provenance
     echo ""
 fi
 
-if [ "$CHECK_SBOM" = "true" ]; then
+if wants sbom; then
     verify_sbom
     echo ""
 fi

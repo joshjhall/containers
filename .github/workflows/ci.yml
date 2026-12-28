@@ -1416,7 +1416,7 @@ jobs:
       - name: Install Syft
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
 
-      - name: Generate image digests, sign, and attest with Cosign
+      - name: Sign, attest and verify the images with Cosign
         id: digests
         env:
           COSIGN_EXPERIMENTAL: 1 # Enable keyless signing
@@ -1439,6 +1439,7 @@ jobs:
               if "$@"; then
                 return 0
               fi
+              [ $attempt -lt $max_attempts ] || break
               echo "Attempt $attempt failed. Waiting ${delay}s before retry..."
               sleep $delay
               delay=$((delay * 2))
@@ -1452,7 +1453,7 @@ jobs:
           echo "# Container Image Digests for Release ${VERSION}" > image-digests.txt
           echo "" >> image-digests.txt
           echo "All images are cryptographically signed with Cosign (keyless OIDC)." >> image-digests.txt
-          echo "Images include SLSA provenance and SBOM attestations." >> image-digests.txt
+          echo "Images include SLSA provenance and, unless noted below, SBOM attestations." >> image-digests.txt
           echo "Verify with: ./bin/verify-image-signature.sh <image>" >> image-digests.txt
           echo "" >> image-digests.txt
 
@@ -1463,15 +1464,19 @@ jobs:
             echo "## ${variant}" >> image-digests.txt
             echo "Image: ${IMAGE}" >> image-digests.txt
 
-            # Get digest
-            DIGEST=$(docker manifest inspect "${IMAGE}" | jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest')
+            # The digest the tag resolves to: an index holding the amd64 image
+            # and its build attestation. Signing only the image inside it left
+            # the tag unverifiable (#2086). Not piped: without pipefail, a
+            # failed lookup would go unnoticed.
+            DIGEST=$(docker buildx imagetools inspect "${IMAGE}" --format '{{.Manifest.Digest}}')
             echo "Digest: ${DIGEST}" >> image-digests.txt
 
             IMAGE_WITH_DIGEST="${IMAGE}@${DIGEST}"
 
-            # 1. Sign with Cosign
+            # 1. Sign with Cosign. --recursive also signs the images inside the
+            # index, so the amd64 image's own digest can be verified too.
             echo "Signing ${IMAGE}..."
-            retry cosign sign --yes "${IMAGE_WITH_DIGEST}"
+            retry cosign sign --yes --recursive "${IMAGE_WITH_DIGEST}"
 
             # 2. Generate and attest SLSA provenance
             echo "Generating SLSA provenance for ${variant}..."
@@ -1521,22 +1526,31 @@ jobs:
 
             # 3. Generate SBOM with Syft and attest
             echo "Generating SBOM for ${variant}..."
-            syft "${IMAGE_WITH_DIGEST}" -o cyclonedx-json="sbom-${variant}.json"
+            syft --platform linux/amd64 "${IMAGE_WITH_DIGEST}" -o cyclonedx-json="sbom-${variant}.json"
 
             echo "Attesting SBOM for ${variant}..."
+            checks=(--signature-only --provenance-only)
             if retry cosign attest --yes \
               --predicate "sbom-${variant}.json" \
               --type cyclonedx \
               "${IMAGE_WITH_DIGEST}"; then
               echo "Attestation: provenance + SBOM" >> image-digests.txt
+              checks+=(--sbom-only)
             else
               echo "⚠️ SBOM attestation failed for ${variant} (likely payload too large for rekor)" >&2
               echo "Attestation: provenance only (SBOM attestation failed)" >> image-digests.txt
+              echo "Verify with: --signature-only --provenance-only (SBOM: see sbom-${variant}.json)" >> image-digests.txt
             fi
             echo "" >> image-digests.txt
+
+            # 4. Verify by tag, as the release notes tell users to. A failure
+            # here fails the job, so the release isn't published.
+            for check in "${checks[@]}"; do
+              retry ./bin/verify-image-signature.sh "${check}" "${IMAGE}"
+            done
           done
 
-          echo "All images signed and attested successfully"
+          echo "All images signed, attested and verified by tag"
 
       - name: Upload the SBOMs, digests and provenance
         uses: actions/upload-artifact@v4
@@ -1599,7 +1613,7 @@ jobs:
           **Verify image signatures:**
           \`\`\`bash
           cosign verify \\
-            --certificate-identity-regexp='^https://github.com/${{ github.repository }}' \\
+            --certificate-identity-regexp='^https://github.com/${{ github.repository }}/' \\
             --certificate-oidc-issuer=https://token.actions.githubusercontent.com \\
             ghcr.io/${{ github.repository }}:${VERSION}-python-dev
           \`\`\`
