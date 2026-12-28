@@ -66,19 +66,20 @@ hold_marker() {
     command printf '%s: %s\n' "$HOLD_MARKER_KEY" "${held:-none}"
 }
 
-# hold_outputs <commit-message>
+# hold_outputs <commit-messages>
 #
 # Print <flag>=true|false for every flag in HOLD_FLAGS, ready for $GITHUB_OUTPUT.
-# Prints nothing and returns 1 unless the message has exactly one marker line
-# whose value is `none` or a comma-separated list of known flags.
+# Prints nothing and returns 1 unless the text has exactly one marker line whose
+# value is `none` or a comma-separated list of known flags. The text may hold
+# several commits' messages: a fix pushed onto a patch branch has no marker.
 hold_outputs() {
-    local lines value rest item flag out=""
+    local lines value rest item flag known out=""
     lines=$(command grep "^$HOLD_MARKER_KEY:" <<<"$1") || {
-        command echo "hold_outputs: no $HOLD_MARKER_KEY line in the commit message" >&2
+        command echo "hold_outputs: no $HOLD_MARKER_KEY line in the commit messages" >&2
         return 1
     }
     if [[ "$lines" == *$'\n'* ]]; then
-        command echo "hold_outputs: more than one $HOLD_MARKER_KEY line in the commit message" >&2
+        command echo "hold_outputs: more than one $HOLD_MARKER_KEY line in the commit messages" >&2
         return 1
     fi
     value="${lines#"$HOLD_MARKER_KEY: "}"
@@ -87,7 +88,11 @@ hold_outputs() {
         while [ -n "$rest" ]; do
             item="${rest%%,*}"
             rest="${rest#*,}"
-            if [[ -z "$item" || " ${HOLD_FLAGS[*]} " != *" $item "* ]]; then
+            known=false
+            for flag in "${HOLD_FLAGS[@]}"; do
+                if [ "$item" = "$flag" ]; then known=true; fi
+            done
+            if [ "$known" = "false" ]; then
                 command echo "hold_outputs: unknown flag '$item' in: $lines" >&2
                 return 1
             fi

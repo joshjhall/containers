@@ -46,10 +46,12 @@ comment explaining why). Remove the label after checking to let it merge:
   case, a refused pin shape, a failed rewrite). The PR body is built before
   updates run, so it would otherwise list a bump that never happened.
 
-The commit message carries the reasons as one line, `Auto-Patch-Holds:`, listing
-the flags or `none`. `bin/lib/ci-gates.sh` writes and reads it; the warning text
-around it is for people and can be reworded freely. If the line is missing or
-malformed, the job stops with a failure notification and opens no PR (#792).
+The generated commit's message carries the reasons as one line,
+`Auto-Patch-Holds:`, listing the flags or `none`. `bin/lib/ci-gates.sh` writes
+and reads it; the warning text around it is for people and can be reworded
+freely. Commits pushed on top of the branch do not affect it. If the line is
+missing, repeated or malformed, the job stops with a failure notification and
+opens no PR (#792).
 
 A minor Rust release is **not** a hold: auto-patch moves only the container's
 default Rust, never the MSRV or the build toolchain. See the

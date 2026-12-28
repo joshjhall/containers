@@ -485,6 +485,12 @@ jobs:
           fi
           echo "branch_exists=true" >> "$GITHUB_OUTPUT"
 
+          # Load the gate before checking out the patch branch: the code that
+          # decides a hold must come from the default branch, like this
+          # workflow, not from the branch being gated (#792).
+          # shellcheck source=bin/lib/ci-gates.sh
+          source bin/lib/ci-gates.sh
+
           # Extract version changes from the branch
           git fetch origin "$BRANCH_NAME"
           git checkout "$BRANCH_NAME"
@@ -504,15 +510,16 @@ jobs:
           # Read the hold flags (gpg_keys_changed, updates_skipped) from the
           # marker line the build step wrote. A missing or malformed line stops
           # the job here, before a PR exists, instead of merging unheld (#792).
+          # Read every commit the branch adds, not only the last: a fix pushed
+          # on top has no marker, and must neither drop nor block the hold.
           #
           # Why skipped updates hold (issue #783): the PR body
           # is built from steps.check.outputs.updates_summary, which lists every
           # OUTDATED tool detected before any update was attempted; it cannot
           # tell a tool that was rewritten from one that stalled. So a PR can
           # bullet a bump that never happened.
-          # shellcheck source=bin/lib/ci-gates.sh
-          source bin/lib/ci-gates.sh
-          hold_outputs "$COMMIT_MSG" >> "$GITHUB_OUTPUT"
+          BRANCH_MSGS=$(git log origin/main..HEAD --pretty=%B)
+          hold_outputs "$BRANCH_MSGS" >> "$GITHUB_OUTPUT"
 
       # The compatibility-matrix update is intentionally NOT done here.
       # Pushing a second commit to the auto-patch branch invalidates the

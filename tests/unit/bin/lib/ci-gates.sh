@@ -267,16 +267,16 @@ rejected() {
 test_hold_outputs_fails_closed() {
     # shellcheck source=bin/lib/ci-gates.sh
     source "$LIB"
-    local none='1||hold_outputs: no Auto-Patch-Holds line in the commit message'
+    local none='1||hold_outputs: no Auto-Patch-Holds line in the commit messages'
     assert_equals "$none" "$(rejected hold_outputs "")" "empty message"
     assert_equals "$none" \
         "$(rejected hold_outputs $'⚠️ GPG Key Changes Detected:\n⚠️ Some version updates were skipped')" \
         "warning prose is not a marker"
     assert_equals "$none" "$(rejected hold_outputs "see Auto-Patch-Holds: none")" "marker must start the line"
-    assert_equals '1||hold_outputs: more than one Auto-Patch-Holds line in the commit message' \
+    assert_equals '1||hold_outputs: more than one Auto-Patch-Holds line in the commit messages' \
         "$(rejected hold_outputs $'Auto-Patch-Holds: none\nAuto-Patch-Holds: updates_skipped')" "two markers"
     local value
-    for value in "" "bogus" "none,updates_skipped" "updates_skipped,"; do
+    for value in "" "bogus" "none,updates_skipped" "updates_skipped," "gpg_keys_changed updates_skipped"; do
         local bad="$value"
         case "$value" in
             none,*) bad="none" ;;
@@ -285,6 +285,16 @@ test_hold_outputs_fails_closed() {
         assert_equals "1||hold_outputs: unknown flag '$bad' in: Auto-Patch-Holds: $value" \
             "$(rejected hold_outputs "Auto-Patch-Holds: $value")" "value '$value'"
     done
+}
+
+# A fix commit pushed onto the patch branch has no marker of its own.
+test_hold_outputs_reads_several_commits() {
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$LIB"
+    assert_equals '0|gpg_keys_changed=true
+updates_skipped=false|' \
+        "$(rejected hold_outputs $'fix: later commit\n\nchore: release\n\nAuto-Patch-Holds: gpg_keys_changed\n')" \
+        "the marker is found below a later commit"
 }
 
 test_hold_marker_rejects_bad_flags() {
@@ -336,6 +346,36 @@ step_order() {
     done
 }
 
+# step_if NAME — print the step's multi-line `if:` condition on one line.
+step_if() {
+    step_text "$1" | command awk '
+        $0 == "if: |" { on = 1; next }
+        on && /^[a-z-]+:/ { exit }
+        on { printf "%s%s", sep, $0; sep = " " }'
+}
+
+# gpg_detection KEY_FILES — run the build step's real detection block with the
+# given changed-key list and print the flag it leaves for hold_marker.
+# shellcheck disable=SC2016  # expanded by the inner shell
+gpg_detection() {
+    local block
+    block=$(step_text "Create auto-patch branch and apply updates" | command awk '
+        $0 == "GPG_KEYS_CHANGED=false" { on = 1 }
+        $0 == "# Bump patch version" { exit }
+        on')
+    KEY_FILES_CHANGED="$1" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c '
+        git() { command echo "stub diff"; }
+        eval "$1" >/dev/null
+        command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"' _ "$block"
+}
+
+test_gpg_detection_sets_the_flag() {
+    assert_equals "false|" "$(gpg_detection "")" "no key file changed"
+    assert_equals "true|stub diff" "$(gpg_detection "lib/gpg-keys/x/pubring.kbx")" "a key file changed"
+    # Nothing outside the block above may reassign it before hold_marker reads it.
+    assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
+}
+
 # shellcheck disable=SC2016  # literal workflow text, not expansions
 test_hold_flags_are_wired() {
     # shellcheck source=bin/lib/ci-gates.sh
@@ -345,20 +385,28 @@ test_hold_flags_are_wired() {
         'cat > /tmp/commit-message.txt << EOF' \
         'hold_marker "gpg_keys_changed=$GPG_KEYS_CHANGED" "updates_skipped=$UPDATE_SKIPS" >> /tmp/commit-message.txt' \
         '"$GITHUB_REPOSITORY" "$BRANCH_NAME" . /tmp/commit-message.txt'
-    step_order "Get patch branch info" 'COMMIT_MSG=$(git log -1 --pretty=%B)' \
-        'source bin/lib/ci-gates.sh' 'hold_outputs "$COMMIT_MSG" >> "$GITHUB_OUTPUT"'
+    # The helper is loaded before the checkout, so the branch cannot supply it.
+    step_order "Get patch branch info" 'source bin/lib/ci-gates.sh' 'git checkout "$BRANCH_NAME"' \
+        'BRANCH_MSGS=$(git log origin/main..HEAD --pretty=%B)' \
+        'hold_outputs "$BRANCH_MSGS" >> "$GITHUB_OUTPUT"'
+    assert_equals "1" "$(step_text "Get patch branch info" | command grep -c '^source ')" \
+        "the helper is not loaded again after the checkout"
 
     # env.X is expanded before the step runs, so a value the step itself wrote
     # to $GITHUB_ENV always reads back empty.
     assert_not_contains "$(step_text "$build")" '${{ env.' "the build step reads no env expression"
 
-    local hold merge flag
-    hold=$(step_text "Add hold label for changes requiring review")
-    merge=$(step_text "Enable auto-merge (nothing held for review)")
+    # Built from HOLD_FLAGS and compared whole, operators included: any flag
+    # holds, and only all of them false merges.
+    local out="steps.branch_info.outputs" any="" all="" flag
     for flag in "${HOLD_FLAGS[@]}"; do
-        assert_contains "$hold" "steps.branch_info.outputs.$flag == 'true'" "$flag adds the hold label"
-        assert_contains "$merge" "steps.branch_info.outputs.$flag == 'false'" "$flag must be false to merge"
+        any+="${any:+ || }$out.$flag == 'true'"
+        all+=" && $out.$flag == 'false'"
     done
+    assert_equals "$out.branch_exists == 'true' && ($any)" \
+        "$(step_if "Add hold label for changes requiring review")" "any flag adds the hold label"
+    assert_equals "$out.branch_exists == 'true'$all" \
+        "$(step_if "Enable auto-merge (nothing held for review)")" "every flag must be false to merge"
 
     assert_empty "$(command grep -nE 'grep .*COMMIT_MSG' "$AUTO_PATCH" || true)" "no grep of the commit message remains"
 }
@@ -372,8 +420,10 @@ run_test test_wiring_check_rejects_broken_steps "The wiring check rejects each k
 run_test test_workflows_use_the_helpers "Both workflows call the helpers, with no inline copy"
 run_test test_hold_round_trip "Hold flags survive the marker round trip"
 run_test test_hold_outputs_fails_closed "hold_outputs rejects a missing or malformed marker"
+run_test test_hold_outputs_reads_several_commits "hold_outputs finds the marker among several commits"
 run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
+run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
 run_test test_hold_flags_are_wired "auto-patch.yml writes, reads and acts on every hold flag"
 
 generate_report
