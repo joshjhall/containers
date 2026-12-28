@@ -299,7 +299,7 @@ test_lint_toolchain_checksums_recorded() {
     local tool var version sha missing=0
     for tool in lefthook:LEFTHOOK_VERSION shellcheck:SHELLCHECK_VERSION rumdl:RUMDL_VERSION \
         dprint:DPRINT_VERSION shfmt:SHFMT_VERSION conform:CONFORM_VERSION taplo:TAPLO_VERSION \
-        just:JUST_VERSION actionlint:ACTIONLINT_VERSION; do
+        just:JUST_VERSION actionlint:ACTIONLINT_VERSION typos:TYPOS_VERSION; do
         var="${tool#*:}"
         tool="${tool%%:*}"
         version=$(command sed -nE "s/^${var}=\"\\\$\{${var}:-([^}]*)\}\"$/\1/p" "$DEV_TOOLS")

@@ -16,6 +16,10 @@ pre-commit:
     # collided with each other and with the commit itself ("Unable to create
     # .git/index.lock: File exists"). Ordering matters too: whitespace/EOF
     # fixers run before the formatters, so a formatter sees the final bytes.
+    #
+    # The shfmt, dprint, taplo, shellcheck, rumdl and typos hooks (here, below
+    # and in pre-push) skip when their tool is missing. CI cannot skip them:
+    # bin/check-hook-tools.sh fails there on a missing tool (#2081).
     - name: fixers
       group:
         parallel: false
@@ -48,6 +52,8 @@ pre-commit:
             glob: "*.sh"
             exclude:
               - "tests/results/**"
+            skip:
+              - run: "! command -v shfmt >/dev/null 2>&1"
             run: shfmt -w -i 4 -ci {staged_files}
             stage_fixed: true
 
@@ -69,6 +75,8 @@ pre-commit:
               # here. .devcontainer/** is NOT excluded in dprint.json, so it stays
               # lintable (2-space YAML indent enforced by the pretty_yaml plugin).
               - ".vscode/**"
+            skip:
+              - run: "! command -v dprint >/dev/null 2>&1"
             run: dprint fmt {staged_files}
             stage_fixed: true
 
@@ -84,6 +92,8 @@ pre-commit:
               # excluded there, so it stays lintable — leaving it out here let a
               # misformatted devcontainer.json through commit and then blocked the
               # push on `dprint check {all_files}`.
+            skip:
+              - run: "! command -v dprint >/dev/null 2>&1"
             run: dprint fmt {staged_files}
             stage_fixed: true
 
@@ -94,6 +104,8 @@ pre-commit:
             exclude:
               - "tests/results/**"
               - "target/**"
+            skip:
+              - run: "! command -v taplo >/dev/null 2>&1"
             run: taplo fmt {staged_files}
             stage_fixed: true
 
@@ -133,6 +145,8 @@ pre-commit:
             glob: "*.sh"
             exclude:
               - "tests/results/**"
+            skip:
+              - run: "! command -v shellcheck >/dev/null 2>&1"
             run: shellcheck --severity=warning {staged_files}
 
           # --- Markdown linting + formatting (rumdl) ---
@@ -146,6 +160,8 @@ pre-commit:
             exclude:
               - "CHANGELOG.md"
               - "tests/results/**"
+            skip:
+              - run: "! command -v rumdl >/dev/null 2>&1"
             run: rumdl check {staged_files}
 
           # Prose linting — warn-only. Skips until `vale sync` has fetched styles.
@@ -339,6 +355,8 @@ pre-push:
     # falls back to a full-tree scan when there's no push file list (e.g.
     # first push of a branch, or when only non-tracked paths changed).
     typos:
+      skip:
+        - run: "! command -v typos >/dev/null 2>&1"
       run: |
         # Normalize {push_files} to a newline-separated list. Do NOT wrap the
         # template in files="{push_files}" — with 2+ files lefthook expands it
@@ -397,14 +415,20 @@ pre-push:
 
     dprint-yaml-check:
       glob: "*.{yml,yaml}"
+      skip:
+        - run: "! command -v dprint >/dev/null 2>&1"
       run: dprint check {all_files}
 
     dprint-json-check:
       glob: "*.json"
+      skip:
+        - run: "! command -v dprint >/dev/null 2>&1"
       run: dprint check {all_files}
 
     taplo-check:
       glob: "*.toml"
+      skip:
+        - run: "! command -v taplo >/dev/null 2>&1"
       run: taplo fmt --check {all_files}
 
     # --- Dependency CVE scanning ---

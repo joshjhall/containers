@@ -1,6 +1,6 @@
 # GitHub Actions Pinning Policy
 
-Third-party GitHub Actions are pinned to full commit SHAs. This is
+Every GitHub Action this repo uses is pinned to a full commit SHA. This is
 defense-in-depth against supply-chain tampering: a mutable tag (`@v3`,
 `@v0.36.0`, `@stable`) can be force-pushed to point at a different commit —
 accidentally, or via an upstream account/repo compromise — so a workflow starts
@@ -9,24 +9,17 @@ executing different code **with no diff in this repository**. The
 to `secrets.CONTAINERS_DB_PAT`.
 
 Filed as issue #650, surfaced by the adversarial pre-PR review on #641 (PR #649).
+Until #2081, GitHub's own actions (`actions/*`, `github/*`) were exempt.
 
 ## Policy
 
-| Action owner                        | Class       | Ref requirement                          |
-| ----------------------------------- | ----------- | ---------------------------------------- |
-| `actions/*`, `github/*`             | First-party | MAY stay on a major tag (`@v4`)          |
-| everything else (`docker/*`, `dtolnay/*`, `Swatinem/*`, `aquasecurity/*`, `sigstore/*`, `anchore/*`, `hadolint/*`, `softprops/*`, `gitleaks/*`, `extractions/*`, `lewagon/*`, `pascalgn/*`, …) | Third-party | MUST be a full 40-hex commit SHA + `# version` comment |
+| Reference                                 | Requirement                                |
+| ----------------------------------------- | ------------------------------------------ |
+| Any action, GitHub's own included         | Full 40-hex commit SHA + `# vX.Y.Z` comment |
+| `dtolnay/rust-toolchain`                  | Full 40-hex commit SHA + `# stable branch` |
+| Local (`./.github/…`)                     | None: it is this repo's own code           |
 
-Rationale for the split:
-
-- **First-party (`actions/*`, `github/*`)** are operated by GitHub itself and
-  share the runner's trust boundary. Pinning them buys little — an attacker who
-  can rewrite `actions/checkout` already controls the platform — and their major
-  tags churn constantly, so pinning would create ongoing update noise. They are
-  left on major tags by deliberate exception.
-- **Third-party** actions are the real exposure: independent maintainers,
-  independent account security, tags the maintainer (or an attacker who
-  compromises them) can move. These are pinned to an immutable commit SHA.
+This applies to `.github/workflows/` and `.github/actions/`.
 
 ## Format
 
@@ -43,8 +36,9 @@ normalizes the spacing before `#` to a single space, so write it that way.
 
 ### Notes on specific pins
 
-- **`dtolnay/rust-toolchain@<sha>  # stable branch`** — this action selects the
-  Rust channel from a *branch* (`stable`), not a release tag. The pinned SHA is
+- **`dtolnay/rust-toolchain@<sha> # stable branch`** — the one exception to the
+  version comment. This action publishes no `vX.Y.Z` release and selects the Rust
+  channel from a *branch* (`stable`). The pinned SHA is
   the tip of the `stable` branch at pin time; its `action.yml` keeps
   `default: stable`, so input-less usages still install live stable at runtime.
   Only the action's own code is frozen — the toolchain it installs is not.
@@ -59,7 +53,11 @@ normalizes the spacing before `#` to a single space, so write it that way.
 
 ## Updating a pin
 
-To bump a third-party action:
+Pins are bumped by hand for now, except `aquasecurity/trivy-action`, which the
+weekly auto-patch updates. How to keep the rest current is an open decision:
+[#2100](https://github.com/joshjhall/containers/issues/2100).
+
+To bump an action:
 
 1. Resolve the new SHA for the desired tag:
 
@@ -72,13 +70,10 @@ To bump a third-party action:
 
 1. Run `just test` (the guard test below runs under `./tests/run_unit_tests.sh`).
 
-Dependabot can also be configured to bump SHA pins while preserving the comment;
-that is not yet wired up here.
-
 ## CI guard
 
 `tests/unit/action-pinning.sh` enforces this policy on every CI run (via
 `./tests/run_unit_tests.sh`, invoked from `.github/workflows/ci.yml`). It fails
-if any third-party `uses:` is not SHA-pinned, or if a SHA-pinned action is
-missing its `# version` comment. A new unpinned third-party action therefore
-cannot land silently.
+if any `uses:` line lacks the SHA or its version comment, or is written in a
+form the guard does not recognise (quoted, inline map, `docker://`). A new
+unpinned action therefore cannot land silently.

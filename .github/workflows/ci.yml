@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # Fetch full history for Gitleaks to scan commit ranges
 
@@ -65,7 +65,7 @@ jobs:
       # Public repo, so no token needed. Shallow: only the current tools/ and
       # schema/ trees are read, never history.
       - name: Checkout containers-db (for vendored catalog validation)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: joshjhall/containers-db
           path: _containers-db
@@ -99,7 +99,7 @@ jobs:
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
 
       - name: Checkout librarian (for the memory-bundle gate)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: joshjhall/librarian
           ref: ${{ steps.librarian.outputs.ref }}
@@ -297,6 +297,15 @@ jobs:
           sudo install -m 0755 "$WORK/taplo" /usr/local/bin/taplo
           taplo --version
 
+          # typos — spell checker (musl static build)
+          V=$(pin TYPOS_VERSION)
+          fetch_tool typos "$V" \
+            "https://github.com/crate-ci/typos/releases/download/v${V}/typos-v${V}-x86_64-unknown-linux-musl.tar.gz" \
+            "$WORK/typos.tar.gz"
+          tar -xzf "$WORK/typos.tar.gz" -C "$WORK" ./typos
+          sudo install -m 0755 "$WORK/typos" /usr/local/bin/typos
+          typos --version
+
           # just — command runner (release tag has no `v` prefix)
           V=$(pin JUST_VERSION)
           fetch_tool just "$V" \
@@ -395,6 +404,11 @@ jobs:
           # --base-branch lets conform enumerate just the PR's commits.
           conform enforce --base-branch "origin/${BASE_REF}"
 
+      # The hooks below skip when their tool is missing, and the formatter
+      # hooks rewrite files and exit 0. This step fails on both (#2081).
+      - name: Check formatting and spelling (no skips)
+        run: bin/check-hook-tools.sh
+
       - name: Run linting (lefthook)
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -461,7 +475,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results
           path: tests/results/
@@ -476,7 +490,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -531,7 +545,7 @@ jobs:
       macos_separate: ${{ steps.matrix.outputs.macos_separate }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -565,7 +579,7 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Force HTTPS for git dependencies
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
@@ -582,7 +596,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo registry and build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -690,7 +704,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Force HTTPS for git dependencies
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
@@ -788,7 +802,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx-resilient
@@ -926,7 +940,7 @@ jobs:
             extra_suites: mise
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -999,7 +1013,7 @@ jobs:
 
       - name: Upload integration test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integration-test-results-${{ matrix.variant.name }}
           path: tests/results/
@@ -1028,7 +1042,7 @@ jobs:
             codename: trixie
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx-resilient
@@ -1092,7 +1106,7 @@ jobs:
       packages: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -1117,7 +1131,7 @@ jobs:
 
       - name: Upload security test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: security-test-results
           path: tests/results/security-test-results.txt
@@ -1154,7 +1168,7 @@ jobs:
         variant: [minimal]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -1254,7 +1268,7 @@ jobs:
       # SARIF is still uploaded as a workflow artifact below.
       # continue-on-error guards against any other transient ref race.
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: |
           always()
           && hashFiles(format('trivy-results-{0}.sarif', matrix.variant)) != ''
@@ -1283,7 +1297,7 @@ jobs:
           skip-setup-trivy: "true"
 
       - name: Upload Trivy scan results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && hashFiles(format('trivy-results-{0}.sarif', matrix.variant)) != ''
         with:
           name: trivy-results-${{ matrix.variant }}
@@ -1291,7 +1305,7 @@ jobs:
           retention-days: 30
 
       - name: Upload SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && hashFiles(format('sbom-{0}.json', matrix.variant)) != ''
         with:
           name: sbom-${{ matrix.variant }}
@@ -1310,7 +1324,7 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx-resilient
@@ -1341,7 +1355,7 @@ jobs:
           done
 
       - name: Upload benchmark results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: benchmark-results
           path: benchmark-results.json
@@ -1397,7 +1411,7 @@ jobs:
       id-token: write # Required for Cosign OIDC keyless signing
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -1553,7 +1567,7 @@ jobs:
           echo "All images signed, attested and verified by tag"
 
       - name: Upload the SBOMs, digests and provenance
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-attestations
           path: |
@@ -1582,7 +1596,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Extract version from tag
         id: version
@@ -1642,7 +1656,7 @@ jobs:
           EOF
 
       - name: Download the stibbons binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           # The run has other artifacts too; take only the binaries.
@@ -1650,7 +1664,7 @@ jobs:
           merge-multiple: true
 
       - name: Download the SBOMs, digests and provenance
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-attestations
 

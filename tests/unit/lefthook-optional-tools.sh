@@ -52,6 +52,14 @@ OPTIONAL_TOOLS=(
     "vale|(^|[^-[:alnum:]_])vale([^-[:alnum:]_]|$)"
     "osv-scanner|(^|[^-[:alnum:]_])osv-scanner([^-[:alnum:]_]|$)"
     "conform|(^|[^-[:alnum:]_])conform([^-[:alnum:]_]|$)"
+    "shfmt|(^|[^-[:alnum:]_])shfmt([^-[:alnum:]_]|$)"
+    "dprint|(^|[^-[:alnum:]_])dprint([^-[:alnum:]_]|$)"
+    "taplo|(^|[^-[:alnum:]_])taplo([^-[:alnum:]_]|$)"
+    # Not a match: actionlint's `-shellcheck "shellcheck …"` argument. actionlint
+    # turns that rule off by itself when shellcheck is missing.
+    "shellcheck|(^|[^-\"[:alnum:]_])shellcheck([^-[:alnum:]_]|$)"
+    "rumdl|(^|[^-[:alnum:]_])rumdl([^-[:alnum:]_]|$)"
+    "typos|(^|[^-[:alnum:]_])typos([^-[:alnum:]_]|$)"
     "cargo-deny|(^|[^-[:alnum:]_])cargo[[:space:]]+deny([^-[:alnum:]_]|$)"
 )
 
@@ -126,6 +134,9 @@ test_every_optional_tool_hook_has_a_skip_guard() {
             skip=$(lh_skip_json "$name")
             case "$skip" in
                 null | "") unguarded="$unguarded $name(needs:$tool)" ;;
+                # A guard that probes some other tool never fires for this one.
+                *"$tool"*) ;;
+                *) unguarded="$unguarded $name(guard-ignores:$tool)" ;;
             esac
         done < <(lh_commands)
     done
