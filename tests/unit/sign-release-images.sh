@@ -85,7 +85,7 @@ case "$cmd" in
         ;;
     verify | verify-attestation)
         [ "$type" != "${FAKE_VERIFY_FAIL:-}" ] || { echo "Error: rejected" >&2; exit 1; }
-        [[ "https://github.com/o/r/.github/workflows/ci.yml@refs/tags/v1.2.3" =~ $identity ]] || exit 1
+        [[ "https://github.com/${FAKE_SIGNER_REPO:-o/r}/.github/workflows/ci.yml@refs/tags/v1.2.3" =~ $identity ]] || exit 1
         [ -n "$identity" ] && [ "$issuer" = https://token.actions.githubusercontent.com ] || exit 1
         [ -e "$WORK/signed/$digest.$type" ] || { echo "Error: no signatures found" >&2; exit 1; }
         ;;
@@ -149,6 +149,8 @@ test_release_notes_command_works() {
     assert_contains "$(/usr/bin/cat "$WORK/documented.sh")" "ghcr.io/o/r:$VERSION-python-dev" "the notes have a verify command"
     _run documented.sh
     assert_equals 0 "$RC" "it succeeds on the signed image ($OUT)"
+    _run documented.sh FAKE_SIGNER_REPO=o/r-other
+    assert_not_equals 0 "$RC" "it rejects a signature made by another repo"
 }
 
 test_failures_stop_the_release() {
@@ -166,6 +168,14 @@ test_failures_stop_the_release() {
     done
 }
 
+test_other_signers_are_rejected() {
+    require_yq || return 0
+    _setup
+    _run sign.sh FAKE_SIGNER_REPO=o/r-other
+    assert_not_equals 0 "$RC" "a signature made by a repo whose name starts the same fails the step"
+    assert_contains "$OUT" "Cosign signature verification failed" "because it doesn't verify"
+}
+
 test_missing_sbom_attestation_is_tolerated() {
     require_yq || return 0
     _setup
@@ -178,6 +188,7 @@ test_missing_sbom_attestation_is_tolerated() {
 run_test test_every_variant_verifies_by_tag "Every variant verifies by tag"
 run_test test_release_notes_command_works "The command in the release notes works"
 run_test test_failures_stop_the_release "Failures stop the release"
+run_test test_other_signers_are_rejected "Signatures from other repos are rejected"
 run_test test_missing_sbom_attestation_is_tolerated "A missing SBOM attestation is tolerated"
 
 generate_report

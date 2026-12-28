@@ -97,20 +97,20 @@ release's `image-digests.txt`, which is the amd64 image's:
 
 # Verify signature
 cosign verify \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
 
 # Verify SLSA provenance
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=slsaprovenance \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
 
 # Verify SBOM attestation
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=cyclonedx \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
@@ -151,7 +151,7 @@ gh release download v1.0.0 --pattern 'sbom-python-dev.json'
 
 ```bash
 cosign verify-attestation \
-  --certificate-identity-regexp='^https://github.com/OWNER/REPO' \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=cyclonedx \
   ghcr.io/OWNER/REPO:v1.0.0-minimal

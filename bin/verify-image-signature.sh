@@ -111,7 +111,8 @@ if [ -z "$GITHUB_REPO" ]; then
     fi
 fi
 
-CERTIFICATE_IDENTITY="^https://github.com/${GITHUB_REPO}"
+# The closing slash matters: without it, OWNER/REPO-other would match as well.
+CERTIFICATE_IDENTITY="^https://github\\.com/${GITHUB_REPO//./\\.}/"
 
 # Check prerequisites
 check_prerequisites() {
