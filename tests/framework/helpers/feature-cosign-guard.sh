@@ -159,14 +159,14 @@ STUB
             in_guard && /^}[[:space:]]*$/ { done = 1 }
             END { exit !done }
         ' >"$dir/feature-script" || {
-        # No column-0 `}` closed the guard within 3 lines (a one-line
-        # `require_cosign || exit 1`, an indented brace, a longer block): the
-        # copy could run code past the guard on the host. Refuse, with a
-        # status no assertion expects.
-        command printf 'guard not truncatable in: %s\nrc=missing\n' "$script"
-        command rm -rf "$dir"
-        return 0
-    }
+            # No column-0 `}` closed the guard within 3 lines (a one-line
+            # `require_cosign || exit 1`, an indented brace, a longer block): the
+            # copy could run code past the guard on the host. Refuse, with a
+            # status no assertion expects.
+            command printf 'guard not truncatable in: %s\nrc=missing\n' "$script"
+            command rm -rf "$dir"
+            return 0
+        }
     echo 'echo PAST_GUARD; exit 0' >>"$dir/feature-script"
 
     # Refuse any write redirection to a real path (bash opens the target

@@ -158,9 +158,9 @@ evidence_cell_source_build() {
     out="$(command jq --arg os "$os" --arg osv "$osv" --arg arch "$arch" \
         "$_EM_SOURCE_BUILD_JQ"'em_source_build($os; $osv; $arch)' "$file")" &&
         { [ "$out" = true ] || [ "$out" = false ]; } || {
-        command echo "evidence_cell_source_build: unreadable catalog entry for $tool@$version at $file" >&2
-        return 1
-    }
+            command echo "evidence_cell_source_build: unreadable catalog entry for $tool@$version at $file" >&2
+            return 1
+        }
     command echo "$out"
 }
 

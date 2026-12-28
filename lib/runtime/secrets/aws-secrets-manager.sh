@@ -214,9 +214,9 @@ check_secret_rotation() {
         --secret-id "$AWS_SECRET_NAME" \
         --region "$region" \
         --output json 2>&1) || {
-        log_warning "Failed to check secret rotation: $metadata"
-        return 1
-    }
+            log_warning "Failed to check secret rotation: $metadata"
+            return 1
+        }
 
     # Check if rotation is enabled
     local rotation_enabled

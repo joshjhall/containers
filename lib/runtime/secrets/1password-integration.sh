@@ -65,9 +65,9 @@ op_connect_load_secrets() {
     local health_check
     health_check=$(curl -s -w "%{http_code}" -o /dev/null \
         "${OP_CONNECT_HOST}/health" 2>&1) || {
-        log_error "Failed to connect to 1Password Connect server"
-        return 2
-    }
+            log_error "Failed to connect to 1Password Connect server"
+            return 2
+        }
 
     if [ "$health_check" != "200" ]; then
         log_error "1Password Connect server health check failed (HTTP $health_check)"
@@ -84,9 +84,9 @@ op_connect_load_secrets() {
         vaults_response=$(curl -s -w '\n%{http_code}' \
             -H "Authorization: Bearer ${OP_CONNECT_TOKEN}" \
             "${OP_CONNECT_HOST}/v1/vaults" 2>/dev/null) || {
-            log_error "Failed to list vaults from Connect server"
-            return 3
-        }
+                log_error "Failed to list vaults from Connect server"
+                return 3
+            }
 
         local vaults_http_code="${vaults_response##*$'\n'}"
         local vaults="${vaults_response%$'\n'*}"
@@ -129,9 +129,9 @@ op_connect_load_secrets() {
             item_response=$(curl -s -w '\n%{http_code}' \
                 -H "Authorization: Bearer ${OP_CONNECT_TOKEN}" \
                 "${api_url}?filter=title%20eq%20%22${encoded_name}%22" 2>/dev/null) || {
-                log_warning "Failed to retrieve item '$item_name'"
-                continue
-            }
+                    log_warning "Failed to retrieve item '$item_name'"
+                    continue
+                }
 
             local item_http_code="${item_response##*$'\n'}"
             item="${item_response%$'\n'*}"
@@ -155,9 +155,9 @@ op_connect_load_secrets() {
             item_details=$(curl -s \
                 -H "Authorization: Bearer ${OP_CONNECT_TOKEN}" \
                 "${OP_CONNECT_HOST}/v1/vaults/${vault_id}/items/${item_id}" 2>&1) || {
-                log_warning "Failed to retrieve item details for '$item_name'"
-                continue
-            }
+                    log_warning "Failed to retrieve item details for '$item_name'"
+                    continue
+                }
 
             # Extract fields and export as environment variables
             while IFS=$'\t' read -r field_label field_value; do

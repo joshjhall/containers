@@ -91,9 +91,9 @@ if [ -f "${BUILD_TEMP}/claude-install.sh" ]; then
     # Pass the channel (stable or latest) to the installer
     log_command "Installing Claude Code for user $TARGET_USER (channel: ${CLAUDE_CHANNEL})" \
         su -c "cd '$USER_HOME' && bash ${BUILD_TEMP}/claude-install.sh ${CLAUDE_CHANNEL}" "$TARGET_USER" || {
-        log_warning "Claude Code installation failed"
-        log_warning "Claude Code will not be available in this container"
-    }
+            log_warning "Claude Code installation failed"
+            log_warning "Claude Code will not be available in this container"
+        }
 
     # Create system-wide symlink if installation succeeded
     if [ -f "$USER_HOME/.local/bin/claude" ]; then
@@ -361,13 +361,13 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
 
     log_command "Installing @modelcontextprotocol/server-filesystem" \
         npm install -g --silent @modelcontextprotocol/server-filesystem || {
-        log_warning "Failed to install filesystem MCP server"
-    }
+            log_warning "Failed to install filesystem MCP server"
+        }
 
     log_command "Installing bash-language-server" \
         npm install -g --silent bash-language-server || {
-        log_warning "Failed to install bash-language-server"
-    }
+            log_warning "Failed to install bash-language-server"
+        }
 
     # Verify bash-language-server installation
     if command -v bash-language-server &>/dev/null; then
@@ -404,21 +404,21 @@ if command -v node &>/dev/null && command -v npm &>/dev/null; then
                 npm_package=$(mcp_registry_get_npm_package "$mcp_name")
                 log_command "Installing $npm_package" \
                     npm install -g --silent "$npm_package" || {
-                    log_warning "Failed to install $npm_package"
-                }
+                        log_warning "Failed to install $npm_package"
+                    }
             elif [ "$pkg_type" = "uvx" ]; then
                 # uvx-type packages need uv installed (provides uvx command)
                 if ! command -v uvx &>/dev/null; then
                     if command -v pip &>/dev/null; then
                         log_command "Installing uv (provides uvx for $mcp_name)" \
                             pip install --quiet uv || {
-                            log_warning "Failed to install uv - $mcp_name may not work at runtime"
-                        }
+                                log_warning "Failed to install uv - $mcp_name may not work at runtime"
+                            }
                     elif command -v pip3 &>/dev/null; then
                         log_command "Installing uv (provides uvx for $mcp_name)" \
                             pip3 install --quiet uv || {
-                            log_warning "Failed to install uv - $mcp_name may not work at runtime"
-                        }
+                                log_warning "Failed to install uv - $mcp_name may not work at runtime"
+                            }
                     else
                         log_warning "pip not available - cannot install uv for $mcp_name"
                         log_warning "Add INCLUDE_PYTHON=true to enable uvx-based MCP servers"

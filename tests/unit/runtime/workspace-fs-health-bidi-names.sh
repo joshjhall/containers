@@ -380,7 +380,7 @@ test_xattr_report_escapes_bidi() {
 
     local output
     output=$(FS_HEALTH_XATTR_PROBE="$(xattr_probe_stub 1)" \
-    LC_ALL=C.UTF-8 run_fs_health_stderr sensitive)
+        LC_ALL=C.UTF-8 run_fs_health_stderr sensitive)
 
     assert_refusal_escapes_bidi "$output" "symlink xattr returns ELOOP"
     assert_refusal_escapes_bidi "$output" "ls-files -s |"

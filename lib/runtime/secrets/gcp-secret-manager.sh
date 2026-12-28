@@ -164,9 +164,9 @@ load_secrets_from_gcp() {
         secret_value=$(gcloud secrets versions access "$version" \
             --secret="$secret_name" \
             --project="$project_id" 2>&1) || {
-            log_warning "Failed to retrieve secret '$secret_name': $secret_value"
-            continue
-        }
+                log_warning "Failed to retrieve secret '$secret_name': $secret_value"
+                continue
+            }
 
         if [ -z "$secret_value" ]; then
             log_warning "Secret '$secret_name' is empty, skipping"
