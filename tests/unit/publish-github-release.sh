@@ -46,7 +46,9 @@ save() { command jq "$@" "$db" >"$db.new" && command mv "$db.new" "$db"; }
 
 if [ "$1 $2" = "release upload" ]; then
     # The parent is the script. It handles the signal once this upload ends.
-    [ "${FAKE_UPLOAD:-ok}" != term ] || kill -TERM "$PPID"
+    case "${FAKE_UPLOAD:-ok}" in
+        INT | TERM) kill -s "$FAKE_UPLOAD" "$PPID" ;;
+    esac
     [ "${FAKE_UPLOAD:-ok}" != fail ] || exit 1
     if [ "${FAKE_UPLOAD:-ok}" = once ] && [ ! -e "$WORK/failed" ]; then
         : >"$WORK/failed"
@@ -248,6 +250,11 @@ test_failed_run_can_be_repeated() {
     command rm "$WORK/sleeps"
     _run FAKE_UPLOAD=fail RELEASE_RETRY_DELAY=3 -- "$TAG" notes.md "${FILES[@]}"
     assert_equals "3 6" "$(command paste -sd ' ' "$WORK/sleeps")" "the first wait can be set"
+    : >"$WORK/calls"
+    _run RELEASE_RETRY_DELAY=1.5 -- "$TAG" notes.md "${FILES[@]}"
+    assert_equals 1 "$RC" "a wait that can't be doubled is refused"
+    assert_contains "$OUT" "must be a whole number of seconds, not '1.5'" "it says why"
+    assert_equals 0 "$(command wc -l <"$WORK/calls" | command tr -d ' ')" "before anything is sent to GitHub"
     _run -- "$TAG" notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "the second run finishes the draft ($OUT)"
     assert_equals "1 false" "$(_state '"\(length) \(.[0].draft)"')" "there is one release, published"
@@ -314,12 +321,23 @@ test_rehearsal() {
     assert_equals 1 "$RC" "a rehearsal reports an incomplete draft"
     assert_equals 5 "$(_state '[.[].id] | join(",")')" "and still deletes it"
 
-    # What a cancelled workflow run does.
-    _setup "[$other]"
-    _run FAKE_UPLOAD=term -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
-    assert_equals 143 "$RC" "a rehearsal stopped by TERM reports it"
-    assert_equals 1 "$(command grep -c 'release upload' "$WORK/calls")" "it had started uploading"
-    assert_equals 5 "$(_state '[.[].id] | join(",")')" "and its draft is deleted"
+    # A cancelled workflow run gets INT, then TERM. A suite started in the
+    # background ignores INT, and bash can't trap a signal it was started
+    # ignoring, so that case needs GNU env to undo it.
+    local sig
+    local -a reset
+    for sig in TERM INT; do
+        reset=()
+        if [ "$sig" = INT ]; then
+            /usr/bin/env --default-signal=INT true 2>/dev/null || continue
+            reset=(/usr/bin/env --default-signal=INT)
+        fi
+        _setup "[$other]"
+        _run "FAKE_UPLOAD=$sig" ${reset[@]+"${reset[@]}"} -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
+        assert_equals "$((128 + $(kill -l "$sig")))" "$RC" "a rehearsal stopped by $sig reports it"
+        assert_equals 1 "$(command grep -c 'release upload' "$WORK/calls")" "it had started uploading ($sig)"
+        assert_equals 5 "$(_state '[.[].id] | join(",")')" "and its draft is deleted ($sig)"
+    done
 
     _setup '[]'
     _run "FAKE_API_FAIL=DELETE repos/o/r/releases/77" -- --rehearse rehearsal-1 notes.md "${FILES[@]}"

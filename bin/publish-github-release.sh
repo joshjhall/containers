@@ -16,8 +16,8 @@
 # Environment: GH_REPO (owner/name) and gh authentication are required.
 #              RELEASE_SHA is the commit the assets were built from; required
 #              unless rehearsing. TAG must point at it.
-#              RELEASE_RETRY_DELAY is the seconds before the first upload retry;
-#              it doubles after each failure.
+#              RELEASE_RETRY_DELAY is the seconds before the first upload retry,
+#              a whole number; it doubles after each failure.
 #
 # Exit: 0 when the release is published and complete (or the rehearsal passed),
 #       1 on any failure, 2 on wrong usage.
@@ -53,6 +53,8 @@ if [ "$REHEARSE" = true ] && [[ "$TAG" == v* ]]; then
     _die "a rehearsal can't use a release tag ($TAG)"
 fi
 [ "$REHEARSE" = true ] || [ -n "${RELEASE_SHA:-}" ] || _die "RELEASE_SHA is not set"
+[[ "$RETRY_DELAY" =~ ^(0|[1-9][0-9]*)$ ]] ||
+    _die "RELEASE_RETRY_DELAY must be a whole number of seconds, not '$RETRY_DELAY'"
 API="repos/$GH_REPO/releases"
 
 # An unmatched glob arrives here as a literal name, so this catches it too.
