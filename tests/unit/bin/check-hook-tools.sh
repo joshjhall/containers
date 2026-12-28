@@ -133,6 +133,16 @@ test_unstaged_deletion_is_not_checked() {
         "rumdl gets the other file, its space intact"
 }
 
+# The tool would read it as an option, e.g. print its help and exit 0.
+test_option_like_file_name_is_refused() {
+    make_fixture
+    : >"$FIX/repo/--help"
+    clean_git add -- --help
+    run_script
+    assert_equals "2" "$RC" "a tracked file named --help: exit 2"
+    assert_contains "$OUT" 'starts with "-": --help' "the message names the file"
+}
+
 # Otherwise a wrong pathspec would check nothing and pass.
 test_empty_file_list_fails() {
     make_fixture
@@ -165,6 +175,7 @@ run_test test_each_finding_fails "each tool's finding fails the run"
 run_test test_checks_never_write "the tools run in check-only form"
 run_test test_only_tracked_files_are_checked "only tracked files are checked"
 run_test test_unstaged_deletion_is_not_checked "an unstaged deletion is not checked"
+run_test test_option_like_file_name_is_refused "an option-like file name is refused"
 run_test test_empty_file_list_fails "an empty file list is an error"
 run_test test_ci_runs_it_before_lefthook "CI runs the check before lefthook"
 

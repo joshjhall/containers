@@ -49,6 +49,13 @@ start() {
     # git still lists a file deleted but not staged; no tool can read it.
     command git ls-files -z -- "${specs[@]}" >"$work/$name.tracked"
     while IFS= read -r -d '' file; do
+        # Read as an option, a name like `--help` could turn the check off.
+        case "$file" in
+            -*)
+                printf 'ERROR: %s: refusing a file name that starts with "-": %s\n' "$name" "$file" >&2
+                exit 2
+                ;;
+        esac
         if [ -e "$file" ]; then printf '%s\0' "$file"; fi
     done <"$work/$name.tracked" >"$work/$name.files"
     # An empty list would check nothing and pass (or make shfmt read stdin).
