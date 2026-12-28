@@ -568,9 +568,11 @@ jobs:
       # Two independent conditions hold a PR back from auto-merge: changed GPG
       # signing keys (key files only — metadata/date churn is ignored upstream
       # of here), and updates that were skipped (issue #783). They share one
-      # label so there is a single documented un-hold action, but each explains
-      # itself in its own comment. A moved Rust MSRV used to be a third; it is
-      # no longer something auto-patch can do (#1111).
+      # label, but each explains itself in its own comment. The label is only a
+      # marker: nothing reacts to its removal, so a held PR is merged by hand,
+      # with a merge commit like the auto-merge step below (#792). A moved Rust
+      # MSRV used to be a third; it is no longer something auto-patch can do
+      # (#1111).
       - name: Add hold label for changes requiring review
         if: |
           steps.branch_info.outputs.branch_exists == 'true' &&
@@ -595,7 +597,9 @@ jobs:
               --body "⚠️ **GPG Key Changes Detected** — auto-merge disabled.
 
           This release includes changes to GPG signing keys which require manual review.
-          Remove the \`hold/review-required\` label after verifying the key changes are legitimate."
+          After verifying the key changes are legitimate, merge this PR by hand with a
+          merge commit: \`gh pr merge ${PR_URL} --merge\`. Removing the
+          \`hold/review-required\` label does not merge it."
 
             echo "GPG key changes detected — PR held for manual review"
           fi
@@ -610,7 +614,9 @@ jobs:
           with no matching case in \`bin/lib/update-versions/updaters.sh\`.
 
           Check the \"Create auto-patch branch and apply updates\" step log for the
-          tool names, then remove the \`hold/review-required\` label to merge."
+          tool names. If the release is still good, merge this PR by hand with a merge
+          commit: \`gh pr merge ${PR_URL} --merge\`. Removing the
+          \`hold/review-required\` label does not merge it."
 
             echo "Skipped updates detected — PR held for manual review"
           fi

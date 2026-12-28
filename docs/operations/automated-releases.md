@@ -37,7 +37,10 @@ The push to `auto-patch/*` triggers the full CI pipeline:
 - Deletes the auto-patch branch
 
 **Held for review** (`hold/review-required` label, auto-merge disabled, a
-comment explaining why). Remove the label after checking to let it merge:
+comment explaining why). Review the PR, then merge it by hand with a merge
+commit, as auto-patch does: `gh pr merge <number> --merge`. The tag and cleanup
+then run as usual. Removing the label does not merge the PR, because no workflow
+reacts to it. A PR is held when:
 
 - **GPG key files changed**: an actual `.asc`/`.kbx`/`.gpg` file under
   `lib/gpg-keys/` changed. Metadata and date-stamp churn in those directories
