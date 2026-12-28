@@ -163,7 +163,11 @@ jobs:
           # now fits the PR-tier cap.
           SKIP_LIST='^(rust-dev|java-dev|golang-dev)$'
 
-          if grep -Fxq "ALL" <<<"${OUT}"; then
+          # Sourced outside the `if`, so a missing helper fails the step
+          # instead of reading as "not foundational" (#1876).
+          # shellcheck source=bin/lib/ci-gates.sh
+          source bin/lib/ci-gates.sh
+          if tier_is_all "${OUT}"; then
             # Foundational change (Dockerfile, lib/base, lib/runtime,
             # crates/*, etc.) — fall back to the merge-tier cluster so a
             # PR that breaks the base image fails fast on its own PR. The

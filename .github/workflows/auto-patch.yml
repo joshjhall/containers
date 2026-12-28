@@ -159,11 +159,14 @@ jobs:
           # toolchain are a deliberate PR, never an auto-patch (#1111), so a
           # minor Rust release no longer needs a review hold. Guard that
           # contract: an auto-patch that touched them is a bug, not a release.
-          if ! git diff --quiet -- Cargo.toml clippy.toml; then
-            if grep -qE '^[-+](rust-version|msrv) = ' < <(git diff -- Cargo.toml clippy.toml); then
-              echo "::error::auto-patch changed the MSRV (Cargo.toml rust-version / clippy.toml msrv); that is a deliberate PR, not an auto-patch (#1111)"
-              exit 1
-            fi
+          # Source and capture outside the `if`, so a failure of either stops
+          # the step instead of reading as "not changed" (#1876).
+          # shellcheck source=bin/lib/ci-gates.sh
+          source bin/lib/ci-gates.sh
+          MSRV_DIFF=$(git diff -- Cargo.toml clippy.toml)
+          if msrv_changed "$MSRV_DIFF"; then
+            echo "::error::auto-patch changed the MSRV (Cargo.toml rust-version / clippy.toml msrv); that is a deliberate PR, not an auto-patch (#1111)"
+            exit 1
           fi
 
           # The updater rewrites the gitlab-triage pin in the Gemfile but cannot
