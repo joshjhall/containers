@@ -287,8 +287,9 @@ jobs:
             echo "gpg_keys_changed=true" >> "$GITHUB_ENV"
 
             # Capture detailed changes for notification (only key files)
+            # The `--` lets git accept the path of a deleted key file.
             # shellcheck disable=SC2086 # KEY_FILES_CHANGED is a newline-separated path list; intentional word-split
-            GPG_CHANGES=$(git diff --stat $KEY_FILES_CHANGED | head -20)
+            GPG_CHANGES=$(git diff --stat -- $KEY_FILES_CHANGED | head -20)
             {
               echo "GPG_CHANGES<<EOF"
               echo "$GPG_CHANGES"
@@ -297,7 +298,7 @@ jobs:
 
             # Get more detailed change summary
             # shellcheck disable=SC2086 # KEY_FILES_CHANGED is a newline-separated path list; intentional word-split
-            GPG_DETAIL=$(git diff $KEY_FILES_CHANGED | grep -E '^\+\+\+|^---|\+.*fingerprint|\+.*Key ID' | head -30)
+            GPG_DETAIL=$(git diff -- $KEY_FILES_CHANGED | grep -E '^\+\+\+|^---|\+.*fingerprint|\+.*Key ID' | head -30)
             {
               echo "GPG_DETAIL<<EOF"
               echo "$GPG_DETAIL"

@@ -437,6 +437,7 @@ test_gpg_detection_sets_the_flag() {
         assert_equals "true|lib/gpg-keys/x/key.$ext" "$(gpg_detection "command printf 'new\0key' >key.$ext")" \
             "a .$ext key file changed"
     done
+    assert_equals "true|lib/gpg-keys/x/key.asc" "$(gpg_detection 'command rm key.asc')" "a deleted key file is reported"
     assert_equals "stopped=128" "$(gpg_detection 'command echo broken >../../../.git/index')" "a failed diff stops the step"
     # Nothing outside the block above may reassign it before hold_marker reads it.
     assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
