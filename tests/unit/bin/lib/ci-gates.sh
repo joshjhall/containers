@@ -354,61 +354,116 @@ step_if() {
         on { printf "%s%s", sep, $0; sep = " " }'
 }
 
-# build_block FIRST END — print the patch-build step from the line starting with
-# FIRST up to the line starting with END, so its real text can be run. Prints
-# nothing and returns 1 unless both are found: past END the step bumps the
-# release and publishes it, so a reworded marker must never let that text out.
-build_block() {
-    step_text "Create auto-patch branch and apply updates" | FIRST="$1" END="$2" command awk '
+BUILD_STEP="Create auto-patch branch and apply updates"
+
+# step_block STEP FIRST END — print STEP from the line starting with FIRST up to
+# the line starting with END, so its real text can be run. Prints nothing and
+# returns 1 unless both are found: past END the build step bumps the release and
+# publishes it, so a reworded marker must never let that text out.
+step_block() {
+    step_text "$1" | FIRST="$2" END="$3" command awk '
         index($0, ENVIRON["FIRST"]) == 1 { on = 1 }
         on && index($0, ENVIRON["END"]) == 1 { ended = 1; exit }
         on { block = block $0 "\n" }
         END { if (!ended) exit 1; printf "%s", block }'
 }
 
-# run_extracted BLOCK PRELUDE REPORT — run PRELUDE, BLOCK (output dropped), then
-# REPORT in a strict shell inside an otherwise empty scratch directory. Prints
-# "stopped=<rc>" if BLOCK fails.
-# shellcheck disable=SC2016  # expanded by the inner shell
-run_extracted() {
-    local dir="$TEST_TEMP_DIR/extracted"
-    command mkdir -p "$dir"
-    (cd "$dir" && LIB="$LIB" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c \
-        'eval "$2"; eval "$1" >/dev/null; eval "$3"' _ "$1" "$2" "$3") || command printf 'stopped=%s\n' "$?"
+# scratch_git ARG... — git in the scratch directory, isolated from the caller's
+# repository (hooks export GIT_DIR) and configuration.
+scratch_git() (
+    # shellcheck disable=SC2046  # a list of plain variable names
+    unset $(command git rev-parse --local-env-vars)
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    cd "$SCRATCH" && command git -c user.name=t -c user.email=t@example.com "$@"
+)
+
+# new_scratch_repo — replace the scratch directory with an empty repository.
+new_scratch_repo() {
+    SCRATCH="$TEST_TEMP_DIR/extracted"
+    command rm -rf "$SCRATCH"
+    command mkdir -p "$SCRATCH"
+    scratch_git init -q -b main .
 }
 
-test_build_block_needs_both_markers() {
+# run_extracted BLOCK PRELUDE REPORT — run PRELUDE, BLOCK (output dropped), then
+# REPORT in a strict shell inside the scratch directory, with the same git
+# isolation. Prints "stopped=<rc>" if BLOCK fails.
+# shellcheck disable=SC2016  # expanded by the inner shell
+run_extracted() {
+    SCRATCH="$TEST_TEMP_DIR/extracted"
+    command mkdir -p "$SCRATCH"
+    (cd "$SCRATCH" && LIB="$LIB" GITHUB_ENV=/dev/null GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        bash --noprofile --norc -e -c '
+            unset $(git rev-parse --local-env-vars)
+            eval "$2"; eval "$1" >/dev/null 2>&1; eval "$3"' _ "$1" "$2" "$3") ||
+        command printf 'stopped=%s\n' "$?"
+}
+
+test_step_block_needs_both_markers() {
     local rc=0 out
-    assert_not_empty "$(build_block 'KEY_DIFF=' '# Bump patch version')" "both markers found"
-    out=$(build_block 'KEY_DIFF=' '# No such marker') || rc=$?
+    assert_not_empty "$(step_block "$BUILD_STEP" 'KEY_DIFF=' '# Bump patch version')" "both markers found"
+    out=$(step_block "$BUILD_STEP" 'KEY_DIFF=' '# No such marker') || rc=$?
     assert_equals "1|" "$rc|$out" "a missing end marker prints nothing"
     rc=0
-    out=$(build_block 'NO_SUCH_LINE=' '# Bump patch version') || rc=$?
+    out=$(step_block "$BUILD_STEP" 'NO_SUCH_LINE=' '# Bump patch version') || rc=$?
     assert_equals "1|" "$rc|$out" "a missing first line prints nothing"
 }
 
-# gpg_detection PATHS [GIT_RC] — run the real GPG detection block with a git whose
-# diff lists PATHS and exits GIT_RC; print the flag it leaves for hold_marker.
+# gpg_detection EDIT — commit a key tree to a scratch repository, run EDIT in it,
+# then run the real GPG detection block; print the flag it leaves for hold_marker
+# and the first changed path it reports.
 # shellcheck disable=SC2016  # expanded by the inner shell
 gpg_detection() {
-    local block
-    block=$(build_block 'KEY_DIFF=' '# Bump patch version') || return 1
-    PATHS="$1" GIT_RC="${2:-0}" run_extracted "$block" \
-        'git() { command printf "%s\n" "$PATHS"; return "$GIT_RC"; }' \
-        'command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"'
+    local block keys
+    block=$(step_block "$BUILD_STEP" 'KEY_DIFF=' '# Bump patch version') || return 1
+    new_scratch_repo
+    keys="$SCRATCH/lib/gpg-keys/x"
+    command mkdir -p "$keys" "$SCRATCH/lib/other"
+    command printf 'key data\n' | command tee "$keys/key.asc" "$keys/metadata.json" "$SCRATCH/lib/other/key.asc" >/dev/null
+    command printf 'key\0data' | command tee "$keys/key.kbx" "$keys/key.gpg" >/dev/null
+    scratch_git add .
+    scratch_git commit -qm base
+    (cd "$keys" && eval "$1")
+    run_extracted "$block" ':' 'command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$(command awk "NR == 1 { print \$1 }" <<<"$GPG_CHANGES")"'
 }
 
 test_gpg_detection_sets_the_flag() {
-    local ext key
-    assert_equals "false|" "$(gpg_detection "")" "nothing changed"
-    assert_equals "false|" "$(gpg_detection "lib/gpg-keys/x/metadata.json")" "only metadata changed"
+    local ext
+    assert_equals "false|" "$(gpg_detection ':')" "nothing changed"
+    assert_equals "false|" "$(gpg_detection 'command echo new >metadata.json')" "only metadata changed"
+    assert_equals "false|" "$(gpg_detection 'command echo new >../../other/key.asc')" "a key outside lib/gpg-keys changed"
+    assert_equals "false|" "$(gpg_detection 'command echo "key   data " >key.asc')" "only the amount of space changed"
     for ext in asc kbx gpg; do
-        key="lib/gpg-keys/x/key.$ext"
-        assert_equals "true|$key" "$(gpg_detection "$key")" "a .$ext key file changed"
+        assert_equals "true|lib/gpg-keys/x/key.$ext" "$(gpg_detection "command printf 'new\0key' >key.$ext")" \
+            "a .$ext key file changed"
     done
-    assert_equals "stopped=128" "$(gpg_detection "" 128)" "a failed diff stops the step"
+    assert_equals "stopped=128" "$(gpg_detection 'command echo broken >../../../.git/index')" "a failed diff stops the step"
     # Nothing outside the block above may reassign it before hold_marker reads it.
     assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
+}
+
+# hold_reading MESSAGE... — commit each MESSAGE to a scratch branch on top of an
+# older release already on origin/main, then run the real block that reads the
+# holds; print what it writes to GITHUB_OUTPUT.
+# shellcheck disable=SC2016  # expanded by the inner shell
+hold_reading() {
+    local block msg
+    block=$(step_block "Get patch branch info" 'BRANCH_MSGS=' '# The compatibility-matrix update') || return 1
+    new_scratch_repo
+    scratch_git commit -q --allow-empty -m $'chore: old release\n\nAuto-Patch-Holds: updates_skipped'
+    scratch_git update-ref refs/remotes/origin/main HEAD
+    for msg in "$@"; do
+        scratch_git commit -q --allow-empty -m "$msg"
+    done
+    GITHUB_OUTPUT=out run_extracted "$block" 'source "$LIB"' 'command cat out'
+}
+
+test_hold_reading_covers_the_branch() {
+    local release=$'chore: release\n\nAuto-Patch-Holds: gpg_keys_changed'
+    local want=$'gpg_keys_changed=true\nupdates_skipped=false'
+    assert_equals "$want" "$(hold_reading "$release")" "the release commit's flags, not an older release's"
+    assert_equals "$want" "$(hold_reading "$release" "fix: later commit")" "a later fix commit keeps the hold"
+    assert_equals "stopped=1" "$(hold_reading "fix: no marker")" "a branch without a marker stops the step"
 }
 
 # skip_detection UPDATER_RC UNCHECKED — run the real updater block with a stub
@@ -416,7 +471,7 @@ test_gpg_detection_sets_the_flag() {
 # shellcheck disable=SC2016  # expanded by the inner shell
 skip_detection() {
     local block bin="$TEST_TEMP_DIR/extracted/bin"
-    block=$(build_block 'UPDATE_SKIPS=false' '# The Rust updater moves only') || return 1
+    block=$(step_block "$BUILD_STEP" 'UPDATE_SKIPS=false' '# The Rust updater moves only') || return 1
     command mkdir -p "$bin"
     command printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$bin/update-versions.sh"
     command chmod +x "$bin/update-versions.sh"
@@ -436,7 +491,7 @@ test_skip_detection_sets_the_flag() {
 # shellcheck disable=SC2016  # expanded by the inner shell
 commit_message() {
     local block
-    block=$(build_block 'cat > /tmp/commit-message.txt' '# Commit through the GitHub API') || return 1
+    block=$(step_block "$BUILD_STEP" 'cat > /tmp/commit-message.txt' '# Commit through the GitHub API') || return 1
     block=$(command sed -E 's|/tmp/commit-message.txt|commit-message.txt|; s/\$\{\{ steps[^}]*\}\}/UPDATES/' <<<"$block")
     GPG_KEYS_CHANGED="$1" UPDATE_SKIPS="$2" GPG_CHANGES="stub key diff" NEW_VERSION=9.9.9 \
         run_extracted "$block" 'source "$LIB"' 'command cat commit-message.txt'
@@ -445,21 +500,33 @@ commit_message() {
 test_commit_message_carries_warnings_and_flags() {
     # shellcheck source=bin/lib/ci-gates.sh
     source "$LIB"
-    local msg
-    msg=$(commit_message true true)
-    assert_contains "$msg" "stub key diff" "the GPG warning shows the changed keys"
-    assert_equals $'gpg_keys_changed=true\nupdates_skipped=true' "$(hold_outputs "$msg")" "both flags read back"
-    msg=$(commit_message false false)
-    assert_not_contains "$msg" "stub key diff" "no GPG warning without a key change"
-    assert_equals $'gpg_keys_changed=false\nupdates_skipped=false' "$(hold_outputs "$msg")" "no flags read back"
+    local gpg skips msg
+    # The file named in the skip warning stands for it, so its prose stays free.
+    local skip_text="bin/lib/update-versions/updaters.sh"
+    for gpg in true false; do
+        for skips in true false; do
+            msg=$(commit_message "$gpg" "$skips")
+            assert_equals "gpg_keys_changed=$gpg"$'\n'"updates_skipped=$skips" "$(hold_outputs "$msg")" \
+                "flags read back for gpg=$gpg skips=$skips"
+            if [ "$gpg" = "true" ]; then
+                assert_contains "$msg" "stub key diff" "GPG warning shown for skips=$skips"
+            else
+                assert_not_contains "$msg" "stub key diff" "no GPG warning for skips=$skips"
+            fi
+            if [ "$skips" = "true" ]; then
+                assert_contains "$msg" "$skip_text" "skip warning shown for gpg=$gpg"
+            else
+                assert_not_contains "$msg" "$skip_text" "no skip warning for gpg=$gpg"
+            fi
+        done
+    done
 }
 
 # shellcheck disable=SC2016  # literal workflow text, not expansions
 test_hold_flags_are_wired() {
     # shellcheck source=bin/lib/ci-gates.sh
     source "$LIB"
-    local build="Create auto-patch branch and apply updates"
-    step_order "$build" 'source bin/lib/ci-gates.sh' 'GPG_KEYS_CHANGED=false' 'GPG_KEYS_CHANGED=true' \
+    step_order "$BUILD_STEP" 'source bin/lib/ci-gates.sh' 'GPG_KEYS_CHANGED=false' 'GPG_KEYS_CHANGED=true' \
         'cat > /tmp/commit-message.txt << EOF' \
         'hold_marker "gpg_keys_changed=$GPG_KEYS_CHANGED" "updates_skipped=$UPDATE_SKIPS" >> /tmp/commit-message.txt' \
         '"$GITHUB_REPOSITORY" "$BRANCH_NAME" . /tmp/commit-message.txt'
@@ -472,7 +539,7 @@ test_hold_flags_are_wired() {
 
     # env.X is expanded before the step runs, so a value the step itself wrote
     # to $GITHUB_ENV always reads back empty.
-    assert_not_contains "$(step_text "$build")" '${{ env.' "the build step reads no env expression"
+    assert_not_contains "$(step_text "$BUILD_STEP")" '${{ env.' "the build step reads no env expression"
 
     # Built from HOLD_FLAGS and compared whole, operators included: any flag
     # holds, and only all of them false merges.
@@ -501,8 +568,9 @@ run_test test_hold_outputs_fails_closed "hold_outputs rejects a missing or malfo
 run_test test_hold_outputs_reads_several_commits "hold_outputs finds the marker among several commits"
 run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
-run_test test_build_block_needs_both_markers "Extracted workflow text never runs past its end marker"
+run_test test_step_block_needs_both_markers "Extracted workflow text never runs past its end marker"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
+run_test test_hold_reading_covers_the_branch "The auto-merge job reads the holds of the whole patch branch"
 run_test test_skip_detection_sets_the_flag "The build step sets the skip flag from the updater result"
 run_test test_commit_message_carries_warnings_and_flags "The real commit message carries the warnings and the flags"
 run_test test_hold_flags_are_wired "auto-patch.yml writes, reads and acts on every hold flag"
