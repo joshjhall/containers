@@ -454,6 +454,10 @@ test_gpg_alert_does_not_run_key_text() {
     local block payload='fingerprint $(command touch INJECTED) `command touch INJECTED` "'
     block=$(step_block "Send CRITICAL notification for GPG key changes" 'NOTIFICATION_MSG=' '# Send CRITICAL priority')
     assert_not_empty "$block" "the alert message block is found"
+    assert_not_contains "$block" '${{ env.' "the message pastes in no env expression"
+    step_order "Send CRITICAL notification for GPG key changes" 'env:' 'PATCH_BRANCH: ${{ env.PATCH_BRANCH }}' \
+        'NEW_VERSION: ${{ env.new_version }}' 'GPG_CHANGES: ${{ env.GPG_CHANGES }}' \
+        'GPG_DETAIL: ${{ env.GPG_DETAIL }}' 'run: |'
     # What Actions does to the script before bash sees it.
     block=${block//'${{ env.GPG_DETAIL }}'/$payload}
     block=$(command sed -E 's/\$\{\{[^}]*\}\}/X/g' <<<"$block")
