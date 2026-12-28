@@ -1452,7 +1452,7 @@ jobs:
           echo "# Container Image Digests for Release ${VERSION}" > image-digests.txt
           echo "" >> image-digests.txt
           echo "All images are cryptographically signed with Cosign (keyless OIDC)." >> image-digests.txt
-          echo "Images include SLSA provenance and SBOM attestations." >> image-digests.txt
+          echo "Images include SLSA provenance and, unless noted below, SBOM attestations." >> image-digests.txt
           echo "Verify with: ./bin/verify-image-signature.sh <image>" >> image-digests.txt
           echo "" >> image-digests.txt
 
@@ -1538,6 +1538,7 @@ jobs:
             else
               echo "⚠️ SBOM attestation failed for ${variant} (likely payload too large for rekor)" >&2
               echo "Attestation: provenance only (SBOM attestation failed)" >> image-digests.txt
+              echo "Verify with: --signature-only, then --provenance-only (SBOM: see sbom-${variant}.json)" >> image-digests.txt
             fi
             echo "" >> image-digests.txt
 

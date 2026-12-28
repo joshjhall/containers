@@ -74,6 +74,17 @@ build attestation. `image-digests.txt` lists the index digest, the same one
 | Index digest from `image-digests.txt`             | Yes       | Yes                 |
 | Digest of the amd64 image inside the index        | Yes       | No                  |
 
+**Some images have no SBOM attestation**, whichever reference you use, because
+their SBOM is too large for Rekor. In recent releases that is `polyglot`;
+`image-digests.txt` marks them "provenance only". The default run of
+`verify-image-signature.sh` fails for these, so run the other two checks, and
+get the SBOM from the release asset `sbom-<variant>.json`:
+
+```bash
+./bin/verify-image-signature.sh --signature-only ghcr.io/OWNER/REPO:v1.0.0-polyglot
+./bin/verify-image-signature.sh --provenance-only ghcr.io/OWNER/REPO:v1.0.0-polyglot
+```
+
 **Releases up to v4.24.1** signed and attested only the amd64 image, so
 verifying them by tag fails with "no signatures found". Use the digest from that
 release's `image-digests.txt`, which is the amd64 image's:
@@ -222,10 +233,9 @@ For trusted registry enforcement, see
 - Attestations are added during the release job. Verify the release workflow
   completed without errors in GitHub Actions.
 - Use `cosign tree <image>` to inspect what's attached to an image.
-- **SBOM attestation is best-effort.** Very large images (e.g., `cloud-ops`
-  with K8s, Terraform, AWS, GCloud, and Cloudflare tools) produce SBOMs that
-  may exceed the Rekor transparency log entry size limit. In this case, the
-  image will still have a valid signature and SLSA provenance attestation, but
+- **SBOM attestation is best-effort.** Very large images (e.g., `polyglot`)
+  produce SBOMs that may exceed the Rekor transparency log entry size limit. In
+  this case, the image will still have a valid signature and SLSA provenance attestation, but
   the SBOM attestation will be missing. The SBOM itself is still uploaded as a
   release artifact.
 

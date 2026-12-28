@@ -182,6 +182,7 @@ test_missing_sbom_attestation_is_tolerated() {
     _run sign.sh FAKE_ATTEST_FAIL=cyclonedx
     assert_equals 0 "$RC" "a failed SBOM attestation alone doesn't stop the release"
     assert_contains "$(/usr/bin/cat "$WORK/image-digests.txt")" "provenance only" "but it is recorded"
+    assert_contains "$(/usr/bin/cat "$WORK/image-digests.txt")" "--signature-only, then --provenance-only" "with the checks that do pass"
     assert_equals 8 "$(/usr/bin/grep -cE '^verify' "$WORK/calls")" "signature and provenance are still verified"
 }
 
