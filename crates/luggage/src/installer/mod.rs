@@ -132,6 +132,7 @@ impl Installer {
     ///
     /// [`LuggageError::Catalog`] when `options` fails
     /// [`InstallerOptions::validate`] — rejected, not clamped (#1399).
+    /// [`LuggageError::Io`] when `cache_root` cannot be made absolute.
     pub fn with_options(options: InstallerOptions) -> Result<Self> {
         Self::with_runners(options, Arc::new(UreqClient::default()), Arc::new(ProcessRunner))
     }
@@ -141,13 +142,18 @@ impl Installer {
     /// # Errors
     ///
     /// [`LuggageError::Catalog`] when `options` fails
-    /// [`InstallerOptions::validate`].
+    /// [`InstallerOptions::validate`]. [`LuggageError::Io`] when `cache_root`
+    /// cannot be made absolute.
     pub fn with_runners(
-        options: InstallerOptions,
+        mut options: InstallerOptions,
         http: Arc<dyn HttpClient>,
         runner: Arc<dyn CommandRunner>,
     ) -> Result<Self> {
         options.validate()?;
+        // Stages run in different directories, so a relative root would mean a
+        // different place in each (#2067).
+        options.cache_root = std::path::absolute(&options.cache_root)
+            .map_err(|e| LuggageError::Io { path: options.cache_root.clone(), source: e })?;
         Ok(Self { options, http, runner, sys: Arc::new(sysops::HostSystemPackages) })
     }
 
