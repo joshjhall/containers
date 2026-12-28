@@ -346,11 +346,15 @@ step_order() {
     done
 }
 
+# step_if and step_block read their pipe to the end. An early awk exit can kill
+# step_text with SIGPIPE, which pipefail reports as a failure; whether it does
+# depends on timing, so it failed only in CI (#792).
+
 # step_if NAME — print the step's multi-line `if:` condition on one line.
 step_if() {
     step_text "$1" | command awk '
-        $0 == "if: |" { on = 1; next }
-        on && /^[a-z-]+:/ { exit }
+        $0 == "if: |" && !ended { on = 1; next }
+        on && /^[a-z-]+:/ { on = 0; ended = 1 }
         on { printf "%s%s", sep, $0; sep = " " }'
 }
 
@@ -362,8 +366,8 @@ BUILD_STEP="Create auto-patch branch and apply updates"
 # publishes it, so a reworded marker must never let that text out.
 step_block() {
     step_text "$1" | FIRST="$2" END="$3" command awk '
-        index($0, ENVIRON["FIRST"]) == 1 { on = 1 }
-        on && index($0, ENVIRON["END"]) == 1 { ended = 1; exit }
+        !ended && index($0, ENVIRON["FIRST"]) == 1 { on = 1 }
+        on && index($0, ENVIRON["END"]) == 1 { on = 0; ended = 1 }
         on { block = block $0 "\n" }
         END { if (!ended) exit 1; printf "%s", block }'
 }
@@ -407,6 +411,26 @@ test_step_block_needs_both_markers() {
     rc=0
     out=$(step_block "$BUILD_STEP" 'NO_SUCH_LINE=' '# Bump patch version') || rc=$?
     assert_equals "1|" "$rc|$out" "a missing first line prints nothing"
+}
+
+# with_long_step CMD... — run CMD with a step_text that prints its lines, then 1 MB
+# more: far past any pipe buffer, so a reader that exits early always fails it.
+# The second FIRST/END pair and `if:` must be ignored. Prints "<rc>|<output>".
+with_long_step() (
+    set -o pipefail
+    step_text() {
+        command printf '%s\n' 'if: |' 'cond &&' 'other' 'env:' 'FIRST' 'body' 'END' 'if: |' 'late' 'env:' 'FIRST' 'late' 'END'
+        command awk 'BEGIN { for (i = 0; i < 100000; i++) print "padding" i }'
+    }
+    local rc=0 out
+    out=$("$@") || rc=$?
+    command printf '%s|%s\n' "$rc" "$out"
+)
+
+test_step_readers_drain_their_input() {
+    assert_equals $'0|FIRST\nbody' "$(with_long_step step_block any FIRST END)" "step_block reads the whole step"
+    assert_equals "0|cond && other" "$(with_long_step step_if any)" "step_if reads the whole step"
+    assert_equals "1|" "$(with_long_step step_block any FIRST MISSING)" "a missing end marker still prints nothing"
 }
 
 # gpg_detection EDIT [REPORT] — commit a key tree to a scratch repository, run EDIT in it,
@@ -593,6 +617,7 @@ run_test test_hold_outputs_fails_closed "hold_outputs rejects a missing or malfo
 run_test test_hold_outputs_reads_several_commits "hold_outputs finds the marker among several commits"
 run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
+run_test test_step_readers_drain_their_input "The step readers never cut off the writer"
 run_test test_step_block_needs_both_markers "Extracted workflow text never runs past its end marker"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
 run_test test_gpg_alert_does_not_run_key_text "Downloaded key text is never run by the alert step"
