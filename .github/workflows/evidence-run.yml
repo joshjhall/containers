@@ -164,7 +164,7 @@ jobs:
       # The push/PR matrix is derived from the vendored catalog and the
       # base-images tree (bin/lib/evidence-matrix.sh), so it needs both.
       - name: Checkout catalog and base-image tree
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: |
             bin/lib/evidence-epoch.sh
@@ -178,7 +178,7 @@ jobs:
       # the BASE branch's tree, i.e. what can actually be pulled.
       - name: Checkout base branch base-image tree (PRs)
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.base_ref }}
           path: _base
@@ -191,7 +191,7 @@ jobs:
       # public, so the default token reads it (ingest's PAT is for writes).
       - name: Checkout published evidence (containers-db)
         if: github.event_name != 'workflow_dispatch'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: joshjhall/containers-db
           path: _db
@@ -373,7 +373,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout containers
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -433,7 +433,7 @@ jobs:
       RUST_TARGET: ${{ matrix.rust_target }}
     steps:
       - name: Checkout containers
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust toolchain (musl target)
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -820,7 +820,7 @@ jobs:
             '{tool: $tool, version: $version} + .' out/evidence-row.json > out/evidence-envelope.json
 
       - name: Upload evidence row
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evidence-row-${{ matrix.tool }}-${{ matrix.version }}-${{ matrix.tuple }}
           path: out/evidence-envelope.json
@@ -846,7 +846,7 @@ jobs:
       actions: read
     steps:
       - name: Checkout containers
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Per-cell success count for ingest's zero-row decision (#1569). Not
       # needs.evidence.result: that is `failure` when ANY cell fails, so one
@@ -868,7 +868,7 @@ jobs:
           echo "evidence cells succeeded: $SUCCEEDED of ${{ needs.setup.outputs.cells }}"
 
       - name: Download evidence rows
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: evidence-row-*
           path: rows

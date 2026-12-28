@@ -184,7 +184,7 @@ test_incomplete_beside_lib_without_installed_reports_all() {
         export PROJECT_ROOT FS_HEALTH_ENV_FILE
         export FS_CASE_STATE=insensitive
         { bash "$copy" >/dev/null; } 2>&1
-    )) || rc=$?
+    ) ) || rc=$?
 
     assert_exit_code 0 "$rc" "An incomplete lib/ must never fail startup"
     assert_contains "$stderr" "Warning: workspace-fs-health-repo-tree.sh workspace-fs-health-worktrees.sh workspace-fs-health-discovery.sh not found" \
@@ -204,7 +204,7 @@ test_missing_fragment_reports_and_exits_zero() {
         export PROJECT_ROOT FS_HEALTH_ENV_FILE
         export FS_CASE_STATE=insensitive
         { bash "$copy" >/dev/null; } 2>&1
-    )) || rc=$?
+    ) ) || rc=$?
 
     assert_exit_code 0 "$rc" "A missing fragment must never fail startup"
     assert_contains "$stderr" "Warning: workspace-fs-health-repo-tree.sh workspace-fs-health-worktrees.sh workspace-fs-health-discovery.sh not found" \
@@ -232,7 +232,7 @@ test_installed_fallback_location_loads_fragment() {
         export PROJECT_ROOT FS_HEALTH_ENV_FILE
         export FS_CASE_STATE=insensitive
         { bash "$copy" >/dev/null; } 2>&1
-    )) || true
+    ) ) || true
 
     assert_not_contains "$stderr" "not found" \
         "The fallback location must resolve the fragment"
@@ -256,7 +256,7 @@ test_partial_location_reports_only_what_is_missing() {
         export PROJECT_ROOT FS_HEALTH_ENV_FILE
         export FS_CASE_STATE=insensitive
         { bash "$copy" >/dev/null; } 2>&1
-    )) || rc=$?
+    ) ) || rc=$?
 
     assert_exit_code 0 "$rc" "A partial fragment set must never fail startup"
     assert_contains "$stderr" "Warning: workspace-fs-health-worktrees.sh workspace-fs-health-discovery.sh not found" \

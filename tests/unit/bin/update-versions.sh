@@ -1366,9 +1366,9 @@ EOF
     }
     command grep -q "@0000000000000000000000000000000000000000 # v0.1.0" \
         "$test_dir/.github/workflows/ci.yml" || {
-        echo "    ci.yml pin was rewritten under --dry-run"
-        ok=false
-    }
+            echo "    ci.yml pin was rewritten under --dry-run"
+            ok=false
+        }
     command grep -q "^ARG RUST_VERSION=1.90.0$" "$test_dir/Dockerfile" || {
         echo "    Dockerfile ARG was rewritten under --dry-run"
         ok=false
@@ -1576,29 +1576,29 @@ EOF
     }
     command grep -q 'COREPACK_VERSION="${COREPACK_VERSION:-0.37.0}"' \
         "$test_dir/lib/features/node.sh" || {
-        echo "    corepack: COREPACK_VERSION was not rewritten to 0.37.0"
-        ok=false
-    }
+            echo "    corepack: COREPACK_VERSION was not rewritten to 0.37.0"
+            ok=false
+        }
     command grep -q 'GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-2.17.0}"' \
         "$test_dir/lib/features/golang-dev.sh" || {
-        echo "    golangci-lint: GOLANGCI_LINT_VERSION was not rewritten to 2.17.0"
-        ok=false
-    }
+            echo "    golangci-lint: GOLANGCI_LINT_VERSION was not rewritten to 2.17.0"
+            ok=false
+        }
     # The sibling cargo pin must be untouched by the hyperfine bump.
     command grep -q 'HYPERFINE_CARGO_VERSION="${HYPERFINE_CARGO_VERSION:-1.20.0}"' \
         "$test_dir/lib/features/rust-dev.sh" || {
-        echo "    hyperfine: HYPERFINE_CARGO_VERSION was disturbed (should stay 1.20.0)"
-        ok=false
-    }
+            echo "    hyperfine: HYPERFINE_CARGO_VERSION was disturbed (should stay 1.20.0)"
+            ok=false
+        }
     # cargo-binstall (#991) rewrites BOTH of its pins, or the two layers
     # install different versions and the shared-var sync test fails.
     local f
     for f in rust.sh rust-dev.sh; do
         command grep -q 'CARGO_BINSTALL_VERSION="${CARGO_BINSTALL_VERSION:-1.24.0}"' \
             "$test_dir/lib/features/$f" || {
-            echo "    cargo-binstall: CARGO_BINSTALL_VERSION in $f was not rewritten to 1.24.0"
-            ok=false
-        }
+                echo "    cargo-binstall: CARGO_BINSTALL_VERSION in $f was not rewritten to 1.24.0"
+                ok=false
+            }
     done
 
     command rm -rf "$test_dir"

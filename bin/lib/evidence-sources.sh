@@ -108,9 +108,9 @@ evidence_db_sources() {
     local head_sha base_sha side rev dir links
     list="$(_es_retry command gh pr list --repo "$repo" --state open --limit 1000 \
         --json number,headRefName,isCrossRepository,author,createdAt)" || {
-        command echo "evidence_db_sources: cannot list open PRs of $repo" >&2
-        return 1
-    }
+            command echo "evidence_db_sources: cannot list open PRs of $repo" >&2
+            return 1
+        }
     # Exactly one JSON array: an empty listing gives jq no input, so it would
     # print nothing, exit 0, and resolve to main alone.
     count="$(command jq -se 'if length == 1 and (.[0] | type) == "array"
@@ -136,14 +136,14 @@ evidence_db_sources() {
     for n in $prs; do
         _es_retry command git -C "$db" fetch --quiet --depth 1 origin \
             "refs/pull/$n/head:refs/evidence-pr/$n" || {
-            command echo "evidence_db_sources: cannot fetch containers-db#$n" >&2
-            return 1
-        }
+                command echo "evidence_db_sources: cannot fetch containers-db#$n" >&2
+                return 1
+            }
         pr_state="$(_es_retry command gh pr view "$n" --repo "$repo" \
             --json state,mergeCommit -q '"\(.state) \(.mergeCommit.oid // "-")"')" || {
-            command echo "evidence_db_sources: cannot read the state of containers-db#$n" >&2
-            return 1
-        }
+                command echo "evidence_db_sources: cannot read the state of containers-db#$n" >&2
+                return 1
+            }
         read -r state merge <<<"$pr_state"
         in_main=-
         if [ "$state" = MERGED ] && [ -n "$merge" ] && [ "$merge" != - ]; then
@@ -166,9 +166,9 @@ evidence_db_sources() {
         head_sha="$(command git -C "$db" rev-parse "refs/evidence-pr/$n")" || return 1
         base_sha="$(_es_retry command gh api "repos/$repo/compare/$main_sha...$head_sha" \
             -q .merge_base_commit.sha)" || {
-            command echo "evidence_db_sources: cannot resolve containers-db#$n's merge-base" >&2
-            return 1
-        }
+                command echo "evidence_db_sources: cannot resolve containers-db#$n's merge-base" >&2
+                return 1
+            }
         if [ -z "$base_sha" ]; then
             command echo "evidence_db_sources: no merge-base for containers-db#$n" >&2
             return 1

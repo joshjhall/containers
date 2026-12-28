@@ -144,6 +144,10 @@ lint-docs:
     dprint check
     git ls-files -z '*.toml' | xargs -0 taplo fmt --check
 
+# Check formatting and spelling of all tracked files, as CI does: no skips, no writes
+lint-hook-tools:
+    bin/check-hook-tools.sh
+
 # Lint Dockerfile(s) with hadolint — root Dockerfile + every base-images/**/Dockerfile.
 lint-docker:
     hadolint Dockerfile $(find base-images -name Dockerfile -type f | sort)

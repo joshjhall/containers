@@ -39,9 +39,9 @@ compat_matrix_publish_pr() {
     pr="$(gh_api_create_pr --repo "$repo" --base main --head "$branch" \
         --title "chore: update compatibility matrix for v$version" \
         --body "Passing test results from the automated patch release v$version. Auto-merges when checks pass.")" || {
-        command echo "compat_matrix_publish_pr: could not open a PR for $branch on $repo" >&2
-        return 1
-    }
+            command echo "compat_matrix_publish_pr: could not open a PR for $branch on $repo" >&2
+            return 1
+        }
     command echo "$pr"
 
     for attempt in 1 2 3 4 5; do

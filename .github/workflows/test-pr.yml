@@ -63,7 +63,7 @@ jobs:
       mode: ${{ steps.compute.outputs.mode }}
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -247,7 +247,7 @@ jobs:
         feature: ${{ fromJSON(needs.detect-changes.outputs.features) }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Map feature → INCLUDE_* build arg
         id: arg

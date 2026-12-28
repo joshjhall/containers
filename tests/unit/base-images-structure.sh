@@ -323,10 +323,10 @@ _check_floating_tags_gated() {
     # would compare `NR >= ""` and silently yield the wrong lines.
     [ -n "$push_line" ] && [ -n "$trivy_line" ] && [ -n "$sign_line" ] && [ -n "$promote_line" ] &&
         [ -n "$tags_line" ] && [ -n "$target_line" ] && [ -n "$summary_line" ] || {
-        /usr/bin/echo "missing step (push=$push_line trivy=$trivy_line sign=$sign_line promote=$promote_line" \
-            "tags=$tags_line target=$target_line summary=$summary_line)"
-        return
-    }
+            /usr/bin/echo "missing step (push=$push_line trivy=$trivy_line sign=$sign_line promote=$promote_line" \
+                "tags=$tags_line target=$target_line summary=$summary_line)"
+            return
+        }
     # The `tags:` line inside the build-push step (before the next step).
     push_tags="$(/usr/bin/awk -v s="$push_line" \
         'NR > s && /^      - name:/ { exit } NR > s && /^          tags:/ { sub(/^ +tags: */, ""); print }' "$wf")"
@@ -336,9 +336,9 @@ _check_floating_tags_gated() {
     }
     [ "$push_line" -lt "$trivy_line" ] && [ "$trivy_line" -lt "$sign_line" ] &&
         [ "$sign_line" -lt "$promote_line" ] || {
-        /usr/bin/echo "order must be push < trivy < sign < promote ($push_line $trivy_line $sign_line $promote_line)"
-        return
-    }
+            /usr/bin/echo "order must be push < trivy < sign < promote ($push_line $trivy_line $sign_line $promote_line)"
+            return
+        }
     local promote_body trivy_body sign_body
     promote_body="$(_step_body "$wf" "$promote_line")"
     trivy_body="$(_step_body "$wf" "$trivy_line")"

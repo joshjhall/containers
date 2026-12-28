@@ -123,9 +123,9 @@ benchmark_variant() {
         $cache_flag \
         -t "$image_tag" \
         "$PROJECT_ROOT" 2>&1) || {
-        echo "  Build failed!" >&2
-        build_failed=true
-    }
+            echo "  Build failed!" >&2
+            build_failed=true
+        }
 
     local end_time
     end_time=$(date +%s.%N)

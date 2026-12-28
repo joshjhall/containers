@@ -91,9 +91,9 @@ test_secret_files_0600_from_creation() {
     err=$(_mutant_45 "$m" \
         -e 's|mktemp "${_cache_file}.XXXXXX" 2>/dev/null|printf %s "${_cache_file}.tmp.$$"|' \
         -e 's|mktemp "${_file_path}.XXXXXX" 2>/dev/null|printf %s "${_file_path}.tmp.$$"|') || {
-        assert_equals "" "$err" "mutation applies"
-        return
-    }
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
     command rm -f "$TEST_TEMP_DIR/op-secrets-cache" "$TEST_TEMP_DIR/gcp-creds.json"
     _run_umask022_no_chmod "$m"
     assert_equals "cache=644 fileref=644 leftovers=0" "$(_mode_verdict)" \
@@ -118,9 +118,9 @@ test_file_ref_planted_symlink_not_followed() {
     local m="$TEST_TEMP_DIR/mutant.sh" err
     err=$(_mutant_45 "$m" \
         -e 's|mv -fT "$_file_tmp" "$_file_path"|command cat "$_file_tmp" >"$_file_path"|') || {
-        assert_equals "" "$err" "mutation applies"
-        return
-    }
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
     command rm -f "$TEST_TEMP_DIR/gcp-creds.json"
     command ln -s "$victim" "$TEST_TEMP_DIR/gcp-creds.json"
     _run_umask022_no_chmod "$m"
@@ -299,9 +299,9 @@ test_cache_planted_symlink_not_followed() {
     local m="$TEST_TEMP_DIR/mutant.sh" err
     err=$(_mutant_45 "$m" \
         -e 's|mv -fT "$_cache_tmp" "$_cache_file"|command cat "$_cache_tmp" >"$_cache_file"|') || {
-        assert_equals "" "$err" "mutation applies"
-        return
-    }
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
     _plant_cache_link "$m" >/dev/null
     assert_file_contains "$victim" "export GITHUB_TOKEN=" \
         "Mutant (write through cache path) is caught: secrets land in the symlink target"
@@ -642,9 +642,9 @@ test_writer_output_passes_reader_trust_guard() {
     local m="$TEST_TEMP_DIR/mutant.sh" err
     err=$(_mutant_45 "$m" \
         -e 's|mktemp "${_cache_file}.XXXXXX" 2>/dev/null|printf %s "${_cache_file}.tmp.$$"|') || {
-        assert_equals "" "$err" "mutation applies"
-        return
-    }
+            assert_equals "" "$err" "mutation applies"
+            return
+        }
     command rm -f "$cache"
     _run_umask_no_chmod 077 "$m"
     assert_equals "$ok" "$(_reader_verdict "$cache")" \

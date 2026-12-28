@@ -7,15 +7,13 @@
 # different code with NO diff in this repository. `evidence-run.yml` is the
 # sharpest case because its runs carry `secrets.CONTAINERS_DB_PAT`.
 #
-# Policy (see docs/security/action-pinning.md):
-#   - THIRD-PARTY actions (anyone other than github-owned `actions/*` and
-#     `github/*`) MUST be pinned to a full 40-hex commit SHA, with a trailing
-#     `# <version>` comment for human readability.
-#   - FIRST-PARTY actions (`actions/*`, `github/*`) MAY stay on major tags —
-#     they are GitHub-owned and share the platform's trust boundary.
+# Policy (see docs/security/action-pinning.md): every `uses:` in
+# .github/workflows/ and .github/actions/ names a full 40-hex commit SHA with a
+# trailing `# vX.Y.Z` comment, whoever owns the action. GitHub's own actions
+# were exempt until #2081. Local (`./…`) refs are this repo's own code.
 #
-# This test is the CI guard from the issue's acceptance criteria: a new
-# unpinned third-party action fails here before it can land.
+# The guard is fail-closed: a `uses:` line in any form it does not recognise
+# (quoted, inline map, docker://) is a violation, not something to skip over.
 #
 # Run via: ./tests/run_unit_tests.sh
 
@@ -29,84 +27,124 @@ init_test_framework
 
 test_suite "GitHub Actions pinning policy"
 
-WORKFLOWS_DIR="$PROJECT_ROOT/.github/workflows"
+SCANNED_DIRS=("$PROJECT_ROOT/.github/workflows" "$PROJECT_ROOT/.github/actions")
 
-# Owners whose actions are allowed to remain on mutable major tags. These are
-# GitHub-operated and share the runner's trust boundary; pinning them buys
-# little and churns constantly. Everything else is "third-party" and must be
-# SHA-pinned.
-FIRST_PARTY_OWNERS_RE='^(actions|github)/'
+# A YAML `uses` key, bare or quoted, at the start of a line, after a list dash,
+# or inside an inline map. After a quoted key the colon needs no space
+# (`{"uses":"x"}`), and `? uses` is YAML's explicit-key form. Comment lines are
+# dropped before this is applied.
+USES_KEY_RE="(^|[[:space:],{])uses[[:space:]]*:([[:space:]]|\$)|[\"']uses[\"'][[:space:]]*:|\\?[[:space:]]+[\"']?uses"
 
-# Collect every `uses:` reference that points at a remote action (owner/repo),
-# excluding local (`./…`) and docker (`docker://…`) references which are not
-# tag-mutable in the same way.
-collect_uses() {
-    # Match both the block form (`  uses: …`) and the inline sequence form
-    # (`  - uses: …`) so a `- uses:` entry can't smuggle an unpinned action past
-    # the guard.
-    /usr/bin/grep -rhnE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' "$WORKFLOWS_DIR" 2>/dev/null |
-        /usr/bin/sed -E 's/^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*//' |
-        /usr/bin/sed -E 's/[[:space:]]*#.*$//' |
-        /usr/bin/grep -vE '^\.?/' |
-        /usr/bin/grep -vE '^docker://' |
-        /usr/bin/sort -u
+USES_PREFIX='^[^:]+:[0-9]+:[[:space:]]*(-[[:space:]]+)?uses: '
+# Only paths this guard scans: an action.yml elsewhere would go unchecked. No
+# segment may start with a dot, so `..` cannot leave the scanned tree.
+LOCAL_RE="${USES_PREFIX}\\./\\.github/(actions|workflows)(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\$"
+PINNED_RE="${USES_PREFIX}[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40} # v[0-9]+\\.[0-9]+\\.[0-9]+\$"
+# dtolnay/rust-toolchain publishes no vX.Y.Z release: it is pinned to a commit
+# of its `stable` branch. The one exception to the comment rule.
+RUST_TOOLCHAIN_RE="${USES_PREFIX}dtolnay/rust-toolchain@[0-9a-f]{40} # stable branch\$"
+
+# Every `uses:` line under the given directories, as file:line:text.
+all_uses() {
+    /usr/bin/grep -rnE --include='*.yml' --include='*.yaml' "$USES_KEY_RE" "$@" |
+        /usr/bin/grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true
 }
 
-test_workflows_dir_exists() {
-    assert_true [ -d "$WORKFLOWS_DIR" ] ".github/workflows/ must exist"
+# The `uses:` lines that break the policy.
+unpinned_uses() {
+    all_uses "$@" | /usr/bin/grep -vE "$LOCAL_RE|$PINNED_RE|$RUST_TOOLCHAIN_RE" || true
 }
 
-# The core guard: every third-party `uses:` must carry an @<40-hex-sha> ref.
-test_third_party_actions_are_sha_pinned() {
-    local violations=0 ref owner_repo gitref
-    while IFS= read -r ref; do
-        [ -n "$ref" ] || continue
-        owner_repo="${ref%@*}"
-        gitref="${ref##*@}"
-        # First-party owners are exempt.
-        if /usr/bin/grep -qE "$FIRST_PARTY_OWNERS_RE" <<<"$owner_repo"; then
-            continue
-        fi
-        # Third-party: the ref after @ must be a full 40-char hex SHA.
-        if ! /usr/bin/grep -qE '^[0-9a-f]{40}$' <<<"$gitref"; then
-            /usr/bin/echo "  unpinned third-party action: $ref"
-            violations=$((violations + 1))
-        fi
-    done < <(collect_uses)
+test_every_action_is_pinned() {
+    local found
+    # Without these an empty, moved or unscanned directory would pass.
+    found=$(all_uses "${SCANNED_DIRS[@]}")
+    assert_contains "$found" "/.github/workflows/ci.yml:" "workflows are scanned"
+    assert_contains "$found" "/.github/actions/setup-buildx-resilient/action.yml:" \
+        "composite actions are scanned"
+    assert_equals "" "$(unpinned_uses "${SCANNED_DIRS[@]}")" \
+        "every action is pinned as @<40-hex> # vX.Y.Z"
+}
 
-    if [ "$violations" -eq 0 ]; then
-        assert_true true "all third-party actions are SHA-pinned"
+SHA="11d5960a326750d5838078e36cf38b85af677262"
+
+# What the guard says about a workflow holding this one line: "pinned",
+# "violation", or "unseen" when it never recognised the line as a reference.
+# "unseen" must stay distinct: the real check passes on it.
+judge_line() {
+    local dir="$TEST_TEMP_DIR/pin"
+    /usr/bin/mkdir -p "$dir"
+    /usr/bin/printf 'steps:\n%s\n' "$1" >"$dir/w.yml"
+    if [ -z "$(all_uses "$dir")" ]; then
+        /usr/bin/echo unseen
+    elif [ -n "$(unpinned_uses "$dir")" ]; then
+        /usr/bin/echo violation
     else
-        assert_true false "$violations third-party action(s) not SHA-pinned (see above)"
+        /usr/bin/echo pinned
     fi
 }
 
-# Each SHA-pinned action should carry a trailing `# version` comment so a human
-# can read the intended version without resolving the SHA. This is a soft
-# readability invariant, but the issue's proposed format mandates it.
-test_pinned_actions_have_version_comment() {
-    local violations=0 line ref
-    # Look at raw lines so we can see whether a comment is present.
-    while IFS= read -r line; do
-        # Strip the leading `<indent>uses: `.
-        ref=$(/usr/bin/printf '%s\n' "$line" | /usr/bin/sed -E 's/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*//')
-        # Only SHA-pinned refs are in scope here.
-        /usr/bin/grep -qE '@[0-9a-f]{40}' <<<"$ref" || continue
-        if ! /usr/bin/grep -qE '@[0-9a-f]{40}[[:space:]]+#[[:space:]]*' <<<"$ref"; then
-            /usr/bin/echo "  SHA-pinned without version comment: $ref"
-            violations=$((violations + 1))
-        fi
-    done < <(/usr/bin/grep -rhE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]].*@[0-9a-f]{40}' "$WORKFLOWS_DIR" 2>/dev/null)
-
-    if [ "$violations" -eq 0 ]; then
-        assert_true true "every SHA-pinned action carries a # version comment"
-    else
-        assert_true false "$violations SHA-pinned action(s) missing a version comment"
-    fi
+test_guard_accepts_pinned_forms() {
+    local line verdict rejected=""
+    for line in \
+        "      - uses: actions/checkout@$SHA # v4.4.0" \
+        "        uses: github/codeql-action/upload-sarif@$SHA # v4.39.7" \
+        "        uses: ./.github/actions/setup-buildx-resilient" \
+        "        uses: dtolnay/rust-toolchain@$SHA # stable branch"; do
+        verdict=$(judge_line "$line")
+        [ "$verdict" = pinned ] || rejected="$rejected|$verdict: $line"
+    done
+    assert_equals "" "$rejected" "correctly pinned lines pass"
 }
 
-run_test test_workflows_dir_exists ".github/workflows directory exists"
-run_test test_third_party_actions_are_sha_pinned "third-party actions are SHA-pinned"
-run_test test_pinned_actions_have_version_comment "pinned actions carry version comments"
+test_guard_rejects_unpinned_forms() {
+    local line verdict missed=""
+    for line in \
+        "      - uses: actions/checkout@v4" \
+        "        uses: github/codeql-action/upload-sarif@v4" \
+        "        uses: docker/login-action@main" \
+        "        uses: actions/checkout" \
+        "        uses: actions/checkout@${SHA:0:12} # v4.4.0" \
+        "        uses: actions/checkout@$SHA" \
+        "        uses: actions/checkout@$SHA # v4" \
+        "        uses: actions/checkout@$SHA # stable branch" \
+        "        uses: \"actions/checkout@v4\"" \
+        "        uses: 'actions/checkout@v4'" \
+        "        \"uses\": actions/checkout@v4" \
+        "      - { name: x, uses: actions/checkout@v4 }" \
+        "      - {uses: actions/checkout@v4}" \
+        "      - {\"uses\":\"actions/checkout@v4\"}" \
+        "      - { 'uses':actions/checkout@v4 }" \
+        "      - ? uses" \
+        "        uses: ./tools/my-action" \
+        "        uses: ./.github/actions/../../tools/my-action" \
+        "        uses: docker://alpine:3" \
+        "        uses:"; do
+        verdict=$(judge_line "$line")
+        [ "$verdict" = violation ] || missed="$missed|$verdict: $line"
+    done
+    assert_equals "" "$missed" "unpinned or unrecognised lines are violations"
+}
+
+test_guard_reads_nested_yaml_files() {
+    local dir="$TEST_TEMP_DIR/pin-nested"
+    /usr/bin/mkdir -p "$dir/my-action"
+    /usr/bin/printf '    - uses: actions/checkout@v4\n' >"$dir/my-action/action.yaml"
+    assert_equals "$dir/my-action/action.yaml:1:    - uses: actions/checkout@v4" \
+        "$(unpinned_uses "$dir")" "an unpinned action in a nested .yaml file is a violation"
+}
+
+test_guard_ignores_comments() {
+    local dir="$TEST_TEMP_DIR/pin-comment"
+    /usr/bin/mkdir -p "$dir"
+    /usr/bin/printf '# uses: actions/checkout@v4\n' >"$dir/w.yml"
+    assert_equals "" "$(all_uses "$dir")" "a commented-out uses: is not a reference"
+}
+
+run_test test_every_action_is_pinned "every action is pinned to a commit SHA with a version"
+run_test test_guard_accepts_pinned_forms "the guard accepts pinned forms"
+run_test test_guard_rejects_unpinned_forms "the guard rejects unpinned forms"
+run_test test_guard_reads_nested_yaml_files "the guard reads nested .yaml files"
+run_test test_guard_ignores_comments "the guard ignores comments"
 
 generate_report

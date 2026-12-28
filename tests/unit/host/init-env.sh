@@ -127,9 +127,9 @@ test_no_env_init_clean_exit() {
     local output
     output="$(bash "$TEST_TEMP_DIR/project/containers/host/init-env.sh" \
         --project-root "$TEST_TEMP_DIR/project" 2>&1)" || {
-        fail_test "Script should exit 0 when no .env.init exists (got non-zero)"
-        return
-    }
+            fail_test "Script should exit 0 when no .env.init exists (got non-zero)"
+            return
+        }
     pass_test "Clean exit when no .env.init"
 }
 
@@ -328,9 +328,9 @@ EOF
     local output
     output="$(PATH="/usr/bin:/bin" bash "$TEST_TEMP_DIR/project/containers/host/init-env.sh" \
         --project-root "$TEST_TEMP_DIR/project" 2>&1)" || {
-        fail_test "Script should not require op when no OP_*_REF lines exist"
-        return
-    }
+            fail_test "Script should not require op when no OP_*_REF lines exist"
+            return
+        }
     pass_test "op CLI not required when no OP_*_REF lines present"
 }
 

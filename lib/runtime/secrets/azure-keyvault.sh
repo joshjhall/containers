@@ -136,9 +136,9 @@ load_secrets_from_azure() {
             --vault-name "${AZURE_KEYVAULT_NAME}" \
             --query '[].name' \
             --output json 2>&1) || {
-            log_error "Failed to list secrets from Key Vault: $secrets_list"
-            return 3
-        }
+                log_error "Failed to list secrets from Key Vault: $secrets_list"
+                return 3
+            }
 
         # Parse secret names from JSON array
         mapfile -t secret_names < <(echo "$secrets_list" | jq -r '.[]')
@@ -162,9 +162,9 @@ load_secrets_from_azure() {
             --name "$secret_name" \
             --query value \
             --output tsv 2>&1) || {
-            log_warning "Failed to retrieve secret '$secret_name': $secret_value"
-            continue
-        }
+                log_warning "Failed to retrieve secret '$secret_name': $secret_value"
+                continue
+            }
 
         if [ -z "$secret_value" ]; then
             log_warning "Secret '$secret_name' is empty, skipping"
@@ -248,9 +248,9 @@ load_certificate_from_azure() {
         --name "$cert_name" \
         --file "$output_path" \
         --encoding PEM || {
-        log_error "Failed to retrieve certificate '$cert_name'"
-        return 3
-    }
+            log_error "Failed to retrieve certificate '$cert_name'"
+            return 3
+        }
 
     log_info "Certificate saved to: $output_path"
     return 0

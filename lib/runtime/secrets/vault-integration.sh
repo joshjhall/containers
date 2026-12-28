@@ -87,11 +87,11 @@ vault_auth_approle() {
     response=$(vault write -format=json auth/approle/login \
         role_id="${VAULT_ROLE_ID}" \
         secret_id="${VAULT_SECRET_ID}" 2>&1) || {
-        local _vault_err
-        _vault_err=$(_safe_vault_error "$response")
-        log_error "AppRole authentication failed${_vault_err:+ ($_vault_err)}"
-        return 2
-    }
+            local _vault_err
+            _vault_err=$(_safe_vault_error "$response")
+            log_error "AppRole authentication failed${_vault_err:+ ($_vault_err)}"
+            return 2
+        }
 
     # Extract token from response
     VAULT_TOKEN=$(echo "$response" | jq -r '.auth.client_token')
@@ -129,11 +129,11 @@ vault_auth_kubernetes() {
     response=$(vault write -format=json auth/kubernetes/login \
         role="${VAULT_K8S_ROLE}" \
         jwt="$jwt" 2>&1) || {
-        local _vault_err
-        _vault_err=$(_safe_vault_error "$response")
-        log_error "Kubernetes authentication failed${_vault_err:+ ($_vault_err)}"
-        return 2
-    }
+            local _vault_err
+            _vault_err=$(_safe_vault_error "$response")
+            log_error "Kubernetes authentication failed${_vault_err:+ ($_vault_err)}"
+            return 2
+        }
 
     # Extract token from response
     VAULT_TOKEN=$(echo "$response" | jq -r '.auth.client_token')
