@@ -136,6 +136,16 @@ test_verification_results() {
     _verify cyclonedx --signature-only "$image"
     assert_equals 0 "$RC" "--signature-only ignores the SBOM"
 
+    # Each flag used to switch the other checks off, so together they ran
+    # nothing and exited 0.
+    _verify cyclonedx --signature-only --provenance-only "$image"
+    assert_equals 0 "$RC" "Combined flags leave out the SBOM"
+    assert_contains "$OUT" "2 passed, 0 failed" "and run both checks that were asked for"
+    _verify slsaprovenance --signature-only --provenance-only "$image"
+    assert_equals 1 "$RC" "Combined flags still report a failure"
+    _verify cyclonedx --signature-only --all "$image"
+    assert_equals 1 "$RC" "--all brings every check back"
+
     _verify signature --verbose --signature-only "$image"
     assert_equals 1 "$RC" "--verbose still reports the failure"
     assert_contains "$OUT" "payload of signature" "--verbose shows cosign's output"

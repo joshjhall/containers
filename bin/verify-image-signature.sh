@@ -22,33 +22,26 @@ set -euo pipefail
 # Default configuration
 GITHUB_REPO="${VERIFY_GITHUB_REPO:-}"
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
-CHECK_SIGNATURE=true
-CHECK_PROVENANCE=true
-CHECK_SBOM=true
+ONLY="" # The checks picked with --*-only flags; empty means all of them
 VERBOSE=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --signature-only)
-            CHECK_PROVENANCE=false
-            CHECK_SBOM=false
+            ONLY+=" signature "
             shift
             ;;
         --provenance-only)
-            CHECK_SIGNATURE=false
-            CHECK_SBOM=false
+            ONLY+=" provenance "
             shift
             ;;
         --sbom-only)
-            CHECK_SIGNATURE=false
-            CHECK_PROVENANCE=false
+            ONLY+=" sbom "
             shift
             ;;
         --all)
-            CHECK_SIGNATURE=true
-            CHECK_PROVENANCE=true
-            CHECK_SBOM=true
+            ONLY=""
             shift
             ;;
         --repo)
@@ -72,6 +65,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --repo OWNER/REPO   GitHub repository (auto-detected from image ref)"
             echo "  --verbose, -v       Show detailed output"
             echo "  --help, -h          Show this help"
+            echo ""
+            echo "The --*-only options can be combined to run several checks."
             echo ""
             echo "Examples:"
             echo "  $0 ghcr.io/myorg/containers:v1.0.0-minimal"
@@ -113,6 +108,11 @@ fi
 
 # The closing slash matters: without it, OWNER/REPO-other would match as well.
 CERTIFICATE_IDENTITY="^https://github\\.com/${GITHUB_REPO//./\\.}/"
+
+# wants CHECK: whether to run it.
+wants() {
+    [ -z "$ONLY" ] || [[ "$ONLY" == *" $1 "* ]]
+}
 
 # Check prerequisites
 check_prerequisites() {
@@ -182,17 +182,17 @@ echo "Verifying image: ${IMAGE_REF}"
 echo "GitHub repository: ${GITHUB_REPO}"
 echo ""
 
-if [ "$CHECK_SIGNATURE" = "true" ]; then
+if wants signature; then
     verify_signature
     echo ""
 fi
 
-if [ "$CHECK_PROVENANCE" = "true" ]; then
+if wants provenance; then
     verify_provenance
     echo ""
 fi
 
-if [ "$CHECK_SBOM" = "true" ]; then
+if wants sbom; then
     verify_sbom
     echo ""
 fi

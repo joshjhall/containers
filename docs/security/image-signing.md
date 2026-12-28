@@ -77,12 +77,12 @@ build attestation. `image-digests.txt` lists the index digest, the same one
 **Some images have no SBOM attestation**, whichever reference you use, because
 their SBOM is too large for Rekor. In recent releases that is `polyglot`;
 `image-digests.txt` marks them "provenance only". The default run of
-`verify-image-signature.sh` fails for these, so run the other two checks, and
+`verify-image-signature.sh` fails for these, so ask for the other two checks, and
 get the SBOM from the release asset `sbom-<variant>.json`:
 
 ```bash
-./bin/verify-image-signature.sh --signature-only ghcr.io/OWNER/REPO:v1.0.0-polyglot
-./bin/verify-image-signature.sh --provenance-only ghcr.io/OWNER/REPO:v1.0.0-polyglot
+./bin/verify-image-signature.sh --signature-only --provenance-only \
+  ghcr.io/OWNER/REPO:v1.0.0-polyglot
 ```
 
 **Releases up to v4.24.1** signed and attested only the amd64 image, so

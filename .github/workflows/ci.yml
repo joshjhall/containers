@@ -1539,7 +1539,7 @@ jobs:
             else
               echo "⚠️ SBOM attestation failed for ${variant} (likely payload too large for rekor)" >&2
               echo "Attestation: provenance only (SBOM attestation failed)" >> image-digests.txt
-              echo "Verify with: --signature-only, then --provenance-only (SBOM: see sbom-${variant}.json)" >> image-digests.txt
+              echo "Verify with: --signature-only --provenance-only (SBOM: see sbom-${variant}.json)" >> image-digests.txt
             fi
             echo "" >> image-digests.txt
 
