@@ -22,7 +22,7 @@ TOOLS="shfmt dprint taplo shellcheck rumdl typos"
 make_fixture() {
     FIX="$TEST_TEMP_DIR/fixture"
     /usr/bin/rm -rf "$FIX"
-    /usr/bin/mkdir -p "$FIX/repo" "$FIX/bin" "$FIX/log"
+    /usr/bin/mkdir -p "$FIX/repo/tests/results" "$FIX/bin" "$FIX/log"
     local t
     for t in $TOOLS; do
         /usr/bin/printf '#!%s\nprintf "%%s\\n" "$@" >>"%s/log/%s"\nif [ "${FAIL_TOOL:-}" = %s ]; then echo "%s says no"; exit 1; fi\n' \
@@ -33,7 +33,7 @@ make_fixture() {
         /usr/bin/ln -s "$(type -P "$t")" "$FIX/bin/$t"
     done
     clean_git init -q
-    for t in a.sh a.yml a.yaml a.json a.toml a.md CHANGELOG.md; do
+    for t in a.sh a.yml a.yaml a.json a.toml a.md CHANGELOG.md tests/results/r.sh tests/results/r.md; do
         : >"$FIX/repo/$t"
     done
     clean_git add -A
@@ -104,18 +104,20 @@ test_checks_never_write() {
 
 # The fixture files a stub was given, sorted, on one line.
 files_checked_by() {
-    /usr/bin/grep -E '^[A-Za-z]+\.[a-z]+$' "$FIX/log/$1" | LC_ALL=C /usr/bin/sort | /usr/bin/paste -sd' ' -
+    /usr/bin/grep -E '^[A-Za-z/]+\.[a-z]+$' "$FIX/log/$1" | LC_ALL=C /usr/bin/sort | /usr/bin/paste -sd' ' -
 }
 
 test_only_tracked_files_are_checked() {
     make_fixture
     run_script
     # Exact lists: a dropped pathspec would leave the rest passing.
-    assert_equals "a.sh" "$(files_checked_by shfmt)" "shfmt gets the tracked script only"
+    assert_equals "a.sh" "$(files_checked_by shfmt)" "shfmt skips untracked scripts and test results"
     assert_equals "a.json a.yaml a.yml" "$(files_checked_by dprint)" "dprint gets JSON and both YAML spellings"
     assert_equals "a.toml" "$(files_checked_by taplo)" "taplo gets TOML"
-    assert_equals "a.md" "$(files_checked_by rumdl)" "rumdl skips the generated changelog"
-    assert_equals "CHANGELOG.md a.json a.md a.sh a.toml a.yaml a.yml" "$(files_checked_by typos)" \
+    assert_equals "a.md" "$(files_checked_by rumdl)" "rumdl skips the changelog and test results"
+    assert_equals \
+        "CHANGELOG.md a.json a.md a.sh a.toml a.yaml a.yml tests/results/r.md tests/results/r.sh" \
+        "$(files_checked_by typos)" \
         "typos gets every tracked file"
 }
 
