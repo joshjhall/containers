@@ -149,7 +149,7 @@ _run() {
     shift
     RC=0
     OUT="$(cd "$WORK" && /usr/bin/env BASH_ENV='' PATH="$WORK/bin:$PATH" WORK="$WORK" \
-        GH_REPO=o/r RELEASE_SHA="$SHA" ${vars[@]+"${vars[@]}"} /bin/bash "$PUBLISH" "$@" 2>&1)" || RC=$?
+        GH_REPO=o/r RELEASE_SHA="$SHA" RELEASE_RETRY_DELAY= ${vars[@]+"${vars[@]}"} /bin/bash "$PUBLISH" "$@" 2>&1)" || RC=$?
 }
 
 FILES=(dist/stibbons.tar.gz dist/stibbons.tar.gz.sha256 sbom-minimal.json image-digests.txt)
@@ -245,6 +245,9 @@ test_failed_run_can_be_repeated() {
     _assert_not_published "first run"
     assert_equals 3 "$(command grep -c 'release upload' "$WORK/calls")" "it gives up after three attempts"
     assert_equals "10 20" "$(command paste -sd ' ' "$WORK/sleeps")" "and waits longer each time"
+    command rm "$WORK/sleeps"
+    _run FAKE_UPLOAD=fail RELEASE_RETRY_DELAY=3 -- "$TAG" notes.md "${FILES[@]}"
+    assert_equals "3 6" "$(command paste -sd ' ' "$WORK/sleeps")" "the first wait can be set"
     _run -- "$TAG" notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "the second run finishes the draft ($OUT)"
     assert_equals "1 false" "$(_state '"\(length) \(.[0].draft)"')" "there is one release, published"

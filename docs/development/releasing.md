@@ -226,7 +226,8 @@ gh api --paginate 'repos/joshjhall/containers/releases?per_page=100' \
 
 Publishing itself can't be rehearsed here, because the result would be public
 and permanent. To try it, run the script with `GH_REPO` set to a scratch
-repository that has immutable releases enabled.
+repository that has immutable releases enabled, and `RELEASE_SHA` to the commit
+its tag points at.
 
 ## Versioning Strategy
 
