@@ -14,7 +14,10 @@
 #               draft. Never publishes. TAG must not start with "v".
 #
 # Environment: GH_REPO (owner/name) and gh authentication are required.
-#              RELEASE_RETRY_DELAY is the seconds between upload attempts.
+#              RELEASE_SHA is the commit the assets were built from; required
+#              unless rehearsing. TAG must point at it.
+#              RELEASE_RETRY_DELAY is the seconds before the first upload retry;
+#              it doubles after each failure.
 #
 # Exit: 0 when the release is published and complete (or the rehearsal passed),
 #       1 on any failure, 2 on wrong usage.
@@ -49,6 +52,7 @@ ASSETS=("$@")
 if [ "$REHEARSE" = true ] && [[ "$TAG" == v* ]]; then
     _die "a rehearsal can't use a release tag ($TAG)"
 fi
+[ "$REHEARSE" = true ] || [ -n "${RELEASE_SHA:-}" ] || _die "RELEASE_SHA is not set"
 API="repos/$GH_REPO/releases"
 
 # An unmatched glob arrives here as a literal name, so this catches it too.
@@ -75,8 +79,8 @@ _missing_assets() {
     done
 }
 
-# _check_no_extras ID: fail if the draft holds a file this run didn't attach. It
-# would be published too, for good, looking like something CI built.
+# _check_no_extras ID: fail if the release holds a file this run didn't make.
+# Once published it is there for good, looking like something CI built.
 _check_no_extras() {
     local names name file extra=""
     names="$(command gh api --paginate "$API/$1/assets?per_page=100" --jq '.[].name')" ||
@@ -89,7 +93,7 @@ _check_no_extras() {
         extra+="$name"$'\n'
     done <<<"$names"
     [ -z "$extra" ] && return 0
-    printf 'Unexpected files on the %s draft:\n%s' "$TAG" "$extra" >&2
+    printf 'Unexpected files on the %s release:\n%s' "$TAG" "$extra" >&2
     return 1
 }
 
@@ -102,6 +106,16 @@ _check_complete() {
     [ -z "$missing" ] && return 0
     printf 'Missing from the %s release:\n%s\n' "$TAG" "$missing" >&2
     return 1
+}
+
+# _check_tag: fail unless the tag still points at the commit that was built.
+# Release tags are annotated, so git/ref/tags would return the tag's own SHA.
+_check_tag() {
+    local sha
+    sha="$(command gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" ||
+        _die "could not find the commit of tag $TAG in $GH_REPO; $TAG was not published"
+    [ "$sha" = "$RELEASE_SHA" ] ||
+        _die "tag $TAG points at $sha, but the files were built from $RELEASE_SHA; $TAG was not published"
 }
 
 # _update_draft: give the draft this run's title and notes. An edit without
@@ -125,16 +139,17 @@ if [ "$REHEARSE" = true ] && [ -n "$ID" ]; then
 fi
 
 if [ "$IS_DRAFT" = "false" ]; then
-    _check_complete "$ID" false ||
-        _die "$TAG is already published and can't be amended"
+    ok=true
+    _check_complete "$ID" false || ok=false
+    _check_no_extras "$ID" || ok=false
+    [ "$ok" = true ] || _die "$TAG is already published and can't be amended"
     printf '%s is already published and complete.\n' "$TAG"
     exit 0
 fi
 
 if [ "$REHEARSE" = false ]; then
     # Publishing would otherwise create a missing tag.
-    command gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent ||
-        _die "tag $TAG was not found in $GH_REPO"
+    _check_tag
 fi
 
 if [ -n "$ID" ]; then
@@ -171,6 +186,7 @@ until command gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "$GH_REPO"; d
     [ "$attempt" -lt "$UPLOAD_ATTEMPTS" ] || _die "upload failed $attempt times; $TAG was not published"
     printf 'Upload attempt %s failed, retrying in %ss.\n' "$attempt" "$RETRY_DELAY" >&2
     command sleep "$RETRY_DELAY"
+    RETRY_DELAY=$((RETRY_DELAY * 2))
     attempt=$((attempt + 1))
 done
 
@@ -182,6 +198,9 @@ if [ "$REHEARSE" = true ]; then
     printf 'Rehearsal passed; nothing was published.\n'
     exit 0
 fi
+
+# Again, because the tag may have moved during the upload.
+_check_tag
 
 # make_latest=legacy lets GitHub pick "Latest" by date and version. The default
 # takes whatever is published last, and a retried release can finish after a

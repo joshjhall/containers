@@ -1660,6 +1660,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.VERSION }}
+          RELEASE_SHA: ${{ github.sha }} # The tag must still point here
         run: |
           ./bin/publish-github-release.sh "$VERSION" release-notes.md \
             dist/*.tar.gz dist/*.zip dist/*.sha256 \

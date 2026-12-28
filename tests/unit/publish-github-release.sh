@@ -21,6 +21,7 @@ test_suite "publish-github-release.sh (#2076)"
 # Overridable so a mutation check can point the suite at a scratch copy.
 PUBLISH="${PUBLISH:-$PROJECT_ROOT/bin/publish-github-release.sh}"
 TAG=v1.2.3
+SHA=c0ffee
 
 # _setup RELEASES_JSON: fresh fake GitHub and a full set of release files.
 # FAKE_* variables passed to _run switch on failures.
@@ -44,6 +45,8 @@ db="$WORK/releases.json"
 save() { command jq "$@" "$db" >"$db.new" && command mv "$db.new" "$db"; }
 
 if [ "$1 $2" = "release upload" ]; then
+    # The parent is the script. It handles the signal once this upload ends.
+    [ "${FAKE_UPLOAD:-ok}" != term ] || kill -TERM "$PPID"
     [ "${FAKE_UPLOAD:-ok}" != fail ] || exit 1
     if [ "${FAKE_UPLOAD:-ok}" = once ] && [ ! -e "$WORK/failed" ]; then
         : >"$WORK/failed"
@@ -95,7 +98,15 @@ id="$(command grep -oE 'releases/[0-9]+' <<<"$path" | command tr -dc 0-9 || true
 out='{}'
 case "$method $path" in
     "GET repos/o/r/releases") out="$(command cat "$db")" ;;
-    "GET repos/o/r/git/ref/tags/"*) [ -z "${FAKE_NO_TAG:-}" ] || exit 1 ;;
+    "GET repos/o/r/commits/refs/tags/v1.2.3")
+        [ -z "${FAKE_NO_TAG:-}" ] || exit 1
+        sha="$RELEASE_SHA"
+        case "${FAKE_TAG_MOVED:-}" in
+            before) sha=badc0de ;;
+            during) ! command grep -q '^release upload' "$WORK/calls" || sha=badc0de ;;
+        esac
+        out="{\"sha\": \"$sha\"}"
+        ;;
     "GET repos/o/r/releases/"*/assets) out="$(command jq --argjson i "$id" '.[] | select(.id == $i) | .assets' "$db")" ;;
     "GET repos/o/r/releases/"*) out="$(command jq --argjson i "$id" '.[] | select(.id == $i)' "$db")" ;;
     "POST repos/o/r/releases")
@@ -123,7 +134,8 @@ case "$method $path" in
 esac
 [ "$silent" = true ] || command jq -r "$filter" <<<"$out"
 GH
-    command chmod +x "$WORK/bin/gh"
+    printf '#!/bin/sh\necho "$1" >>"$WORK/sleeps"\n' >"$WORK/bin/sleep"
+    command chmod +x "$WORK/bin/gh" "$WORK/bin/sleep"
 }
 
 # _run [VAR=value...] -- ARGS: run the script in the fake checkout. BASH_ENV is
@@ -137,7 +149,7 @@ _run() {
     shift
     RC=0
     OUT="$(cd "$WORK" && /usr/bin/env BASH_ENV='' PATH="$WORK/bin:$PATH" WORK="$WORK" \
-        GH_REPO=o/r RELEASE_RETRY_DELAY=0 ${vars[@]+"${vars[@]}"} /bin/bash "$PUBLISH" "$@" 2>&1)" || RC=$?
+        GH_REPO=o/r RELEASE_SHA="$SHA" ${vars[@]+"${vars[@]}"} /bin/bash "$PUBLISH" "$@" 2>&1)" || RC=$?
 }
 
 FILES=(dist/stibbons.tar.gz dist/stibbons.tar.gz.sha256 sbom-minimal.json image-digests.txt)
@@ -193,7 +205,7 @@ test_failures_publish_nothing() {
         FAKE_STARTER=image-digests.txt FAKE_LOSE_NOTES=1 FAKE_NO_TAG=1 FAKE_STAYS_DRAFT=1 \
         "FAKE_API_FAIL=GET repos/o/r/releases" "FAKE_API_FAIL=GET repos/o/r/releases/77" \
         "FAKE_API_FAIL=GET repos/o/r/releases/77/assets" "FAKE_API_FAIL=POST repos/o/r/releases" \
-        "FAKE_API_FAIL=PATCH repos/o/r/releases/77"; do
+        "FAKE_API_FAIL=PATCH repos/o/r/releases/77" FAKE_TAG_MOVED=before FAKE_TAG_MOVED=during; do
         _setup '[]'
         _run "$case" -- "$TAG" notes.md "${FILES[@]}"
         _assert_not_published "$case"
@@ -206,11 +218,33 @@ test_failures_publish_nothing() {
     assert_equals 0 "$(_writes)" "an API error is not taken for 'no release yet'"
 }
 
+# The files belong to the commit that was built, so the tag has to as well.
+test_moved_tag_is_not_published() {
+    _setup '[]'
+    _run FAKE_TAG_MOVED=before -- "$TAG" notes.md "${FILES[@]}"
+    _assert_not_published "a tag on another commit"
+    assert_contains "$OUT" "points at badc0de, but the files were built from $SHA" "both commits are named"
+    assert_equals 0 "$(_writes)" "and nothing is created"
+
+    _setup '[]'
+    _run FAKE_TAG_MOVED=during -- "$TAG" notes.md "${FILES[@]}"
+    _assert_not_published "a tag moved during the upload"
+    assert_contains "$OUT" "points at badc0de" "the move is reported"
+    assert_equals 1 "$(command grep -c 'release upload' "$WORK/calls")" "it was noticed after uploading"
+
+    _setup '[]'
+    _run RELEASE_SHA= -- "$TAG" notes.md "${FILES[@]}"
+    assert_equals 1 "$RC" "not knowing the built commit fails"
+    assert_contains "$OUT" "RELEASE_SHA is not set" "it says what is missing"
+    assert_equals 0 "$(command wc -l <"$WORK/calls" | command tr -d ' ')" "before anything is sent to GitHub"
+}
+
 test_failed_run_can_be_repeated() {
     _setup '[]'
     _run FAKE_UPLOAD=fail -- "$TAG" notes.md "${FILES[@]}"
     _assert_not_published "first run"
     assert_equals 3 "$(command grep -c 'release upload' "$WORK/calls")" "it gives up after three attempts"
+    assert_equals "10 20" "$(command paste -sd ' ' "$WORK/sleeps")" "and waits longer each time"
     _run -- "$TAG" notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "the second run finishes the draft ($OUT)"
     assert_equals "1 false" "$(_state '"\(length) \(.[0].draft)"')" "there is one release, published"
@@ -242,6 +276,12 @@ test_published_release() {
     assert_equals 0 "$RC" "re-running a finished release succeeds ($OUT)"
     assert_equals 0 "$(_writes)" "and changes nothing"
 
+    _setup "[{\"id\":5,\"tag_name\":\"v1.2.3\",\"draft\":false,\"body\":\"n\",\"assets\":[$COMPLETE,{\"name\":\"stray.zip\",\"size\":1,\"state\":\"uploaded\"}]}]"
+    _run -- "$TAG" notes.md "${FILES[@]}"
+    assert_equals 1 "$RC" "a published release with an unexpected file fails"
+    assert_contains "$OUT" "stray.zip" "it names the file"
+    assert_equals 0 "$(_writes)" "and changes nothing"
+
     # What happened to v4.22.0 to v4.23.4: only binaries, no notes, green run.
     _setup '[{"id":5,"tag_name":"v1.2.3","draft":false,"body":null,"assets":[{"name":"stibbons.tar.gz","size":1,"state":"uploaded"}]}]'
     _run -- "$TAG" notes.md "${FILES[@]}"
@@ -259,7 +299,7 @@ test_published_release() {
 test_rehearsal() {
     local other='{"id":5,"tag_name":"v1.0.0","draft":true,"body":"","assets":[]}'
     _setup "[$other]"
-    _run FAKE_NO_TAG=1 -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
+    _run FAKE_NO_TAG=1 RELEASE_SHA= -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
     assert_equals 0 "$RC" "a rehearsal needs no tag ($OUT)"
     assert_contains "$OUT" "all 4 assets" "it checks the filled draft"
     assert_equals 0 "$(command grep -c 'draft=false' "$WORK/calls" || true)" "it never publishes"
@@ -270,6 +310,13 @@ test_rehearsal() {
     _run FAKE_DROP=sbom-minimal.json -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
     assert_equals 1 "$RC" "a rehearsal reports an incomplete draft"
     assert_equals 5 "$(_state '[.[].id] | join(",")')" "and still deletes it"
+
+    # What a cancelled workflow run does.
+    _setup "[$other]"
+    _run FAKE_UPLOAD=term -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
+    assert_equals 143 "$RC" "a rehearsal stopped by TERM reports it"
+    assert_equals 1 "$(command grep -c 'release upload' "$WORK/calls")" "it had started uploading"
+    assert_equals 5 "$(_state '[.[].id] | join(",")')" "and its draft is deleted"
 
     _setup '[]'
     _run "FAKE_API_FAIL=DELETE repos/o/r/releases/77" -- --rehearse rehearsal-1 notes.md "${FILES[@]}"
@@ -289,6 +336,7 @@ test_rehearsal() {
 run_test test_fresh_release "a new release is filled as a draft, then published"
 run_test test_leftover_draft_is_reused "a leftover draft is finished"
 run_test test_failures_publish_nothing "no failure ends in a published release"
+run_test test_moved_tag_is_not_published "a tag that isn't on the built commit is not published"
 run_test test_failed_run_can_be_repeated "a failed run can be repeated"
 run_test test_local_files_are_checked_first "local files are checked before GitHub is touched"
 run_test test_published_release "a published release is verified, never changed"
