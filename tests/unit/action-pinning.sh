@@ -30,11 +30,14 @@ test_suite "GitHub Actions pinning policy"
 GITHUB_DIR="$PROJECT_ROOT/.github"
 
 # A YAML `uses` key, bare or quoted, at the start of a line, after a list dash,
-# or inside an inline map. Comment lines are dropped before this is applied.
-USES_KEY_RE="(^|[[:space:],{])[\"']?uses[\"']?[[:space:]]*:([[:space:]]|\$)"
+# or inside an inline map. After a quoted key the colon needs no space
+# (`{"uses":"x"}`), and `? uses` is YAML's explicit-key form. Comment lines are
+# dropped before this is applied.
+USES_KEY_RE="(^|[[:space:],{])uses[[:space:]]*:([[:space:]]|\$)|[\"']uses[\"'][[:space:]]*:|\\?[[:space:]]+[\"']?uses"
 
 USES_PREFIX='^[^:]+:[0-9]+:[[:space:]]*(-[[:space:]]+)?uses: '
-LOCAL_RE="${USES_PREFIX}\\./[^[:space:]]+\$"
+# Only paths this guard scans: an action.yml elsewhere would go unchecked.
+LOCAL_RE="${USES_PREFIX}\\./\\.github/(actions|workflows)/[^[:space:]]+\$"
 PINNED_RE="${USES_PREFIX}[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40} # v[0-9]+\\.[0-9]+\\.[0-9]+\$"
 # dtolnay/rust-toolchain publishes no vX.Y.Z release: it is pinned to a commit
 # of its `stable` branch. The one exception to the comment rule.
@@ -98,6 +101,10 @@ test_guard_rejects_unpinned_forms() {
         "        \"uses\": actions/checkout@v4" \
         "      - { name: x, uses: actions/checkout@v4 }" \
         "      - {uses: actions/checkout@v4}" \
+        "      - {\"uses\":\"actions/checkout@v4\"}" \
+        "      - { 'uses':actions/checkout@v4 }" \
+        "      - ? uses" \
+        "        uses: ./tools/my-action" \
         "        uses: docker://alpine:3" \
         "        uses:"; do
         if line_passes "$line"; then accepted="$accepted|$line"; fi

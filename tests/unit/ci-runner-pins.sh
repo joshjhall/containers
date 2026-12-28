@@ -380,6 +380,17 @@ test_shellcheck_registered_for_auto_patch() {
         "bin/update-checksums.sh records checksums for a shellcheck bump"
 }
 
+# Without the registry row a TYPOS_VERSION bump records no checksum, and CI's
+# typos install then hard-fails.
+test_typos_registered_for_auto_patch() {
+    assert_file_contains "$PROJECT_ROOT/bin/update-checksums.sh" \
+        '"typos|TYPOS_VERSION|lib/features/dev-tools.sh|https://github.com/crate-ci/typos/releases/download/v{VERSION}/typos-v{VERSION}-x86_64-unknown-linux-musl.tar.gz|' \
+        "bin/update-checksums.sh records checksums for a typos bump"
+    assert_file_contains "$WORKFLOWS_DIR/ci.yml" \
+        'typos/releases/download/v${V}/typos-v${V}-x86_64-unknown-linux-musl.tar.gz' \
+        "ci.yml installs the asset the registry checksums"
+}
+
 run_test test_no_latest_runner_labels "no runs-on / matrix os uses a *-latest label"
 run_test test_no_latest_label_anywhere_in_workflows "no non-comment workflow line names a *-latest runner"
 run_test test_evidence_arch_plumbing_pinned_and_matched "evidence runners pinned, arm64 matches amd64's Ubuntu release"
@@ -393,5 +404,6 @@ run_test test_lint_toolchain_checksums_recorded "every lint-toolchain asset is c
 run_test test_ci_toolchain_cache_wired "ci.yml restores, then saves, the toolchain cache around the downloads"
 run_test test_ci_shellcheck_is_pinned_and_verified "CI shellcheck is the pinned, checksum-verified release"
 run_test test_shellcheck_registered_for_auto_patch "shellcheck pin is visible to auto-patch"
+run_test test_typos_registered_for_auto_patch "typos checksum is visible to auto-patch"
 
 generate_report

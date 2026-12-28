@@ -94,6 +94,12 @@ test_checks_never_write() {
     assert_not_contains "$args" "-w" "shfmt does not write"
     assert_equals "check" "$(/usr/bin/sed -n 1p "$FIX/log/dprint")" "dprint checks"
     assert_contains "$(/usr/bin/cat "$FIX/log/taplo")" "--check" "taplo checks"
+    args=$(/usr/bin/cat "$FIX/log/rumdl")
+    assert_equals "check" "$(/usr/bin/sed -n 1p "$FIX/log/rumdl")" "rumdl checks"
+    assert_not_contains "$args" "--fix" "rumdl does not fix"
+    args=$(/usr/bin/cat "$FIX/log/typos")
+    assert_contains "$args" "--force-exclude" "typos applies _typos.toml's excludes (#1410)"
+    assert_not_contains "$args" "-w" "typos does not write (-w, --write-changes)"
 }
 
 test_only_tracked_files_are_checked() {

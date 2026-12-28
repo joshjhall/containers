@@ -145,6 +145,22 @@ test_every_optional_tool_hook_has_a_skip_guard() {
         "hooks invoking an optional tool must have a skip: guard (#831)"
 }
 
+# The sweep above only asks that a guard names its tool. An inverted one (no
+# `!`) would skip exactly when the tool IS installed: for shellcheck, whose
+# findings only its hook reports, CI would then lint nothing and stay green.
+test_lint_tool_guards_skip_only_when_missing() {
+    local pair hook tool
+    for pair in shfmt:shfmt dprint-yaml:dprint dprint-json:dprint taplo:taplo \
+        shellcheck:shellcheck rumdl:rumdl typos:typos \
+        dprint-yaml-check:dprint dprint-json-check:dprint taplo-check:taplo; do
+        hook="${pair%%:*}"
+        tool="${pair#*:}"
+        assert_equals "[{\"run\":\"! command -v $tool >/dev/null 2>&1\"}]" \
+            "$(lh_skip_json "$hook" | /usr/bin/tr -d '\n' | /usr/bin/sed 's/: *"/:"/g; s/\[ *{ */[{/; s/ *} *\]/}]/')" \
+            "$hook skips only when $tool is missing"
+    done
+}
+
 # The specific regression, asserted by name so it cannot be lost in the
 # general sweep above if that sweep is ever narrowed.
 test_docker_compose_validate_has_a_skip_guard() {
@@ -258,6 +274,7 @@ test_docker_compose_validate_layers_override_files() {
 
 run_test test_lefthook_yaml_parseable "lefthook.yml is valid YAML"
 run_test test_every_optional_tool_hook_has_a_skip_guard "every optional-tool hook has a skip guard"
+run_test test_lint_tool_guards_skip_only_when_missing "lint-tool guards skip only when the tool is missing"
 run_test test_docker_compose_validate_has_a_skip_guard "docker-compose-validate has a skip guard"
 run_test test_docker_compose_validate_probes_the_compose_plugin "docker-compose-validate probes 'docker compose'"
 run_test test_docker_compose_validate_has_no_precedence_bug "docker-compose-validate has no && / || exit precedence bug"
