@@ -36,8 +36,9 @@ GITHUB_DIR="$PROJECT_ROOT/.github"
 USES_KEY_RE="(^|[[:space:],{])uses[[:space:]]*:([[:space:]]|\$)|[\"']uses[\"'][[:space:]]*:|\\?[[:space:]]+[\"']?uses"
 
 USES_PREFIX='^[^:]+:[0-9]+:[[:space:]]*(-[[:space:]]+)?uses: '
-# Only paths this guard scans: an action.yml elsewhere would go unchecked.
-LOCAL_RE="${USES_PREFIX}\\./\\.github/(actions|workflows)/[^[:space:]]+\$"
+# Only paths this guard scans: an action.yml elsewhere would go unchecked. No
+# segment may start with a dot, so `..` cannot leave the scanned tree.
+LOCAL_RE="${USES_PREFIX}\\./\\.github/(actions|workflows)(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\$"
 PINNED_RE="${USES_PREFIX}[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40} # v[0-9]+\\.[0-9]+\\.[0-9]+\$"
 # dtolnay/rust-toolchain publishes no vX.Y.Z release: it is pinned to a commit
 # of its `stable` branch. The one exception to the comment rule.
@@ -65,28 +66,37 @@ test_every_action_is_pinned() {
 
 SHA="11d5960a326750d5838078e36cf38b85af677262"
 
-# Status 0 when a workflow holding this one line passes the guard.
-line_passes() {
+# What the guard says about a workflow holding this one line: "pinned",
+# "violation", or "unseen" when it never recognised the line as a reference.
+# "unseen" must stay distinct: the real check passes on it.
+judge_line() {
     local dir="$TEST_TEMP_DIR/pin"
     /usr/bin/mkdir -p "$dir"
     /usr/bin/printf 'steps:\n%s\n' "$1" >"$dir/w.yml"
-    [ -n "$(all_uses "$dir")" ] && [ -z "$(unpinned_uses "$dir")" ]
+    if [ -z "$(all_uses "$dir")" ]; then
+        /usr/bin/echo unseen
+    elif [ -n "$(unpinned_uses "$dir")" ]; then
+        /usr/bin/echo violation
+    else
+        /usr/bin/echo pinned
+    fi
 }
 
 test_guard_accepts_pinned_forms() {
-    local line rejected=""
+    local line verdict rejected=""
     for line in \
         "      - uses: actions/checkout@$SHA # v4.4.0" \
         "        uses: github/codeql-action/upload-sarif@$SHA # v4.39.7" \
         "        uses: ./.github/actions/setup-buildx-resilient" \
         "        uses: dtolnay/rust-toolchain@$SHA # stable branch"; do
-        line_passes "$line" || rejected="$rejected|$line"
+        verdict=$(judge_line "$line")
+        [ "$verdict" = pinned ] || rejected="$rejected|$verdict: $line"
     done
     assert_equals "" "$rejected" "correctly pinned lines pass"
 }
 
 test_guard_rejects_unpinned_forms() {
-    local line accepted=""
+    local line verdict missed=""
     for line in \
         "      - uses: actions/checkout@v4" \
         "        uses: github/codeql-action/upload-sarif@v4" \
@@ -105,11 +115,13 @@ test_guard_rejects_unpinned_forms() {
         "      - { 'uses':actions/checkout@v4 }" \
         "      - ? uses" \
         "        uses: ./tools/my-action" \
+        "        uses: ./.github/actions/../../tools/my-action" \
         "        uses: docker://alpine:3" \
         "        uses:"; do
-        if line_passes "$line"; then accepted="$accepted|$line"; fi
+        verdict=$(judge_line "$line")
+        [ "$verdict" = violation ] || missed="$missed|$verdict: $line"
     done
-    assert_equals "" "$accepted" "unpinned or unrecognised lines are violations"
+    assert_equals "" "$missed" "unpinned or unrecognised lines are violations"
 }
 
 test_guard_ignores_comments() {

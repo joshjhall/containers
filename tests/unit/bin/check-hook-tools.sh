@@ -33,7 +33,7 @@ make_fixture() {
         /usr/bin/ln -s "$(type -P "$t")" "$FIX/bin/$t"
     done
     clean_git init -q
-    for t in a.sh a.yml a.json a.toml a.md CHANGELOG.md; do
+    for t in a.sh a.yml a.yaml a.json a.toml a.md CHANGELOG.md; do
         : >"$FIX/repo/$t"
     done
     clean_git add -A
@@ -102,14 +102,21 @@ test_checks_never_write() {
     assert_not_contains "$args" "-w" "typos does not write (-w, --write-changes)"
 }
 
+# The fixture files a stub was given, sorted, on one line.
+files_checked_by() {
+    /usr/bin/grep -E '^[A-Za-z]+\.[a-z]+$' "$FIX/log/$1" | LC_ALL=C /usr/bin/sort | /usr/bin/paste -sd' ' -
+}
+
 test_only_tracked_files_are_checked() {
     make_fixture
     run_script
-    local args
-    args=$(/usr/bin/cat "$FIX/log/shfmt")
-    assert_contains "$args" "a.sh" "a tracked script is checked"
-    assert_not_contains "$args" "untracked.sh" "an untracked script is not"
-    assert_not_contains "$(/usr/bin/cat "$FIX/log/rumdl")" "CHANGELOG.md" "the generated changelog is not"
+    # Exact lists: a dropped pathspec would leave the rest passing.
+    assert_equals "a.sh" "$(files_checked_by shfmt)" "shfmt gets the tracked script only"
+    assert_equals "a.json a.yaml a.yml" "$(files_checked_by dprint)" "dprint gets JSON and both YAML spellings"
+    assert_equals "a.toml" "$(files_checked_by taplo)" "taplo gets TOML"
+    assert_equals "a.md" "$(files_checked_by rumdl)" "rumdl skips the generated changelog"
+    assert_equals "CHANGELOG.md a.json a.md a.sh a.toml a.yaml a.yml" "$(files_checked_by typos)" \
+        "typos gets every tracked file"
 }
 
 # Otherwise a wrong pathspec would check nothing and pass.
