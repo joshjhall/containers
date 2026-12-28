@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Behavioural tests for bin/lib/ci-gates.sh (issue #1876): the auto-patch MSRV
-# guard and test-pr's `ALL` fallback, which only syntax linters used to check.
+# Behavioural tests for bin/lib/ci-gates.sh: the auto-patch MSRV guard and
+# test-pr's `ALL` fallback (#1876), and the auto-patch hold marker (#792), which
+# only syntax linters used to check.
 #
 # Every case records the predicate's exact return code. A plain true/false check
 # would accept a grep error (2) or a missing function (127) as "false", which is
@@ -230,6 +231,138 @@ test_workflows_use_the_helpers() {
     assert_empty "$inline" "no inline copy of either predicate remains"
 }
 
+# round_trip LIB — write each flag combination with hold_marker, read it back
+# from inside a commit message with hold_outputs, one line per combination.
+round_trip() (
+    set -euo pipefail
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$1"
+    local gpg skips line out
+    for gpg in false true; do
+        for skips in false true; do
+            line=$(hold_marker "gpg_keys_changed=$gpg" "updates_skipped=$skips" 2>/dev/null) || line="WRITE-FAILED"
+            out=$(hold_outputs $'chore: x\n\nbody\n\n'"$line" 2>/dev/null) || out="READ-FAILED"
+            command printf '%s | %s\n' "$line" "${out//$'\n'/ }"
+        done
+    done
+)
+
+ROUND_TRIP_EXPECTED='Auto-Patch-Holds: none | gpg_keys_changed=false updates_skipped=false
+Auto-Patch-Holds: updates_skipped | gpg_keys_changed=false updates_skipped=true
+Auto-Patch-Holds: gpg_keys_changed | gpg_keys_changed=true updates_skipped=false
+Auto-Patch-Holds: gpg_keys_changed,updates_skipped | gpg_keys_changed=true updates_skipped=true'
+
+test_hold_round_trip() {
+    assert_equals "$ROUND_TRIP_EXPECTED" "$(round_trip "$LIB")" "every flag combination survives the round trip"
+}
+
+# rejected CMD... — print "<rc>|<stdout>|<stderr>" so a case pins the cause, not
+# just that something failed.
+rejected() {
+    local rc=0 out
+    out=$("$@" 2>"$TEST_TEMP_DIR/err") || rc=$?
+    command printf '%s|%s|%s\n' "$rc" "$out" "$(<"$TEST_TEMP_DIR/err")"
+}
+
+test_hold_outputs_fails_closed() {
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$LIB"
+    local none='1||hold_outputs: no Auto-Patch-Holds line in the commit message'
+    assert_equals "$none" "$(rejected hold_outputs "")" "empty message"
+    assert_equals "$none" \
+        "$(rejected hold_outputs $'⚠️ GPG Key Changes Detected:\n⚠️ Some version updates were skipped')" \
+        "warning prose is not a marker"
+    assert_equals "$none" "$(rejected hold_outputs "see Auto-Patch-Holds: none")" "marker must start the line"
+    assert_equals '1||hold_outputs: more than one Auto-Patch-Holds line in the commit message' \
+        "$(rejected hold_outputs $'Auto-Patch-Holds: none\nAuto-Patch-Holds: updates_skipped')" "two markers"
+    local value
+    for value in "" "bogus" "none,updates_skipped" "updates_skipped,"; do
+        local bad="$value"
+        case "$value" in
+            none,*) bad="none" ;;
+            *,) bad="" ;;
+        esac
+        assert_equals "1||hold_outputs: unknown flag '$bad' in: Auto-Patch-Holds: $value" \
+            "$(rejected hold_outputs "Auto-Patch-Holds: $value")" "value '$value'"
+    done
+}
+
+test_hold_marker_rejects_bad_flags() {
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$LIB"
+    local count='1||hold_marker: expected exactly one value for each of: gpg_keys_changed updates_skipped'
+    assert_equals "$count" "$(rejected hold_marker updates_skipped=true)" "missing flag"
+    assert_equals "$count" \
+        "$(rejected hold_marker gpg_keys_changed=true updates_skipped=true updates_skipped=false)" "extra flag"
+    assert_equals "1||hold_marker: gpg_keys_changed must be true or false, got ''" \
+        "$(rejected hold_marker gpg_keys_changed= updates_skipped=false)" "empty value (the #792 GPG bug)"
+    assert_equals "1||hold_marker: updates_skipped must be true or false, got ''" \
+        "$(rejected hold_marker gpg_keys_changed=true bogus=true)" "unknown flag"
+    assert_equals "1||hold_marker: updates_skipped must be true or false, got ''" \
+        "$(rejected hold_marker gpg_keys_changed=true gpg_keys_changed=true)" "repeated flag"
+}
+
+# Drift between writer and reader: rename the key or a flag on one side only.
+test_hold_drift_fails_the_round_trip() {
+    local mutant expr
+    for expr in \
+        '/^hold_marker()/,/^}/s/"\$HOLD_MARKER_KEY"/"Renamed-Holds"/' \
+        '/^hold_marker()/,/^}/s/,}\$flag"/,}x_$flag"/'; do
+        mutant=$(mutate "$expr") || {
+            fail_test "drift mutation did not apply: $expr"
+            return
+        }
+        assert_contains "$(round_trip "$mutant")" "READ-FAILED" "one-sided rename is caught: $expr"
+    done
+}
+
+# step_text NAME — print the auto-patch.yml step called NAME, indent stripped.
+step_text() {
+    WANT="- name: $1" command awk '
+        { sub(/^ +/, "") }
+        /^- name: / { on = ($0 == ENVIRON["WANT"]) }
+        on' "$AUTO_PATCH"
+}
+
+# step_order STEP LINE... — each LINE is in STEP exactly, in the given order.
+step_order() {
+    local step="$1" text at=0 line
+    shift
+    text=$(step_text "$step")
+    for line in "$@"; do
+        at=$(line_no "$text" "$line" "$at")
+        assert_not_empty "$at" "'$step' has, in order: $line"
+        at="${at:-999999}"
+    done
+}
+
+# shellcheck disable=SC2016  # literal workflow text, not expansions
+test_hold_flags_are_wired() {
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$LIB"
+    local build="Create auto-patch branch and apply updates"
+    step_order "$build" 'source bin/lib/ci-gates.sh' 'GPG_KEYS_CHANGED=false' 'GPG_KEYS_CHANGED=true' \
+        'cat > /tmp/commit-message.txt << EOF' \
+        'hold_marker "gpg_keys_changed=$GPG_KEYS_CHANGED" "updates_skipped=$UPDATE_SKIPS" >> /tmp/commit-message.txt' \
+        '"$GITHUB_REPOSITORY" "$BRANCH_NAME" . /tmp/commit-message.txt'
+    step_order "Get patch branch info" 'COMMIT_MSG=$(git log -1 --pretty=%B)' \
+        'source bin/lib/ci-gates.sh' 'hold_outputs "$COMMIT_MSG" >> "$GITHUB_OUTPUT"'
+
+    # env.X is expanded before the step runs, so a value the step itself wrote
+    # to $GITHUB_ENV always reads back empty.
+    assert_not_contains "$(step_text "$build")" '${{ env.' "the build step reads no env expression"
+
+    local hold merge flag
+    hold=$(step_text "Add hold label for changes requiring review")
+    merge=$(step_text "Enable auto-merge (nothing held for review)")
+    for flag in "${HOLD_FLAGS[@]}"; do
+        assert_contains "$hold" "steps.branch_info.outputs.$flag == 'true'" "$flag adds the hold label"
+        assert_contains "$merge" "steps.branch_info.outputs.$flag == 'false'" "$flag must be false to merge"
+    done
+
+    assert_empty "$(command grep -nE 'grep .*COMMIT_MSG' "$AUTO_PATCH" || true)" "no grep of the commit message remains"
+}
+
 run_test test_msrv_changed_cases "msrv_changed: true, false, empty and early-match cases"
 run_test test_tier_is_all_cases "tier_is_all: exact line, substring and empty cases"
 run_test test_msrv_matches_live_manifests "msrv_changed matches the live manifest lines"
@@ -237,5 +370,10 @@ run_test test_inverted_predicates_fail_the_tables "Inverting either predicate fa
 run_test test_substring_match_fails_the_table "Losing the whole-line match fails the ALL table"
 run_test test_wiring_check_rejects_broken_steps "The wiring check rejects each kind of broken step"
 run_test test_workflows_use_the_helpers "Both workflows call the helpers, with no inline copy"
+run_test test_hold_round_trip "Hold flags survive the marker round trip"
+run_test test_hold_outputs_fails_closed "hold_outputs rejects a missing or malformed marker"
+run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
+run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
+run_test test_hold_flags_are_wired "auto-patch.yml writes, reads and acts on every hold flag"
 
 generate_report

@@ -267,12 +267,19 @@ jobs:
           # Use --ignore-space-change to skip whitespace-only diffs (e.g., trailing newlines)
           KEY_FILES_CHANGED=$(git diff --ignore-space-change --name-only lib/gpg-keys/ | grep -E '\.(asc|kbx|gpg)$' || true)
 
+          # Shell variables for this step, like UPDATE_SKIPS above; the
+          # $GITHUB_ENV copies are for the notification step only. Reading them
+          # back here as env expressions always gave "", so no PR was ever held
+          # for a key change (#792).
+          GPG_KEYS_CHANGED=false
+          GPG_CHANGES=""
           if [ -z "$KEY_FILES_CHANGED" ]; then
             echo "No GPG key file changes detected (metadata and whitespace-only changes are ignored)"
             echo "gpg_keys_changed=false" >> "$GITHUB_ENV"
           else
             echo "GPG key file changes detected!"
             echo "$KEY_FILES_CHANGED"
+            GPG_KEYS_CHANGED=true
             echo "gpg_keys_changed=true" >> "$GITHUB_ENV"
 
             # Capture detailed changes for notification (only key files)
@@ -317,7 +324,8 @@ jobs:
           # Note skipped updates in the commit message. The PR is opened by the
           # separate auto-merge job, which builds its body from this commit
           # message (git log -1), so this is what carries the warning through
-          # to the PR — no cross-job output needed (issue #781).
+          # to the PR (issue #781). The warnings are for people only: the hold
+          # itself comes from the marker line added below (#792).
           if [ "$UPDATE_SKIPS" = "true" ]; then
             cat >> /tmp/commit-message.txt << 'EOF'
 
@@ -335,12 +343,12 @@ jobs:
           fi
 
           # Add GPG key changes to commit message if detected
-          if [ "${{ env.gpg_keys_changed }}" = "true" ]; then
-            cat >> /tmp/commit-message.txt << 'EOF'
+          if [ "$GPG_KEYS_CHANGED" = "true" ]; then
+            cat >> /tmp/commit-message.txt << EOF
 
           ⚠️ GPG Key Changes Detected:
 
-          ${{ env.GPG_CHANGES }}
+          ${GPG_CHANGES}
 
           Review the changes carefully before merging.
           EOF
@@ -352,7 +360,12 @@ jobs:
           and automatically merge if all tests pass.
 
           🤖 Generated with automated patch release system
+
           EOF
+
+          # The line the auto-merge job reads to decide whether to hold the PR.
+          # Always written; hold_marker fails if a flag has no value (#792).
+          hold_marker "gpg_keys_changed=$GPG_KEYS_CHANGED" "updates_skipped=$UPDATE_SKIPS" >> /tmp/commit-message.txt
 
           # Commit through the GitHub API, not git push, so GitHub signs it
           # (#1573): a required_signatures ruleset on main refuses unsigned
@@ -488,25 +501,18 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-          # Detect GPG key changes from commit message
-          if grep -q "GPG Key Changes Detected" <<<"$COMMIT_MSG"; then
-            echo "gpg_keys_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "gpg_keys_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # Detect skipped updates the same way — the update step wrote this
-          # marker into the commit message on exit 2 (issue #781). The PR body
+          # Read the hold flags (gpg_keys_changed, updates_skipped) from the
+          # marker line the build step wrote. A missing or malformed line stops
+          # the job here, before a PR exists, instead of merging unheld (#792).
+          #
+          # Why skipped updates hold (issue #783): the PR body
           # is built from steps.check.outputs.updates_summary, which lists every
           # OUTDATED tool detected before any update was attempted; it cannot
           # tell a tool that was rewritten from one that stalled. So a PR can
-          # bullet a bump that never happened. Hold it for review rather than
-          # auto-merging an unreviewed partial update (issue #783).
-          if grep -q "Some version updates were skipped" <<<"$COMMIT_MSG"; then
-            echo "updates_skipped=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "updates_skipped=false" >> "$GITHUB_OUTPUT"
-          fi
+          # bullet a bump that never happened.
+          # shellcheck source=bin/lib/ci-gates.sh
+          source bin/lib/ci-gates.sh
+          hold_outputs "$COMMIT_MSG" >> "$GITHUB_OUTPUT"
 
       # The compatibility-matrix update is intentionally NOT done here.
       # Pushing a second commit to the auto-patch branch invalidates the
@@ -599,11 +605,12 @@ jobs:
             echo "Skipped updates detected — PR held for manual review"
           fi
 
+      # == 'false', not != 'true': a missing output must not merge (#792).
       - name: Enable auto-merge (nothing held for review)
         if: |
           steps.branch_info.outputs.branch_exists == 'true' &&
-          steps.branch_info.outputs.gpg_keys_changed != 'true' &&
-          steps.branch_info.outputs.updates_skipped != 'true'
+          steps.branch_info.outputs.gpg_keys_changed == 'false' &&
+          steps.branch_info.outputs.updates_skipped == 'false'
         env:
           GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
