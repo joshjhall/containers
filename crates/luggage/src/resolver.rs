@@ -23,7 +23,8 @@
 //!   matching key. Anything with two or more dots is treated as `Exact`.
 //!
 //! With a selected language version ([`LanguageSelection`]) the spec only
-//! narrows the candidates, and [`newest_compatible`] picks among them.
+//! narrows the candidates, and
+//! [`newest_compatible`](containers_common::tooldb::newest_compatible) picks among them.
 //! `default_version` is not consulted: it knows nothing about the language.
 
 use std::collections::BTreeMap;
@@ -31,15 +32,23 @@ use std::fmt;
 
 use containers_common::tooldb::{
     ActivityScore, BuildStep, Dependency, InstallMethod, InstallMethodKind, Invoke, PostInstall,
-    SupportStatus, ToolVersion, Verification, newest_compatible,
+    SupportStatus, Verification,
 };
-use containers_common::version::{Constraint, Version, VersionStyle};
+use containers_common::version::{Version, VersionStyle};
 use serde::Serialize;
 
 use crate::catalog::ToolEntry;
 use crate::error::{LuggageError, Result};
 use crate::platform::{self, Platform};
 use crate::policy::ResolutionPolicy;
+
+mod language;
+mod select;
+
+pub use language::{LanguageSelection, ResolvedConfig, ResolvedLanguage};
+
+use language::{package_manager_language, resolved_language};
+use select::{pick_for_language, pick_version};
 
 /// What version of a tool to resolve.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,41 +72,6 @@ impl fmt::Display for VersionSpec {
             Self::Partial(v) => write!(f, "partial:{v}"),
         }
     }
-}
-
-/// A language version to pick a compatible tool release for.
-#[derive(Debug, Clone)]
-pub struct LanguageSelection {
-    /// Catalog id of the language (e.g. `ruby`).
-    pub tool: String,
-    /// The selected version, parsed under [`Self::style`].
-    pub version: Version,
-    /// The language's version style, which constraints on it are written in.
-    pub style: VersionStyle,
-}
-
-/// The language version a tool was resolved for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedLanguage {
-    /// Catalog id of the language.
-    pub tool: String,
-    /// The selected language version.
-    pub version: String,
-    /// The tool's config setting for that version. `None` when the tool has
-    /// no `language_target` on this language.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<ResolvedConfig>,
-}
-
-/// A config setting with its value rendered for the selected language.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedConfig {
-    /// Config file, relative to the project root (e.g. `.rubocop.yml`).
-    pub file: String,
-    /// Dotted path of the setting (e.g. `AllCops.TargetRubyVersion`).
-    pub key: String,
-    /// Rendered value (e.g. `4.0`).
-    pub value: String,
 }
 
 /// The output of [`crate::Catalog::resolve`] — a concrete install plan.
@@ -384,161 +358,6 @@ fn resolve_selected(
     }
     resolved.language = language.map(|l| resolved_language(entry, l)).transpose()?;
     Ok(resolved)
-}
-
-/// The language whose package manager installs `doc`: the one the tool
-/// targets, else the only one it requires.
-fn package_manager_language(entry: &ToolEntry, doc: &ToolVersion) -> Option<String> {
-    if let Some(target) = &entry.index.language_target {
-        return Some(target.tool.clone());
-    }
-    let mut required = hard_requirements(doc);
-    let first = required.next()?;
-    required.all(|tool| tool == first).then(|| first.to_owned())
-}
-
-/// Tool ids `doc` requires, leaving out edges marked `required: false`.
-fn hard_requirements(doc: &ToolVersion) -> impl Iterator<Item = &str> {
-    doc.requires.iter().flatten().filter(|d| d.required != Some(false)).map(|d| d.tool.as_str())
-}
-
-/// Describe the selected language, with the tool's config value rendered.
-fn resolved_language(entry: &ToolEntry, language: &LanguageSelection) -> Result<ResolvedLanguage> {
-    let target = entry.index.language_target.as_ref().filter(|t| t.tool == language.tool);
-    let config = target
-        .map(|t| {
-            let value = t.config.render(&language.version).map_err(|source| {
-                LuggageError::ConfigValue { tool: entry.index.id.clone(), source }
-            })?;
-            Ok::<_, LuggageError>(ResolvedConfig {
-                file: t.config.file.clone(),
-                key: t.config.key.clone(),
-                value,
-            })
-        })
-        .transpose()?;
-    Ok(ResolvedLanguage {
-        tool: language.tool.clone(),
-        version: language.version.to_string(),
-        config,
-    })
-}
-
-/// Pick the newest release within `spec` that supports `language`.
-fn pick_for_language<'a>(
-    entry: &'a ToolEntry,
-    spec: &VersionSpec,
-    style: VersionStyle,
-    language: &LanguageSelection,
-) -> Result<&'a ToolVersion> {
-    // Checked over every version, not just the candidates: a release that
-    // dropped its constraint is still a release of a tool that has one.
-    // Optional edges do not count, since they never exclude a version.
-    let related = entry.index.language_target.as_ref().is_some_and(|t| t.tool == language.tool)
-        || entry
-            .versions
-            .values()
-            .any(|doc| hard_requirements(doc).any(|tool| tool == language.tool));
-    if !related {
-        return Err(LuggageError::NotLanguageDependent {
-            tool: entry.index.id.clone(),
-            language: language.tool.clone(),
-        });
-    }
-    let candidates = candidates(entry, spec, style)?;
-    if candidates.is_empty() {
-        return Err(version_not_found(entry, spec_label(spec)));
-    }
-    newest_compatible(candidates, style, &language.tool, &language.version, language.style)
-        .map_err(|e| LuggageError::Compatibility(Box::new(e)))?
-        .ok_or_else(|| LuggageError::NoCompatibleVersion {
-            tool: entry.index.id.clone(),
-            spec: spec_label(spec),
-            language: language.tool.clone(),
-            version: language.version.to_string(),
-        })
-}
-
-/// Pick by `spec` alone: the default version for [`VersionSpec::Latest`] when
-/// the tool names one, else the highest candidate.
-fn pick_version<'a>(
-    entry: &'a ToolEntry,
-    spec: &VersionSpec,
-    style: VersionStyle,
-) -> Result<&'a ToolVersion> {
-    if *spec == VersionSpec::Latest
-        && let Some(default) = &entry.index.default_version
-    {
-        let parsed = Version::parse(default, style)?;
-        return entry
-            .versions
-            .get(&parsed)
-            .ok_or_else(|| version_not_found(entry, format!("default {default}")));
-    }
-    candidates(entry, spec, style)?.pop().ok_or_else(|| version_not_found(entry, spec_label(spec)))
-}
-
-/// The versions `spec` allows, lowest first.
-fn candidates<'a>(
-    entry: &'a ToolEntry,
-    spec: &VersionSpec,
-    style: VersionStyle,
-) -> Result<Vec<&'a ToolVersion>> {
-    Ok(match spec {
-        VersionSpec::Latest => entry.versions.values().collect(),
-        VersionSpec::Channel(name) => {
-            entry.versions.values().filter(|doc| doc.channel.as_ref() == Some(name)).collect()
-        }
-        VersionSpec::Exact(literal) => {
-            entry.versions.get(&Version::parse(literal, style)?).into_iter().collect()
-        }
-        VersionSpec::Partial(literal) => {
-            let constraint = Constraint::parse(&build_partial_constraint(literal)?, style)?;
-            let matching = entry.versions.iter().filter(|(v, _)| constraint.matches(v));
-            matching.map(|(_, doc)| doc).collect()
-        }
-    })
-}
-
-/// `spec` as error messages name it: an exact version is shown bare.
-fn spec_label(spec: &VersionSpec) -> String {
-    match spec {
-        VersionSpec::Exact(literal) => literal.clone(),
-        other => other.to_string(),
-    }
-}
-
-fn version_not_found(entry: &ToolEntry, spec: String) -> LuggageError {
-    LuggageError::VersionNotFound { tool: entry.index.id.clone(), spec }
-}
-
-/// Build a `>=X, <X+1` (major-only) or `>=X.Y, <X.Y+1` (major.minor) constraint.
-///
-/// Inputs with two or more dots are not "partial" by this definition and
-/// are rejected so callers can use [`VersionSpec::Exact`] instead.
-fn build_partial_constraint(literal: &str) -> Result<String> {
-    let trimmed = literal.trim();
-    let parts: Vec<&str> = trimmed.split('.').collect();
-    match parts.as_slice() {
-        [major] => {
-            let n: u64 = major.parse().map_err(|_| {
-                LuggageError::Catalog(format!("partial version `{literal}` is not numeric"))
-            })?;
-            Ok(format!(">={n}, <{}", n + 1))
-        }
-        [major, minor] => {
-            let m: u64 = major.parse().map_err(|_| {
-                LuggageError::Catalog(format!("partial version `{literal}` major is not numeric"))
-            })?;
-            let n: u64 = minor.parse().map_err(|_| {
-                LuggageError::Catalog(format!("partial version `{literal}` minor is not numeric"))
-            })?;
-            Ok(format!(">={m}.{n}, <{m}.{}", n + 1))
-        }
-        _ => Err(LuggageError::Catalog(format!(
-            "`{literal}` is not a partial version (expected major or major.minor)",
-        ))),
-    }
 }
 
 fn build_resolved(
@@ -903,18 +722,6 @@ mod tests {
             Platform { os: "alpine".into(), os_version: Some("3.21".into()), arch: "amd64".into() };
         let r = resolve(&entry, &VersionSpec::Latest, &alpine).unwrap();
         assert_eq!(r.method_name, "rustup-init-musl");
-    }
-
-    #[test]
-    fn build_partial_constraint_rejects_non_numeric() {
-        let err = build_partial_constraint("abc").unwrap_err();
-        assert!(matches!(err, LuggageError::Catalog(_)));
-    }
-
-    #[test]
-    fn build_partial_constraint_rejects_three_dots() {
-        let err = build_partial_constraint("1.2.3").unwrap_err();
-        assert!(matches!(err, LuggageError::Catalog(_)));
     }
 
     fn entry_with_score(score: ActivityScore) -> ToolEntry {
