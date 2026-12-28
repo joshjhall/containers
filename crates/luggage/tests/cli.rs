@@ -748,7 +748,8 @@ fn reconcile_missing_catalog_exits_one() {
 /// A passing row on an `unsupported` cell is a contradiction: the claim says
 /// "won't run" but the evidence says it did. `--gate` must flag it (exit 1)
 /// and the report must render the BAD/CONTRADICTION marker. Operates on a temp
-/// copy so the in-tree fixture is never mutated.
+/// copy so the in-tree fixture is never mutated. Not published (404), so the
+/// local row is judged as authoritative.
 #[test]
 fn reconcile_gate_flags_contradiction_for_unsupported_with_evidence() {
     let workdir = tempdir().expect("tempdir");
@@ -783,12 +784,8 @@ fn reconcile_gate_flags_contradiction_for_unsupported_with_evidence() {
     std::fs::write(&version_path, serde_json::to_string_pretty(&doc).unwrap())
         .expect("write version file");
 
-    let out = Command::new(binary())
-        .args(["reconcile", "rust@3.0.0", "--gate"])
-        .arg("--catalog")
-        .arg(&catalog)
-        .output()
-        .expect("spawn luggage");
+    let base = evidence_server(vec![]);
+    let out = run_reconcile(&catalog, &base, &["rust@3.0.0", "--gate"]);
     assert_exit(&out, 1);
 
     let stdout = String::from_utf8_lossy(&out.stdout);
