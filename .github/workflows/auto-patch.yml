@@ -265,7 +265,10 @@ jobs:
           # Detect if actual GPG key files changed (not just metadata or whitespace)
           # Only alert on .asc files and keyring/* contents, ignore metadata JSON and README
           # Use --ignore-space-change to skip whitespace-only diffs (e.g., trailing newlines)
-          KEY_FILES_CHANGED=$(git diff --ignore-space-change --name-only lib/gpg-keys/ | grep -E '\.(asc|kbx|gpg)$' || true)
+          # Two steps, so a failed diff stops the job instead of reading as "no
+          # key change" (#792).
+          KEY_DIFF=$(git diff --ignore-space-change --name-only lib/gpg-keys/)
+          KEY_FILES_CHANGED=$(grep -E '\.(asc|kbx|gpg)$' <<<"$KEY_DIFF" || true)
 
           # Shell variables for this step, like UPDATE_SKIPS above; the
           # $GITHUB_ENV copies are for the notification step only. Reading them

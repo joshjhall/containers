@@ -354,26 +354,56 @@ step_if() {
         on { printf "%s%s", sep, $0; sep = " " }'
 }
 
-# gpg_detection KEY_FILES — run the build step's real detection block with the
-# given changed-key list and print the flag it leaves for hold_marker.
+# build_block FIRST END — print the patch-build step from the line starting with
+# FIRST up to the line starting with END, so its real text can be run.
+build_block() {
+    step_text "Create auto-patch branch and apply updates" | FIRST="$1" END="$2" command awk '
+        index($0, ENVIRON["FIRST"]) == 1 { on = 1 }
+        on && index($0, ENVIRON["END"]) == 1 { exit }
+        on'
+}
+
+# gpg_detection PATHS [GIT_RC] — run the real GPG detection block with a git whose
+# diff lists PATHS and exits GIT_RC; print the flag it leaves for hold_marker.
 # shellcheck disable=SC2016  # expanded by the inner shell
 gpg_detection() {
-    local block
-    block=$(step_text "Create auto-patch branch and apply updates" | command awk '
-        $0 == "GPG_KEYS_CHANGED=false" { on = 1 }
-        $0 == "# Bump patch version" { exit }
-        on')
-    KEY_FILES_CHANGED="$1" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c '
-        git() { command echo "stub diff"; }
+    PATHS="$1" GIT_RC="${2:-0}" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c '
+        git() { command printf "%s\n" "$PATHS"; return "$GIT_RC"; }
         eval "$1" >/dev/null
-        command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"' _ "$block"
+        command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"' _ \
+        "$(build_block 'KEY_DIFF=' '# Bump patch version')" || command printf 'stopped=%s\n' "$?"
 }
 
 test_gpg_detection_sets_the_flag() {
-    assert_equals "false|" "$(gpg_detection "")" "no key file changed"
-    assert_equals "true|stub diff" "$(gpg_detection "lib/gpg-keys/x/pubring.kbx")" "a key file changed"
+    local key="lib/gpg-keys/x/pubring.kbx"
+    assert_equals "false|" "$(gpg_detection "")" "nothing changed"
+    assert_equals "false|" "$(gpg_detection "lib/gpg-keys/x/metadata.json")" "only metadata changed"
+    assert_equals "true|$key" "$(gpg_detection "$key")" "a key file changed"
+    assert_equals "stopped=128" "$(gpg_detection "" 128)" "a failed diff stops the step"
     # Nothing outside the block above may reassign it before hold_marker reads it.
     assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
+}
+
+# skip_detection UPDATER_RC UNCHECKED — run the real updater block with a stub
+# updater that exits UPDATER_RC; print the flag it leaves for hold_marker.
+# shellcheck disable=SC2016  # expanded by the inner shell
+skip_detection() {
+    local dir="$TEST_TEMP_DIR/updater" block
+    block=$(build_block 'UPDATE_SKIPS=false' '# The Rust updater moves only')
+    command mkdir -p "$dir/bin"
+    command printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$dir/bin/update-versions.sh"
+    command chmod +x "$dir/bin/update-versions.sh"
+    (cd "$dir" && UNCHECKED_TOOLS="$2" bash --noprofile --norc -e -c '
+        eval "$1" >/dev/null
+        command printf "%s\n" "$UPDATE_SKIPS"' _ "$block") || command printf 'stopped=%s\n' "$?"
+}
+
+test_skip_detection_sets_the_flag() {
+    assert_equals "false" "$(skip_detection 0 "")" "every update applied"
+    assert_equals "true" "$(skip_detection 2 "")" "the updater skipped a tool"
+    assert_equals "true" "$(skip_detection 0 "newtool")" "a tool has no checker case"
+    assert_equals "stopped=3" "$(skip_detection 3 "")" "a failed rewrite stops the step"
+    assert_equals "1" "$(command grep -cE '^ *UPDATE_SKIPS=false' "$AUTO_PATCH")" "the flag is never reset"
 }
 
 # shellcheck disable=SC2016  # literal workflow text, not expansions
@@ -424,6 +454,7 @@ run_test test_hold_outputs_reads_several_commits "hold_outputs finds the marker 
 run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
+run_test test_skip_detection_sets_the_flag "The build step sets the skip flag from the updater result"
 run_test test_hold_flags_are_wired "auto-patch.yml writes, reads and acts on every hold flag"
 
 generate_report
