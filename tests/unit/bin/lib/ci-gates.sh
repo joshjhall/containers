@@ -188,6 +188,34 @@ assert_wired() {
     assert_less_than "${action_line:-0}" "${branch_end:-0}" "$name acts inside the true branch"
 }
 
+# wired_failures STEPS — run assert_wired over a scratch workflow holding STEPS and
+# print the message of each failed assertion. The caller's $(...) is a subshell,
+# so an expected failure never marks the test itself as failed.
+wired_failures() {
+    local file="$TEST_TEMP_DIR/wired.yml"
+    command printf '%s\n' "$1" >"$file"
+    { assert_wired "$file" 'IN=$(produce)' 'pred "$IN"' 'exit 1' || true; } 2>&1 |
+        command sed -n 's/^ *Message: *//p'
+}
+
+# assert_wired guards the workflows, so each way it can be fooled needs a case.
+test_wiring_check_rejects_broken_steps() {
+    local src='source bin/lib/ci-gates.sh' in='IN=$(produce)' call='if pred "$IN"; then'
+    local nl=$'\n'
+    assert_empty "$(wired_failures "run: |$nl$src$nl$in$nl$call${nl}exit 1${nl}fi")" \
+        "a correctly wired step passes"
+    assert_equals "wired.yml sources ci-gates.sh in the same step" \
+        "$(wired_failures "run: |$nl$in$nl$call${nl}exit 1${nl}fi")" "missing source is caught"
+    assert_equals "wired.yml sets the input in the same step with: $in" \
+        "$(wired_failures "run: |$nl$in${nl}run: |$nl$src$nl$call${nl}exit 1${nl}fi")" \
+        "input set in an earlier step is caught"
+    assert_equals "wired.yml sets the input before the call" \
+        "$(wired_failures "run: |$nl$src$nl$call${nl}exit 1${nl}fi$nl$in")" "input set after the call is caught"
+    assert_equals "wired.yml acts inside the true branch" \
+        "$(wired_failures "run: |$nl$src$nl$in$nl$call${nl}true${nl}else${nl}exit 1${nl}fi")" \
+        "action in the else branch is caught"
+}
+
 test_workflows_use_the_helpers() {
     # shellcheck disable=SC2016  # literal workflow text, not expansions
     assert_wired "$AUTO_PATCH" \
@@ -207,6 +235,7 @@ run_test test_tier_is_all_cases "tier_is_all: exact line, substring and empty ca
 run_test test_msrv_matches_live_manifests "msrv_changed matches the live manifest lines"
 run_test test_inverted_predicates_fail_the_tables "Inverting either predicate fails its table"
 run_test test_substring_match_fails_the_table "Losing the whole-line match fails the ALL table"
+run_test test_wiring_check_rejects_broken_steps "The wiring check rejects each kind of broken step"
 run_test test_workflows_use_the_helpers "Both workflows call the helpers, with no inline copy"
 
 generate_report
