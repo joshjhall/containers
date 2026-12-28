@@ -143,37 +143,57 @@ substring-upper=0
 empty=1' "$(all_table "$mutant")" "only the upper-case substring case catches a lost -x"
 }
 
-# line_no FILE TEXT — number of the first line that is exactly TEXT once its
-# indent is stripped; empty when there is none.
-line_no() {
-    # ENVIRON, not -v: awk would expand the backslashes in TEXT.
-    WANT="$2" command awk \
-        '{ line = $0; sub(/^ +/, "", line) } line == ENVIRON["WANT"] { print NR; exit }' "$1"
+# run_block FILE LINE — print the `run: |` block of FILE that holds exactly LINE,
+# indent stripped. Each block is its own shell, so only lines in the same block
+# can feed the call.
+run_block() {
+    # ENVIRON, not -v: awk would expand the backslashes in LINE.
+    WANT="$2" command awk '
+        { sub(/^ +/, "") }
+        $0 == "run: |" { if (found) exit; block = "" }
+        { block = block $0 "\n" }
+        $0 == ENVIRON["WANT"] { found = 1 }
+        END { if (found) printf "%s", block }' "$1"
 }
 
-# assert_wired FILE INPUT CALL — FILE sources the helper and sets the predicate's
-# input with exactly INPUT, both before it opens an `if` with exactly CALL. A
-# lost or changed INPUT hands the predicate empty text, which reads as "false".
+# line_no TEXT LINE [AFTER] — number of the first line of TEXT past line AFTER
+# that is exactly LINE; empty when there is none.
+line_no() {
+    WANT="$2" AFTER="${3:-0}" command awk \
+        'NR > ENVIRON["AFTER"] + 0 && $0 == ENVIRON["WANT"] { print NR; exit }' <<<"$1"
+}
+
+# assert_wired FILE INPUT CALL ACTION — one step of FILE sources the helper, sets
+# the predicate's input with exactly INPUT, then opens an `if` with exactly CALL
+# whose branch runs exactly ACTION. A lost INPUT hands the predicate empty text,
+# which reads as "false"; a lost ACTION makes a "true" do nothing.
 assert_wired() {
-    local file="$1" input="$2" call="$3" name source_line input_line call_line
+    local file="$1" input="$2" call="$3" action="$4"
+    local name block source_line input_line call_line action_line fi_line
     name=$(command basename "$file")
-    source_line=$(line_no "$file" 'source bin/lib/ci-gates.sh')
-    input_line=$(line_no "$file" "$input")
-    call_line=$(line_no "$file" "if $call; then")
-    assert_not_empty "$source_line" "$name sources ci-gates.sh"
-    assert_not_empty "$input_line" "$name sets the input with: $input"
-    assert_not_empty "$call_line" "$name branches on $call"
+    block=$(run_block "$file" "if $call; then")
+    assert_not_empty "$block" "$name branches on $call"
+    call_line=$(line_no "$block" "if $call; then")
+    source_line=$(line_no "$block" 'source bin/lib/ci-gates.sh')
+    input_line=$(line_no "$block" "$input")
+    action_line=$(line_no "$block" "$action" "${call_line:-0}")
+    fi_line=$(line_no "$block" 'fi' "${call_line:-0}")
+    assert_not_empty "$source_line" "$name sources ci-gates.sh in the same step"
+    assert_not_empty "$input_line" "$name sets the input in the same step with: $input"
+    assert_not_empty "$action_line" "$name acts on a match with: $action"
     assert_less_than "${source_line:-0}" "${call_line:-0}" "$name sources the helper before the call"
     assert_less_than "${input_line:-0}" "${call_line:-0}" "$name sets the input before the call"
+    assert_less_than "${action_line:-0}" "${fi_line:-0}" "$name acts inside the branch"
 }
 
 test_workflows_use_the_helpers() {
     # shellcheck disable=SC2016  # literal workflow text, not expansions
     assert_wired "$AUTO_PATCH" \
-        'MSRV_DIFF=$(git diff -- Cargo.toml clippy.toml)' 'msrv_changed "$MSRV_DIFF"'
+        'MSRV_DIFF=$(git diff -- Cargo.toml clippy.toml)' 'msrv_changed "$MSRV_DIFF"' 'exit 1'
     # shellcheck disable=SC2016
     assert_wired "$TEST_PR" \
-        'OUT=$(printf '"'%s\\n'"' "${DIFF}" | ./tests/changed_features.sh --files=-)' 'tier_is_all "${OUT}"'
+        'OUT=$(printf '"'%s\\n'"' "${DIFF}" | ./tests/changed_features.sh --files=-)' \
+        'tier_is_all "${OUT}"' 'echo "mode=full"'
 
     local inline
     inline=$(command grep -nE 'grep .*(rust-version\|msrv|"ALL")' "$AUTO_PATCH" "$TEST_PR" || true)
