@@ -99,10 +99,17 @@ fn the_spec_narrows_the_candidates() {
     // In the catalog but too new for this ruby: not silently swapped.
     let err = version(exact("1.93.0"), "2.6.10").unwrap_err();
     assert!(matches!(err, LuggageError::NoCompatibleVersion { .. }), "{err:?}");
+    let text = err.to_string();
+    assert_eq!(text, "no version of `rubocop` matching `1.93.0` is compatible with ruby 2.6.10");
     // Not in the catalog at all is a different mistake.
-    for spec in [exact("9.9.9"), VersionSpec::Partial("9".into()), channel("nightly")] {
+    for (spec, label) in [
+        (exact("9.9.9"), "9.9.9"),
+        (VersionSpec::Partial("9".into()), "partial:9"),
+        (channel("nightly"), "channel:nightly"),
+    ] {
         let err = version(spec, "4.0.10").unwrap_err();
         assert!(matches!(err, LuggageError::VersionNotFound { .. }), "{err:?}");
+        assert_eq!(err.to_string(), format!("no version of `rubocop` matches spec `{label}`"));
     }
 }
 
@@ -212,6 +219,17 @@ fn the_package_managers_language_is_not_a_system_dependency() {
     let packages: Vec<_> = older.system_deps.packages.iter().map(|p| p.package.as_str()).collect();
     assert_eq!(packages, ["bash"]);
     assert!(older.system_deps.unmapped.is_empty(), "{:?}", older.system_deps);
+}
+
+/// `luggage install rubocop` names no language, but still needs `gem`.
+#[test]
+fn the_package_managers_language_is_set_without_a_selected_language() {
+    let resolved = catalog().resolve("rubocop", &VersionSpec::Latest, &platform()).unwrap();
+    assert_eq!(resolved.version, "1.93.0");
+    assert!(resolved.language.is_none(), "{:?}", resolved.language);
+    assert_eq!(resolved.package_manager_language.as_deref(), Some("ruby"));
+    assert!(resolved.system_deps.packages.is_empty(), "{:?}", resolved.system_deps);
+    assert!(resolved.system_deps.unmapped.is_empty(), "{:?}", resolved.system_deps);
 }
 
 #[test]

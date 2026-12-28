@@ -133,6 +133,20 @@ fn the_report_and_log_say_the_runtime_dependencies_are_unverified() {
 }
 
 #[test]
+fn what_gem_prints_reaches_the_feature_log() {
+    let host = Host::new();
+    let stdout = b"Successfully installed rubocop-1.93.0\n".to_vec();
+    let stderr = b"WARN: a gem warning\n".to_vec();
+    host.runner.set_outcome("gem", CommandOutcome { status: Some(0), stdout, stderr });
+    let (report, result) = host.install(&rubocop());
+    result.unwrap();
+    let log = fs::read_to_string(report.log_path.unwrap()).unwrap();
+    for line in ["Successfully installed rubocop-1.93.0", "WARN: a gem warning"] {
+        assert!(log.lines().any(|l| l == line), "{line:?} not in:\n{log}");
+    }
+}
+
+#[test]
 fn a_checksum_mismatch_stops_before_gem_runs() {
     let mut host = Host::new();
     host.served = Some(b"tampered bytes");
