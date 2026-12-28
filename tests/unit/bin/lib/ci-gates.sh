@@ -355,30 +355,57 @@ step_if() {
 }
 
 # build_block FIRST END — print the patch-build step from the line starting with
-# FIRST up to the line starting with END, so its real text can be run.
+# FIRST up to the line starting with END, so its real text can be run. Prints
+# nothing and returns 1 unless both are found: past END the step bumps the
+# release and publishes it, so a reworded marker must never let that text out.
 build_block() {
     step_text "Create auto-patch branch and apply updates" | FIRST="$1" END="$2" command awk '
         index($0, ENVIRON["FIRST"]) == 1 { on = 1 }
-        on && index($0, ENVIRON["END"]) == 1 { exit }
-        on'
+        on && index($0, ENVIRON["END"]) == 1 { ended = 1; exit }
+        on { block = block $0 "\n" }
+        END { if (!ended) exit 1; printf "%s", block }'
+}
+
+# run_extracted BLOCK PRELUDE REPORT — run PRELUDE, BLOCK (output dropped), then
+# REPORT in a strict shell inside an otherwise empty scratch directory. Prints
+# "stopped=<rc>" if BLOCK fails.
+# shellcheck disable=SC2016  # expanded by the inner shell
+run_extracted() {
+    local dir="$TEST_TEMP_DIR/extracted"
+    command mkdir -p "$dir"
+    (cd "$dir" && LIB="$LIB" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c \
+        'eval "$2"; eval "$1" >/dev/null; eval "$3"' _ "$1" "$2" "$3") || command printf 'stopped=%s\n' "$?"
+}
+
+test_build_block_needs_both_markers() {
+    local rc=0 out
+    assert_not_empty "$(build_block 'KEY_DIFF=' '# Bump patch version')" "both markers found"
+    out=$(build_block 'KEY_DIFF=' '# No such marker') || rc=$?
+    assert_equals "1|" "$rc|$out" "a missing end marker prints nothing"
+    rc=0
+    out=$(build_block 'NO_SUCH_LINE=' '# Bump patch version') || rc=$?
+    assert_equals "1|" "$rc|$out" "a missing first line prints nothing"
 }
 
 # gpg_detection PATHS [GIT_RC] — run the real GPG detection block with a git whose
 # diff lists PATHS and exits GIT_RC; print the flag it leaves for hold_marker.
 # shellcheck disable=SC2016  # expanded by the inner shell
 gpg_detection() {
-    PATHS="$1" GIT_RC="${2:-0}" GITHUB_ENV=/dev/null bash --noprofile --norc -e -c '
-        git() { command printf "%s\n" "$PATHS"; return "$GIT_RC"; }
-        eval "$1" >/dev/null
-        command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"' _ \
-        "$(build_block 'KEY_DIFF=' '# Bump patch version')" || command printf 'stopped=%s\n' "$?"
+    local block
+    block=$(build_block 'KEY_DIFF=' '# Bump patch version') || return 1
+    PATHS="$1" GIT_RC="${2:-0}" run_extracted "$block" \
+        'git() { command printf "%s\n" "$PATHS"; return "$GIT_RC"; }' \
+        'command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$GPG_CHANGES"'
 }
 
 test_gpg_detection_sets_the_flag() {
-    local key="lib/gpg-keys/x/pubring.kbx"
+    local ext key
     assert_equals "false|" "$(gpg_detection "")" "nothing changed"
     assert_equals "false|" "$(gpg_detection "lib/gpg-keys/x/metadata.json")" "only metadata changed"
-    assert_equals "true|$key" "$(gpg_detection "$key")" "a key file changed"
+    for ext in asc kbx gpg; do
+        key="lib/gpg-keys/x/key.$ext"
+        assert_equals "true|$key" "$(gpg_detection "$key")" "a .$ext key file changed"
+    done
     assert_equals "stopped=128" "$(gpg_detection "" 128)" "a failed diff stops the step"
     # Nothing outside the block above may reassign it before hold_marker reads it.
     assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
@@ -388,14 +415,12 @@ test_gpg_detection_sets_the_flag() {
 # updater that exits UPDATER_RC; print the flag it leaves for hold_marker.
 # shellcheck disable=SC2016  # expanded by the inner shell
 skip_detection() {
-    local dir="$TEST_TEMP_DIR/updater" block
-    block=$(build_block 'UPDATE_SKIPS=false' '# The Rust updater moves only')
-    command mkdir -p "$dir/bin"
-    command printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$dir/bin/update-versions.sh"
-    command chmod +x "$dir/bin/update-versions.sh"
-    (cd "$dir" && UNCHECKED_TOOLS="$2" bash --noprofile --norc -e -c '
-        eval "$1" >/dev/null
-        command printf "%s\n" "$UPDATE_SKIPS"' _ "$block") || command printf 'stopped=%s\n' "$?"
+    local block bin="$TEST_TEMP_DIR/extracted/bin"
+    block=$(build_block 'UPDATE_SKIPS=false' '# The Rust updater moves only') || return 1
+    command mkdir -p "$bin"
+    command printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$bin/update-versions.sh"
+    command chmod +x "$bin/update-versions.sh"
+    UNCHECKED_TOOLS="$2" run_extracted "$block" ':' 'command printf "%s\n" "$UPDATE_SKIPS"'
 }
 
 test_skip_detection_sets_the_flag() {
@@ -410,12 +435,11 @@ test_skip_detection_sets_the_flag() {
 # print the message. The one Actions expression in it is replaced: bash cannot.
 # shellcheck disable=SC2016  # expanded by the inner shell
 commit_message() {
-    local block out="$TEST_TEMP_DIR/commit-message.txt"
-    block=$(build_block 'cat > /tmp/commit-message.txt' '# Commit through the GitHub API' |
-        command sed -E "s|/tmp/commit-message.txt|$out|; s/\\$\{\{ steps[^}]*\}\}/UPDATES/")
+    local block
+    block=$(build_block 'cat > /tmp/commit-message.txt' '# Commit through the GitHub API') || return 1
+    block=$(command sed -E 's|/tmp/commit-message.txt|commit-message.txt|; s/\$\{\{ steps[^}]*\}\}/UPDATES/' <<<"$block")
     GPG_KEYS_CHANGED="$1" UPDATE_SKIPS="$2" GPG_CHANGES="stub key diff" NEW_VERSION=9.9.9 \
-        bash --noprofile --norc -e -c 'source "$1"; eval "$2"' _ "$LIB" "$block"
-    command cat "$out"
+        run_extracted "$block" 'source "$LIB"' 'command cat commit-message.txt'
 }
 
 test_commit_message_carries_warnings_and_flags() {
@@ -477,6 +501,7 @@ run_test test_hold_outputs_fails_closed "hold_outputs rejects a missing or malfo
 run_test test_hold_outputs_reads_several_commits "hold_outputs finds the marker among several commits"
 run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty and unknown flags"
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
+run_test test_build_block_needs_both_markers "Extracted workflow text never runs past its end marker"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
 run_test test_skip_detection_sets_the_flag "The build step sets the skip flag from the updater result"
 run_test test_commit_message_carries_warnings_and_flags "The real commit message carries the warnings and the flags"
