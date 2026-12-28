@@ -121,6 +121,18 @@ test_only_tracked_files_are_checked() {
         "typos gets every tracked file"
 }
 
+test_unstaged_deletion_is_not_checked() {
+    make_fixture
+    /usr/bin/rm "$FIX/repo/a.md" "$FIX/repo/a.yml"
+    : >"$FIX/repo/b c.md"
+    clean_git add "b c.md"
+    run_script
+    assert_equals "0" "$RC" "a deleted file does not fail the run ($OUT)"
+    assert_equals "a.json a.yaml" "$(files_checked_by dprint)" "dprint is not given the deleted file"
+    assert_equals "check|b c.md" "$(/usr/bin/paste -sd'|' "$FIX/log/rumdl")" \
+        "rumdl gets the other file, its space intact"
+}
+
 # Otherwise a wrong pathspec would check nothing and pass.
 test_empty_file_list_fails() {
     make_fixture
@@ -152,6 +164,7 @@ run_test test_each_missing_tool_fails "each missing tool fails the run"
 run_test test_each_finding_fails "each tool's finding fails the run"
 run_test test_checks_never_write "the tools run in check-only form"
 run_test test_only_tracked_files_are_checked "only tracked files are checked"
+run_test test_unstaged_deletion_is_not_checked "an unstaged deletion is not checked"
 run_test test_empty_file_list_fails "an empty file list is an error"
 run_test test_ci_runs_it_before_lefthook "CI runs the check before lefthook"
 

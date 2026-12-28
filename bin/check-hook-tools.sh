@@ -39,14 +39,18 @@ pids=()
 # start <name> <pathspec>... -- <command>...
 # Runs the command over the matching tracked files, in the background.
 start() {
-    local name="$1" specs=()
+    local name="$1" specs=() file
     shift
     while [ "$1" != "--" ]; do
         specs+=("$1")
         shift
     done
     shift
-    command git ls-files -z -- "${specs[@]}" >"$work/$name.files"
+    # git still lists a file deleted but not staged; no tool can read it.
+    command git ls-files -z -- "${specs[@]}" >"$work/$name.tracked"
+    while IFS= read -r -d '' file; do
+        if [ -e "$file" ]; then printf '%s\0' "$file"; fi
+    done <"$work/$name.tracked" >"$work/$name.files"
     # An empty list would check nothing and pass (or make shfmt read stdin).
     if [ ! -s "$work/$name.files" ]; then
         printf 'ERROR: %s: no tracked files to check\n' "$name" >&2

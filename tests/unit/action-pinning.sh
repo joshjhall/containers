@@ -27,7 +27,7 @@ init_test_framework
 
 test_suite "GitHub Actions pinning policy"
 
-GITHUB_DIR="$PROJECT_ROOT/.github"
+SCANNED_DIRS=("$PROJECT_ROOT/.github/workflows" "$PROJECT_ROOT/.github/actions")
 
 # A YAML `uses` key, bare or quoted, at the start of a line, after a list dash,
 # or inside an inline map. After a quoted key the colon needs no space
@@ -56,11 +56,13 @@ unpinned_uses() {
 }
 
 test_every_action_is_pinned() {
-    local seen
-    # Without this an empty or moved directory would pass.
-    seen=$(all_uses "$GITHUB_DIR/workflows" "$GITHUB_DIR/actions" | /usr/bin/wc -l)
-    assert_greater_than "$seen" 50 "found the repo's uses: lines ($seen)"
-    assert_equals "" "$(unpinned_uses "$GITHUB_DIR/workflows" "$GITHUB_DIR/actions")" \
+    local found
+    # Without these an empty, moved or unscanned directory would pass.
+    found=$(all_uses "${SCANNED_DIRS[@]}")
+    assert_contains "$found" "/.github/workflows/ci.yml:" "workflows are scanned"
+    assert_contains "$found" "/.github/actions/setup-buildx-resilient/action.yml:" \
+        "composite actions are scanned"
+    assert_equals "" "$(unpinned_uses "${SCANNED_DIRS[@]}")" \
         "every action is pinned as @<40-hex> # vX.Y.Z"
 }
 
@@ -124,6 +126,14 @@ test_guard_rejects_unpinned_forms() {
     assert_equals "" "$missed" "unpinned or unrecognised lines are violations"
 }
 
+test_guard_reads_nested_yaml_files() {
+    local dir="$TEST_TEMP_DIR/pin-nested"
+    /usr/bin/mkdir -p "$dir/my-action"
+    /usr/bin/printf '    - uses: actions/checkout@v4\n' >"$dir/my-action/action.yaml"
+    assert_equals "$dir/my-action/action.yaml:1:    - uses: actions/checkout@v4" \
+        "$(unpinned_uses "$dir")" "an unpinned action in a nested .yaml file is a violation"
+}
+
 test_guard_ignores_comments() {
     local dir="$TEST_TEMP_DIR/pin-comment"
     /usr/bin/mkdir -p "$dir"
@@ -134,6 +144,7 @@ test_guard_ignores_comments() {
 run_test test_every_action_is_pinned "every action is pinned to a commit SHA with a version"
 run_test test_guard_accepts_pinned_forms "the guard accepts pinned forms"
 run_test test_guard_rejects_unpinned_forms "the guard rejects unpinned forms"
+run_test test_guard_reads_nested_yaml_files "the guard reads nested .yaml files"
 run_test test_guard_ignores_comments "the guard ignores comments"
 
 generate_report
