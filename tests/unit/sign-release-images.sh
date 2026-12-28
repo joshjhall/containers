@@ -95,6 +95,7 @@ STUB
 
     command cat >"$WORK/stubs/syft" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$WORK/syft-calls"
 for a in "$@"; do
     case "$a" in cyclonedx-json=*) echo '{}' >"${a#*=}" ;; esac
 done
@@ -127,6 +128,9 @@ test_every_variant_verifies_by_tag() {
         assert_equals 3 "$(/usr/bin/grep -c -- ":$VERSION-$variant\$" <<<"$refs")" \
             "$variant: signature, provenance and SBOM are verified"
         assert_file_exists "$WORK/signed/sha256:amd64-$variant.signature" "$variant: the amd64 image is signed as well"
+        assert_contains "$(/usr/bin/cat "$WORK/syft-calls")" \
+            "--platform linux/amd64 ghcr.io/o/r:$VERSION-$variant@sha256:index-$variant " \
+            "$variant: the SBOM is made from the amd64 image of that index"
         assert_equals "Digest: sha256:index-$variant" \
             "$(/usr/bin/grep -A2 "^## $variant\$" "$WORK/image-digests.txt" | /usr/bin/tail -1)" \
             "$variant: the listed digest is the one the tag resolves to"
@@ -183,6 +187,8 @@ test_missing_sbom_attestation_is_tolerated() {
     assert_equals 0 "$RC" "a failed SBOM attestation alone doesn't stop the release"
     assert_contains "$(/usr/bin/cat "$WORK/image-digests.txt")" "provenance only" "but it is recorded"
     assert_contains "$(/usr/bin/cat "$WORK/image-digests.txt")" "--signature-only, then --provenance-only" "with the checks that do pass"
+    # 5 attempts for each of the 4 variants, and no wait after the last one.
+    assert_equals 16 "$(/usr/bin/grep -c 'Waiting' <<<"$OUT")" "it only waits between attempts"
     assert_equals 8 "$(/usr/bin/grep -cE '^verify' "$WORK/calls")" "signature and provenance are still verified"
 }
 

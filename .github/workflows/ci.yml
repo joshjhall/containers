@@ -1439,6 +1439,7 @@ jobs:
               if "$@"; then
                 return 0
               fi
+              [ $attempt -lt $max_attempts ] || break
               echo "Attempt $attempt failed. Waiting ${delay}s before retry..."
               sleep $delay
               delay=$((delay * 2))
