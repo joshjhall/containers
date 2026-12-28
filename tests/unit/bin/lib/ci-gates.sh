@@ -409,9 +409,9 @@ test_step_block_needs_both_markers() {
     assert_equals "1|" "$rc|$out" "a missing first line prints nothing"
 }
 
-# gpg_detection EDIT — commit a key tree to a scratch repository, run EDIT in it,
-# then run the real GPG detection block; print the flag it leaves for hold_marker
-# and the first changed path it reports.
+# gpg_detection EDIT [REPORT] — commit a key tree to a scratch repository, run EDIT in it,
+# then run the real GPG detection block. Run REPORT after it; by default, print the
+# flag it leaves for hold_marker and the first changed path it reports.
 # shellcheck disable=SC2016  # expanded by the inner shell
 gpg_detection() {
     local block keys
@@ -424,7 +424,8 @@ gpg_detection() {
     scratch_git add .
     scratch_git commit -qm base
     (cd "$keys" && eval "$1")
-    run_extracted "$block" ':' 'command printf "%s|%s\n" "$GPG_KEYS_CHANGED" "$(command awk "NR == 1 { print \$1 }" <<<"$GPG_CHANGES")"'
+    run_extracted "$block" ':' \
+        "${2:-command printf '%s|%s\n' \"\$GPG_KEYS_CHANGED\" \"\$(command awk 'NR == 1 { print \$1 }' <<<\"\$GPG_CHANGES\")\"}"
 }
 
 test_gpg_detection_sets_the_flag() {
@@ -438,9 +439,28 @@ test_gpg_detection_sets_the_flag() {
             "a .$ext key file changed"
     done
     assert_equals "true|lib/gpg-keys/x/key.asc" "$(gpg_detection 'command rm key.asc')" "a deleted key file is reported"
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    assert_contains "$(gpg_detection 'command rm key.asc' 'command printf "%s\n" "$GPG_DETAIL"')" \
+        "--- a/lib/gpg-keys/x/key.asc" "the alert detail names a deleted key file"
     assert_equals "stopped=128" "$(gpg_detection 'command echo broken >../../../.git/index')" "a failed diff stops the step"
     # Nothing outside the block above may reassign it before hold_marker reads it.
     assert_equals "2" "$(command grep -cE '^ *GPG_KEYS_CHANGED=' "$AUTO_PATCH")" "the flag is assigned only there"
+}
+
+# Key files are downloaded, so their text must reach the alert as data. As an
+# Actions expression it would be pasted into the script and run.
+# shellcheck disable=SC2016  # literal workflow text and a literal payload
+test_gpg_alert_does_not_run_key_text() {
+    local block payload='fingerprint $(command touch INJECTED) `command touch INJECTED` "'
+    block=$(step_block "Send CRITICAL notification for GPG key changes" 'NOTIFICATION_MSG=' '# Send CRITICAL priority')
+    assert_not_empty "$block" "the alert message block is found"
+    # What Actions does to the script before bash sees it.
+    block=${block//'${{ env.GPG_DETAIL }}'/$payload}
+    block=$(command sed -E 's/\$\{\{[^}]*\}\}/X/g' <<<"$block")
+    command rm -rf "$TEST_TEMP_DIR/extracted"
+    assert_contains "$(GPG_DETAIL="$payload" GPG_CHANGES="stub changes" PATCH_BRANCH=b NEW_VERSION=9.9.9 \
+        run_extracted "$block" ':' 'command printf "%s\n" "$NOTIFICATION_MSG"')" "$payload" "key text is shown as written"
+    assert_file_not_exists "$TEST_TEMP_DIR/extracted/INJECTED" "key text is never run"
 }
 
 # hold_reading MESSAGE... — commit each MESSAGE to a scratch branch on top of an
@@ -571,6 +591,7 @@ run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty 
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
 run_test test_step_block_needs_both_markers "Extracted workflow text never runs past its end marker"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
+run_test test_gpg_alert_does_not_run_key_text "Downloaded key text is never run by the alert step"
 run_test test_hold_reading_covers_the_branch "The auto-merge job reads the holds of the whole patch branch"
 run_test test_skip_detection_sets_the_flag "The build step sets the skip flag from the updater result"
 run_test test_commit_message_carries_warnings_and_flags "The real commit message carries the warnings and the flags"

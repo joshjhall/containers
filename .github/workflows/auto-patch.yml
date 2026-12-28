@@ -386,23 +386,30 @@ jobs:
 
       - name: Send CRITICAL notification for GPG key changes
         if: env.gpg_keys_changed == 'true'
+        # GPG_DETAIL holds text from downloaded key files. Pass it as a variable:
+        # an expression inside `run` would be executed as shell (#792).
+        env:
+          PATCH_BRANCH: ${{ env.PATCH_BRANCH }}
+          NEW_VERSION: ${{ env.new_version }}
+          GPG_CHANGES: ${{ env.GPG_CHANGES }}
+          GPG_DETAIL: ${{ env.GPG_DETAIL }}
         run: |
           # Build detailed notification message
           NOTIFICATION_MSG="🔐 CRITICAL: GPG Signing Key Changes Detected
 
-          Branch: ${{ env.PATCH_BRANCH }}
-          Version: ${{ env.new_version }}
+          Branch: ${PATCH_BRANCH}
+          Version: ${NEW_VERSION}
 
           SECURITY REVIEW REQUIRED
 
           Files changed:
-          ${{ env.GPG_CHANGES }}
+          ${GPG_CHANGES}
 
           Key details:
-          ${{ env.GPG_DETAIL }}
+          ${GPG_DETAIL}
 
           ⚠️ Action Required:
-          1. Review the changes at: ${{ github.server_url }}/${{ github.repository }}/tree/${{ env.PATCH_BRANCH }}
+          1. Review the changes at: ${{ github.server_url }}/${{ github.repository }}/tree/${PATCH_BRANCH}
           2. Verify fingerprints match official sources
           3. Check timing - did you expect this key change?
           4. Look for anomalies (unexpected keys, wrong fingerprints, suspicious timing)
