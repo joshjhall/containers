@@ -406,6 +406,30 @@ test_skip_detection_sets_the_flag() {
     assert_equals "1" "$(command grep -cE '^ *UPDATE_SKIPS=false' "$AUTO_PATCH")" "the flag is never reset"
 }
 
+# commit_message GPG SKIPS — run the real commit-message block with those flags and
+# print the message. The one Actions expression in it is replaced: bash cannot.
+# shellcheck disable=SC2016  # expanded by the inner shell
+commit_message() {
+    local block out="$TEST_TEMP_DIR/commit-message.txt"
+    block=$(build_block 'cat > /tmp/commit-message.txt' '# Commit through the GitHub API' |
+        command sed -E "s|/tmp/commit-message.txt|$out|; s/\\$\{\{ steps[^}]*\}\}/UPDATES/")
+    GPG_KEYS_CHANGED="$1" UPDATE_SKIPS="$2" GPG_CHANGES="stub key diff" NEW_VERSION=9.9.9 \
+        bash --noprofile --norc -e -c 'source "$1"; eval "$2"' _ "$LIB" "$block"
+    command cat "$out"
+}
+
+test_commit_message_carries_warnings_and_flags() {
+    # shellcheck source=bin/lib/ci-gates.sh
+    source "$LIB"
+    local msg
+    msg=$(commit_message true true)
+    assert_contains "$msg" "stub key diff" "the GPG warning shows the changed keys"
+    assert_equals $'gpg_keys_changed=true\nupdates_skipped=true' "$(hold_outputs "$msg")" "both flags read back"
+    msg=$(commit_message false false)
+    assert_not_contains "$msg" "stub key diff" "no GPG warning without a key change"
+    assert_equals $'gpg_keys_changed=false\nupdates_skipped=false' "$(hold_outputs "$msg")" "no flags read back"
+}
+
 # shellcheck disable=SC2016  # literal workflow text, not expansions
 test_hold_flags_are_wired() {
     # shellcheck source=bin/lib/ci-gates.sh
@@ -455,6 +479,7 @@ run_test test_hold_marker_rejects_bad_flags "hold_marker rejects missing, empty 
 run_test test_hold_drift_fails_the_round_trip "A one-sided rename fails the round trip"
 run_test test_gpg_detection_sets_the_flag "The build step sets the GPG flag from the changed key files"
 run_test test_skip_detection_sets_the_flag "The build step sets the skip flag from the updater result"
+run_test test_commit_message_carries_warnings_and_flags "The real commit message carries the warnings and the flags"
 run_test test_hold_flags_are_wired "auto-patch.yml writes, reads and acts on every hold flag"
 
 generate_report
