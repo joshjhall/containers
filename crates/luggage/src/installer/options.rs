@@ -33,7 +33,8 @@ pub struct InstallerOptions {
     pub log_dir: PathBuf,
     /// Where binaries are symlinked (default `/usr/local/bin`). Tests override.
     pub bin_root: PathBuf,
-    /// Cache root for tool data (default `/cache`). Tests override.
+    /// Cache root for tool data (default `/cache`). Tests override. The
+    /// installer makes a relative path absolute when it is constructed.
     pub cache_root: PathBuf,
     /// Scratch directory for downloads. Defaults to `/tmp`.
     pub tmp_root: PathBuf,
@@ -230,6 +231,16 @@ mod tests {
                     other => panic!("{ctor} with bad {field}: expected Catalog, got {other:?}"),
                 }
             }
+        }
+    }
+
+    /// An empty root names no directory, so it cannot be made absolute.
+    #[test]
+    fn an_empty_cache_root_is_refused_by_the_installer() {
+        let opts = InstallerOptions { cache_root: PathBuf::new(), ..InstallerOptions::default() };
+        match crate::installer::Installer::with_options(opts) {
+            Err(LuggageError::Io { path, .. }) => assert_eq!(path, PathBuf::new()),
+            other => panic!("expected Io, got {other:?}"),
         }
     }
 

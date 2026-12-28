@@ -321,7 +321,7 @@ fn a_missing_bin_root_is_created() {
 }
 
 /// `gem` runs in the scratch dir, where a relative root would mean another
-/// directory.
+/// directory. Validate runs elsewhere and has to get the same `GEM_HOME`.
 #[test]
 fn relative_roots_reach_gem_as_absolute_paths() {
     let mut host = Host::new();
@@ -331,7 +331,13 @@ fn relative_roots_reach_gem_as_absolute_paths() {
     let relative = up.join(root.strip_prefix("/").unwrap());
     host.options.bin_root = relative.join("bin");
     host.options.tmp_root = relative.join("tmp");
-    host.install(&rubocop()).1.unwrap();
+    host.options.cache_root = relative.join("cache");
+    let seen = root.join("validate-gem-home");
+    let shim = format!("#!/bin/sh\nprintf %s \"$GEM_HOME\" > '{}'\necho 1.93.0\n", seen.display());
+    fs::write(host.bin("rubocop"), shim).unwrap();
+    let mut resolved = rubocop();
+    resolved.cache_dirs = Some(BTreeMap::from([("GEM_HOME".into(), "gems".into())]));
+    host.install(&resolved).1.unwrap();
 
     let call = &host.runner.streaming_calls()[0];
     let bin = Path::new(&call.args[4]);
@@ -340,4 +346,8 @@ fn relative_roots_reach_gem_as_absolute_paths() {
     let artifact = Path::new(call.args.last().unwrap());
     assert!(artifact.is_absolute(), "{artifact:?}");
     assert_eq!(artifact.parent().unwrap(), call.cwd);
+    let gem_home = Path::new(&call.env["GEM_HOME"]);
+    assert!(gem_home.is_absolute(), "{gem_home:?}");
+    assert_eq!(gem_home.canonicalize().unwrap(), root.join("cache/gems"));
+    assert_eq!(fs::read_to_string(seen).unwrap(), call.env["GEM_HOME"]);
 }
