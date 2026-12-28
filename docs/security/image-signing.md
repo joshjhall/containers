@@ -15,6 +15,8 @@ Every tagged release (`v*`) triggers the following pipeline:
    attached as a downloadable release asset (`sbom-<variant>.json`)
 1. **Record** — All signatures and attestations are recorded in the Rekor
    transparency log
+1. **Verify** — Each image is verified by tag with
+   `bin/verify-image-signature.sh`. If that fails, the release is not published
 
 ## How Keyless Signing Works
 
@@ -59,6 +61,23 @@ The SLSA provenance attestation includes:
 - **Materials**: Input artifacts (source code reference)
 
 ## Verifying Images
+
+### Which reference to use
+
+A release tag points to an image index, which holds the amd64 image and its
+build attestation. `image-digests.txt` lists the index digest, the same one
+`docker pull` reports.
+
+| Reference                                         | Signature | Provenance and SBOM |
+| ------------------------------------------------- | --------- | ------------------- |
+| Tag (`:v1.0.0-minimal`)                           | Yes       | Yes                 |
+| Index digest from `image-digests.txt`             | Yes       | Yes                 |
+| Digest of the amd64 image inside the index        | Yes       | No                  |
+
+**Releases up to v4.24.1** signed and attested only the amd64 image, so
+verifying them by tag fails with "no signatures found". Use the digest from that
+release's `image-digests.txt`, which is the amd64 image's:
+`ghcr.io/OWNER/REPO@sha256:...`.
 
 ### Quick Verification
 
@@ -183,6 +202,12 @@ For trusted registry enforcement, see
 [`examples/security/opa-gatekeeper/`](../../examples/security/opa-gatekeeper/).
 
 ## Troubleshooting
+
+### "no signatures found" error
+
+- For releases up to v4.24.1, verify by digest instead of by tag. See
+  [Which reference to use](#which-reference-to-use).
+- Branch builds (e.g., `main-minimal`) are not signed.
 
 ### "no matching signatures" error
 

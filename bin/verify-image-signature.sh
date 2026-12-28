@@ -131,53 +131,47 @@ log() {
 PASS_COUNT=0
 FAIL_COUNT=0
 
+# run_check LABEL COSIGN_ARGS...: run cosign on the image and count the result.
+# cosign's own output is shown with --verbose; its error is always shown.
+run_check() {
+    local label="$1" err="" rc=0
+    shift
+    set -- "$@" \
+        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
+        --certificate-oidc-issuer="${OIDC_ISSUER}" \
+        "${IMAGE_REF}"
+
+    if [ "$VERBOSE" = "true" ]; then
+        cosign "$@" 2>&1 || rc=$?
+    else
+        err=$(cosign "$@" 2>&1 >/dev/null) || rc=$?
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        echo "[PASS] ${label} verified"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        [ -z "$err" ] || /usr/bin/printf '%s\n' "$err" >&2
+        echo "[FAIL] ${label} verification failed" >&2
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+}
+
 verify_signature() {
     echo "Verifying Cosign signature..."
     log "  Certificate identity: ${CERTIFICATE_IDENTITY}"
     log "  OIDC issuer: ${OIDC_ISSUER}"
-
-    if cosign verify \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] Cosign signature verified"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] Cosign signature verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "Cosign signature" verify
 }
 
 verify_provenance() {
     echo "Verifying SLSA provenance attestation..."
-
-    if cosign verify-attestation \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        --type=slsaprovenance \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] SLSA provenance attestation verified"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] SLSA provenance attestation verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "SLSA provenance attestation" verify-attestation --type=slsaprovenance
 }
 
 verify_sbom() {
     echo "Verifying SBOM attestation..."
-
-    if cosign verify-attestation \
-        --certificate-identity-regexp="${CERTIFICATE_IDENTITY}" \
-        --certificate-oidc-issuer="${OIDC_ISSUER}" \
-        --type=cyclonedx \
-        "${IMAGE_REF}" 2>&1 | { if [ "$VERBOSE" = "true" ]; then /usr/bin/cat; else /usr/bin/cat >/dev/null; fi; }; then
-        echo "[PASS] SBOM attestation verified (CycloneDX)"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "[FAIL] SBOM attestation verification failed" >&2
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
+    run_check "SBOM attestation (CycloneDX)" verify-attestation --type=cyclonedx
 }
 
 # Main
