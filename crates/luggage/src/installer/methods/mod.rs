@@ -537,6 +537,28 @@ mod tests {
         assert_eq!(runner.calls(), []);
     }
 
+    /// `gem` would fetch any other name itself, unverified. The installer's
+    /// preflight refuses it first, so only a direct dispatch gets this far.
+    #[test]
+    fn dispatch_gem_refuses_an_artifact_that_is_not_a_gem_file() {
+        let runner = RecordingRunner::new();
+        let env = BTreeMap::new();
+        let cache_dirs = BTreeMap::new();
+        let args: Vec<String> = vec![];
+        let bin = Path::new("/tmp/bin");
+        let cache = Path::new("/tmp/cache");
+        let artifact = Path::new("/tmp/rubocop");
+        let c = ctx(artifact, &args, &env, cache, bin, &cache_dirs, &runner);
+
+        let kind = Some(InstallMethodKind::LanguagePackageManager);
+        let err = dispatch(kind, Some("ruby"), "rubocop-gem", &c).unwrap_err();
+        assert!(
+            matches!(&err, LuggageError::Catalog(m) if m.contains("`.gem`") && m.contains("`rubocop`")),
+            "{err:?}"
+        );
+        assert_eq!(runner.calls(), []);
+    }
+
     /// `binary-tarball` must now reach the tarball method rather than
     /// bailing with `NotImplemented`. Proven by the *shape* of the failure:
     /// an artifact whose name carries no recognised compression can only
