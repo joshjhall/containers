@@ -143,24 +143,37 @@ substring-upper=0
 empty=1' "$(all_table "$mutant")" "only the upper-case substring case catches a lost -x"
 }
 
-# assert_wired FILE CALL — FILE sources the helper on a line of its own, and
-# later opens an `if` with exactly CALL.
+# line_no FILE TEXT — number of the first line that is exactly TEXT once its
+# indent is stripped; empty when there is none.
+line_no() {
+    # ENVIRON, not -v: awk would expand the backslashes in TEXT.
+    WANT="$2" command awk \
+        '{ line = $0; sub(/^ +/, "", line) } line == ENVIRON["WANT"] { print NR; exit }' "$1"
+}
+
+# assert_wired FILE INPUT CALL — FILE sources the helper and sets the predicate's
+# input with exactly INPUT, both before it opens an `if` with exactly CALL. A
+# lost or changed INPUT hands the predicate empty text, which reads as "false".
 assert_wired() {
-    local file="$1" call="$2" name source_line call_line
+    local file="$1" input="$2" call="$3" name source_line input_line call_line
     name=$(command basename "$file")
-    source_line=$(command awk '$0 ~ /^ *source bin\/lib\/ci-gates\.sh$/ { print NR; exit }' "$file")
-    call_line=$(command awk -v want="if $call; then" \
-        '{ line = $0; sub(/^ +/, "", line) } line == want { print NR; exit }' "$file")
+    source_line=$(line_no "$file" 'source bin/lib/ci-gates.sh')
+    input_line=$(line_no "$file" "$input")
+    call_line=$(line_no "$file" "if $call; then")
     assert_not_empty "$source_line" "$name sources ci-gates.sh"
+    assert_not_empty "$input_line" "$name sets the input with: $input"
     assert_not_empty "$call_line" "$name branches on $call"
     assert_less_than "${source_line:-0}" "${call_line:-0}" "$name sources the helper before the call"
+    assert_less_than "${input_line:-0}" "${call_line:-0}" "$name sets the input before the call"
 }
 
 test_workflows_use_the_helpers() {
     # shellcheck disable=SC2016  # literal workflow text, not expansions
-    assert_wired "$AUTO_PATCH" 'msrv_changed "$MSRV_DIFF"'
+    assert_wired "$AUTO_PATCH" \
+        'MSRV_DIFF=$(git diff -- Cargo.toml clippy.toml)' 'msrv_changed "$MSRV_DIFF"'
     # shellcheck disable=SC2016
-    assert_wired "$TEST_PR" 'tier_is_all "${OUT}"'
+    assert_wired "$TEST_PR" \
+        'OUT=$(printf '"'%s\\n'"' "${DIFF}" | ./tests/changed_features.sh --files=-)' 'tier_is_all "${OUT}"'
 
     local inline
     inline=$(command grep -nE 'grep .*(rust-version\|msrv|"ALL")' "$AUTO_PATCH" "$TEST_PR" || true)
