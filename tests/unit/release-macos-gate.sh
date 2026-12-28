@@ -353,6 +353,10 @@ test_release_publishes_last_with_everything() {
     script=$(run_yq '.jobs.release.steps | .[-1].run' "$CI_WORKFLOW") || script="FAILED"
     assert_contains "$script" './bin/publish-github-release.sh "$VERSION" release-notes.md' "it publishes the tag with the generated notes"
     assert_not_contains "$script" "--rehearse" "a real release isn't a rehearsal"
+    # A lost variable would only show up on a real tag.
+    out=$(run_yq '.jobs.release.steps | .[-1].env | to_entries | map(.key + "=" + .value) | sort_by(.) | join("|")' "$CI_WORKFLOW") || out="FAILED"
+    assert_equals 'GH_REPO=${{ github.repository }}|GH_TOKEN=${{ secrets.GITHUB_TOKEN }}|RELEASE_SHA=${{ github.sha }}|VERSION=${{ steps.version.outputs.VERSION }}' \
+        "$out" "it gets the token, the repo, the version and the built commit"
     for glob in 'dist/*.tar.gz' 'dist/*.zip' 'dist/*.sha256' 'sbom-*.json' image-digests.txt 'provenance-*.json'; do
         assert_contains "$script" " $glob" "it attaches $glob"
     done

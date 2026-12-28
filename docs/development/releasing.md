@@ -199,8 +199,12 @@ Nothing was published; at most a draft is left. Retry with
 finished release is safe: the script only checks it.
 
 If the script says the tag is **already published and can't be amended**, the
-release is missing the files it lists. That can't be repaired; cut a new patch
-release.
+release is missing the files it lists, or has files CI didn't make. That can't
+be repaired; cut a new patch release.
+
+If it says the tag **points at** another commit than **the files were built
+from**, the tag was moved after the run started. Don't retry that run: delete
+the draft if there is one, and cut a new patch release.
 
 #### Rehearsing a release
 
@@ -222,7 +226,8 @@ gh api --paginate 'repos/joshjhall/containers/releases?per_page=100' \
 
 Publishing itself can't be rehearsed here, because the result would be public
 and permanent. To try it, run the script with `GH_REPO` set to a scratch
-repository that has immutable releases enabled.
+repository that has immutable releases enabled, and `RELEASE_SHA` to the commit
+its tag points at.
 
 ## Versioning Strategy
 
