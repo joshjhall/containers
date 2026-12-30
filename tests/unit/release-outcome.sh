@@ -205,10 +205,14 @@ test_workflow_wiring() {
     out=$(run_yq '.jobs.report["timeout-minutes"]' "$wf") || out=0
     assert_true [ "$out" -gt 30 ] "the job outlives the wait before a retry"
     out=$(run_yq '.jobs.report.steps | .[-1] | .run + "|" + .env.GH_TOKEN' "$wf") || out="FAILED"
-    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ steps.app.outputs.token }}' "$out" \
-        "the retry uses a token whose runs trigger workflows"
+    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ steps.app.outputs.token || github.token }}' "$out" \
+        "the retry uses a token whose runs trigger workflows, and reads work without it"
     out=$(run_yq '.jobs.report.steps[] | select(.id == "app") | .["continue-on-error"]' "$wf") || out="FAILED"
     assert_equals "true" "$out" "without a token the script still runs, and reports it"
+    out=$(run_yq '.jobs.report.steps[] | select(.id == "app") | (.uses | sub("@.*", "")) + "|" + .with["permission-actions"]' "$wf") || out="FAILED"
+    assert_equals "actions/create-github-app-token|write" "$out" "the App's token may re-run a workflow"
+    out=$(run_yq '.permissions | .actions + "|" + .contents' "$wf") || out="FAILED"
+    assert_equals "read|read" "$out" "GITHUB_TOKEN can read the outcome, and only read"
     # The message that started this: sent when only the tag had been pushed.
     out=$(run_yq '[.jobs["post-merge"].steps[] | select(.run == "*title=*") | .run] | join(" ")' "$WORKFLOW_DIR/auto-patch.yml") || out="FAILED"
     assert_contains "$out" "tagged, not released yet" "auto-patch.yml only announces the tag"

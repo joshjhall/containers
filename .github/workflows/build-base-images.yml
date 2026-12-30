@@ -55,7 +55,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
-      actions: write # start evidence-run.yml after a publish
       contents: read
       packages: write
       id-token: write
@@ -401,29 +400,30 @@ jobs:
           retry docker buildx imagetools create "${tag_args[@]}" "${IMAGE_WITH_DIGEST}"
           echo "promoted=true" >> "$GITHUB_OUTPUT"
 
-      # Close the freshness loop (#640): a rebuild to a new digest must
-      # regenerate evidence, but evidence-run.yml's triggers are path-scoped and
-      # a CVE-patch rebuild (new digest, identical Dockerfile) touches none of
-      # them. Dispatch evidence for the tools claiming this tuple. Best-effort,
-      # like the auto-patch dispatch — never fail the base-image build over it.
-      # The helper itself skips when the new digest already matches the newest
-      # passing evidence, and evidence-run re-resolves the digest via `docker
-      # inspect`, so it always tests the published artifact. GITHUB_TOKEN may
-      # start it: workflow_dispatch is the exception to "starts no workflow".
-      # The explicit `if:` replaces the implicit success() guard, so re-state
-      # success() — a failed cosign/SBOM step must not dispatch evidence for an
-      # image that published but never got signed.
-      - name: Re-run evidence on new base-image digest
+      # Hand the digest to the `evidence` job below, which may start workflows;
+      # this job may not. The explicit `if:` replaces the implicit success()
+      # guard, so re-state success() — a failed cosign/SBOM step must not
+      # dispatch evidence for an image that published but never got signed.
+      # Best-effort, like the dispatch: never fail the build over it.
+      - name: Record the published digest
+        id: record
         if: success() && steps.gate.outputs.publish == 'true' && steps.build_push.outputs.digest != ''
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TUPLE: ${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}
           DIGEST: ${{ steps.build_push.outputs.digest }}
         run: |
-          ./bin/dispatch-evidence-for-tuple.sh \
-            --tuple "$TUPLE" \
-            --digest "$DIGEST"
+          mkdir -p "$RUNNER_TEMP/digest"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest/${DISTRO}-${DISTRO_VERSION}-${ARCH}"
+
+      - name: Upload the published digest
+        if: success() && steps.record.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest/
+          overwrite: true # a re-run uploads the same name again
+          retention-days: 7
 
       - name: Write build summary
         if: always()
@@ -452,3 +452,52 @@ jobs:
               echo "- **published**: no (PR build)"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Close the freshness loop (#640): a rebuild to a new digest must regenerate
+  # evidence, but evidence-run.yml's triggers are path-scoped and a CVE-patch
+  # rebuild (new digest, identical Dockerfile) touches none of them. Dispatch
+  # evidence for the tools claiming each published tuple. Best-effort, like the
+  # auto-patch dispatch — never fail the workflow over it. The helper skips a
+  # digest that already matches the newest passing evidence, and evidence-run
+  # re-resolves the digest via `docker inspect`, so it always tests the
+  # published artifact.
+  #
+  # Its own job, so that nothing in the build (third-party actions, a pull
+  # request's Dockerfile) holds a token that can start or cancel workflows.
+  # GITHUB_TOKEN may start this one: workflow_dispatch is an exception to
+  # "starts no workflow".
+  evidence:
+    name: Re-run evidence on new base images
+    needs: build
+    # One tuple that failed must not hold back the ones that published.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    continue-on-error: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      actions: write # start evidence-run.yml
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download the published digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Dispatch evidence for each published tuple
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGESTS: ${{ runner.temp }}/digests
+        run: |
+          failed=0
+          for file in "$DIGESTS"/*; do
+            [ -f "$file" ] || continue # nothing was published
+            ./bin/dispatch-evidence-for-tuple.sh \
+              --tuple "$(basename "$file")" \
+              --digest "$(cat "$file")" || failed=1
+          done
+          exit "$failed"

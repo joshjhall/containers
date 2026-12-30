@@ -12,6 +12,7 @@ on:
     types: [completed]
 
 permissions:
+  actions: read # the outcome is read with GITHUB_TOKEN if the App's can't be minted
   contents: read
 
 jobs:
@@ -32,7 +33,7 @@ jobs:
 
       - name: Mint this job's token (GitHub App)
         # It lasts an hour from here; the wait before a retry is 30 minutes.
-        # If it fails, the script below still runs and says so by Pushover.
+        # If it fails, the script below still reports; only a retry is refused.
         id: app
         continue-on-error: true
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -45,8 +46,9 @@ jobs:
       - name: Report the outcome, or retry
         env:
           # Not GITHUB_TOKEN: what it starts may not trigger workflows, and the
-          # re-run has to trigger this one when it ends.
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          # re-run has to trigger this one when it ends. As the fallback it can
+          # only read, so the outcome is still announced.
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}
           PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
           PUSHOVER_USER: ${{ secrets.PUSHOVER_USER }}
