@@ -575,8 +575,8 @@ chosen over a scheduled reconciler because the build job already holds
 the freshly published digest; a cron job would have to re-discover it by
 polling the registry. The step is best-effort (`continue-on-error: true`)
 — a dispatch hiccup never fails the base-image build. `GITHUB_TOKEN`
-cannot trigger another workflow, so the job mints a token from the CI App
-(`CI_APP_PRIVATE_KEY`), as the auto-patch post-merge dispatch does.
+is enough: `workflow_dispatch` is the one kind of event it may start a
+workflow with (given `actions: write`).
 
 **Ordering.** Dispatch fires only on a publish (`steps.gate.outputs.publish == 'true'`),
 i.e. after the image is pushed and signed; PR builds never push a digest

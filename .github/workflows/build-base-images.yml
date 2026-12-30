@@ -55,6 +55,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
+      actions: write # start evidence-run.yml after a publish
       contents: read
       packages: write
       id-token: write
@@ -407,28 +408,16 @@ jobs:
       # like the auto-patch dispatch — never fail the base-image build over it.
       # The helper itself skips when the new digest already matches the newest
       # passing evidence, and evidence-run re-resolves the digest via `docker
-      # inspect`, so it always tests the published artifact. GITHUB_TOKEN can't
-      # trigger another workflow, so the job mints a token from the CI App.
+      # inspect`, so it always tests the published artifact. GITHUB_TOKEN may
+      # start it: workflow_dispatch is the exception to "starts no workflow".
       # The explicit `if:` replaces the implicit success() guard, so re-state
       # success() — a failed cosign/SBOM step must not dispatch evidence for an
       # image that published but never got signed.
-      - name: Mint this job's token (GitHub App)
-        # Only to start evidence-run.yml.
-        id: app
-        if: success() && steps.gate.outputs.publish == 'true' && steps.build_push.outputs.digest != ''
-        continue-on-error: true
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          permission-actions: write
-          permission-contents: read
-
       - name: Re-run evidence on new base-image digest
         if: success() && steps.gate.outputs.publish == 'true' && steps.build_push.outputs.digest != ''
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TUPLE: ${{ matrix.distro }}-${{ matrix.distro_version }}-${{ matrix.arch }}
           DIGEST: ${{ steps.build_push.outputs.digest }}
         run: |
