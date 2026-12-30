@@ -3,10 +3,13 @@ name: CI App key proof
 # Proves that the key in CI_APP_PRIVATE_KEY works, right after it's renewed.
 # Our workflows act as the GitHub App joshjhall-ci: each run mints its own
 # one-hour token from that key, so no personal access token is stored here.
-# Every 90 days the key is replaced, and whoever replaces it starts this
-# workflow and waits for it to pass before the old key is deleted.
+# Every 90 days the key is replaced: bent writes the new one to this secret,
+# starts this workflow, and waits for it to pass before the old key is deleted.
 #
-# It passes only when the token reaches this repository and no other one.
+# It passes only when the token reaches this repository and no other one. That
+# limit is the action's default for a token, so a pass says nothing about where
+# else the App is installed. Nor does it say which key is stored: started by
+# hand, it also passes with the old key while GitHub still accepts that one.
 
 on:
   workflow_dispatch:
