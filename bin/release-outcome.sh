@@ -14,6 +14,8 @@
 #
 # Environment:
 #   GH_REPO, GH_TOKEN               GH_TOKEN must be allowed to re-run workflows
+#   CAN_RETRY                       false when GH_TOKEN can only read: report, but
+#                                   never promise or try a re-run (default true)
 #   PUSHOVER_TOKEN, PUSHOVER_USER
 #   MAX_ATTEMPTS                    run attempts before giving up (default 10)
 #   RETRY_WAIT                      seconds before a re-run (default 1800)
@@ -35,6 +37,14 @@ MAX_ATTEMPTS="${MAX_ATTEMPTS:-10}"
 RETRY_WAIT="${RETRY_WAIT:-1800}"
 GH_TRIES="${GH_TRIES:-5}"
 GH_DELAY="${GH_DELAY:-60}"
+CAN_RETRY="${CAN_RETRY:-true}"
+# Goes under every message, a success too: a broken key should not wait for the
+# next runner shortage to be noticed.
+note=""
+[ "$CAN_RETRY" = true ] || note="
+
+The CI App's token could not be minted, so automatic retries are off. Check
+CI_APP_PRIVATE_KEY."
 
 if [ $# -ne 2 ]; then
     printf 'Usage: %s TAG RUN_ID\n' "${0##*/}" >&2
@@ -47,13 +57,13 @@ RUN_URL="https://github.com/$GH_REPO/actions/runs/$RUN_ID"
 
 # _notify PRIORITY TITLE MESSAGE: -1 is silent, 0 normal, 1 bypasses quiet hours.
 _notify() {
-    printf '%s\n%s\n' "$2" "$3"
+    printf '%s\n%s\n' "$2" "$3$note"
     # --form-string: a value starting with @ or < must not be read as a file.
     "$CURL" -fsS --retry 3 -o /dev/null \
         --form-string "token=$PUSHOVER_TOKEN" \
         --form-string "user=$PUSHOVER_USER" \
         --form-string "title=$2" \
-        --form-string "message=$3" \
+        --form-string "message=$3$note" \
         --form-string "priority=$1" \
         https://api.pushover.net/1/messages.json || return 1
 }
@@ -131,6 +141,12 @@ ${all_bad:-(none; the run ended as $conclusion)}"
     exit 0
 fi
 
+if [ "$CAN_RETRY" != true ]; then
+    _give_up "GitHub had no runner for:
+$starved"
+    exit 0
+fi
+
 if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
     _give_up "GitHub had no runner in $attempt attempts for:
 $starved"
@@ -168,6 +184,6 @@ done
 _give_up "GitHub had no runner for:
 $starved
 
-The automatic retry failed too (403: the CI App lacks Actions: write, or its
-token could not be minted; 401: its one-hour token ran out):
+The automatic retry failed too (403: the CI App may lack Actions: write; 401: its
+one-hour token ran out):
 $error"

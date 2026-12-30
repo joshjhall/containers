@@ -227,16 +227,25 @@ test_workflow_dispatches_from_its_own_job() {
     out="$(run_yq '.jobs.build.steps[] | select(.id == "record") | .if' "$wf")" || out="FAILED"
     assert_contains "$out" "success() && steps.gate.outputs.publish == 'true'" "only a published, signed image is recorded"
 
-    # Run the job's own loop against a stub: two tuples, the first one fails.
-    local dir="$TEST_TEMP_DIR/wf" body ec=0
-    command mkdir -p "$dir/bin" "$dir/digests" "$dir/none"
+    # The hand-off: what the build uploads is what the job downloads.
+    out="$(run_yq '.jobs.build.steps[] | select(.name == "Upload the published digest") | .if + "|" + .with.name + "|" + .with.path + "|" + (.with.overwrite | tostring)' "$wf")" || out="FAILED"
+    assert_equals "success() && steps.record.outcome == 'success'|digest-\${{ matrix.distro }}-\${{ matrix.distro_version }}-\${{ matrix.arch }}|\${{ runner.temp }}/digest/|true" "$out" \
+        "each tuple uploads the directory it recorded in, under its own name"
+    out="$(run_yq '.jobs.evidence.steps[] | select(.uses == "actions/download-artifact*") | .with | .pattern + "|" + .path + "|" + (.["merge-multiple"] | tostring)' "$wf")" || out="FAILED"
+    assert_equals "digest-*|$(run_yq '.jobs.evidence.steps[-1].env.DIGESTS' "$wf")|true" "$out" \
+        "the job downloads all of them, flat, into the directory it reads"
+
+    # Run both halves against a stub: two tuples, the first one fails.
+    local dir="$TEST_TEMP_DIR/wf" body record ec=0
+    command mkdir -p "$dir/bin" "$dir/none"
+    record="$(run_yq '.jobs.build.steps[] | select(.id == "record") | .run' "$wf")" || record="exit 99"
     body="$(run_yq '.jobs.evidence.steps[-1].run' "$wf")" || body="exit 99"
     command printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >>calls' '[[ "$*" != *alpine* ]]' \
         >"$dir/bin/dispatch-evidence-for-tuple.sh"
     command chmod +x "$dir/bin/dispatch-evidence-for-tuple.sh"
-    command printf '%s\n' "$NEW_DIGEST" >"$dir/digests/alpine-3.24-arm64"
-    command printf '%s\n' "$OTHER_DIGEST" >"$dir/digests/debian-13-amd64"
-    (cd "$dir" && DIGESTS="$dir/digests" command bash -ec "$body") || ec=$?
+    RUNNER_TEMP="$dir" DISTRO=alpine DISTRO_VERSION=3.24 ARCH=arm64 DIGEST="$NEW_DIGEST" command bash -ec "$record"
+    RUNNER_TEMP="$dir" DISTRO=debian DISTRO_VERSION=13 ARCH=amd64 DIGEST="$OTHER_DIGEST" command bash -ec "$record"
+    (cd "$dir" && DIGESTS="$dir/digest" command bash -ec "$body") || ec=$?
     assert_equals "1" "$ec" "a failed dispatch shows on the job"
     assert_equals "--tuple alpine-3.24-arm64 --digest $NEW_DIGEST
 --tuple debian-13-amd64 --digest $OTHER_DIGEST" "$(command cat "$dir/calls")" "each tuple gets its own digest, after a failure too"

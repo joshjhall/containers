@@ -14,8 +14,9 @@ only unit tests behind them at that point:
 
 - **The automatic retry after a runner shortage.** It re-runs the tag's CI with a
   token from the CI App (until 2026-12-30: `AUTO_PATCH_TOKEN`), which needs
-  Actions: write. The App has it, but no retry has run live yet. Without it the
-  retry fails and the "NOT released" alert quotes a 403.
+  Actions: write. `AUTO_PATCH_TOKEN` never had it: run 52237661270 (2026-12-28)
+  got a 403 on all 18 evidence dispatches, hidden by `continue-on-error`. The App
+  has it, but no retry has run live yet.
 - **`Sign Images` handing its files to `Create Release`.** v4.24.1 ran the old
   workflow from its own tag, so the first tag after it is the first real run.
 
