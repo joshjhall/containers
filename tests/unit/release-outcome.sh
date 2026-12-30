@@ -197,10 +197,10 @@ test_without_a_token_that_can_retry() {
     assert_equals "1" "$(command grep -c '^title=' "$WORK/sent")" "one message, not a 'delayed' one first"
     assert_false [ -e "$WORK/slept" ] "and it doesn't wait first"
     assert_file_contains "$WORK/sent" "gh run rerun 42 --failed" "it gives the command to run by hand"
-    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "and says what is broken"
+    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "and says what may be broken"
     CAN_RETRY=false _outcome 1 success "$PUBLISHED" "$OK"
     _expect 0 "✅ v1.2.3 released" 0 0 "a published release is still announced"
-    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "with the broken key mentioned"
+    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "with the failed token mentioned"
     _outcome 1 success "$PUBLISHED" "$OK"
     assert_file_not_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "which is otherwise left out"
 }

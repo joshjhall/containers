@@ -227,6 +227,9 @@ test_workflow_dispatches_from_its_own_job() {
     out="$(run_yq '.jobs.build.steps[] | select(.id == "record") | .if' "$wf")" || out="FAILED"
     assert_contains "$out" "success() && steps.gate.outputs.publish == 'true'" "only a published, signed image is recorded"
 
+    out="$(run_yq '.jobs.evidence.steps | (.[0].uses | sub("@.*", "")) + "|" + .[-1].env.GH_TOKEN' "$wf")" || out="FAILED"
+    assert_equals "actions/checkout|\${{ secrets.GITHUB_TOKEN }}" "$out" "it has the script, and the token that permission is for"
+
     # The hand-off: what the build uploads is what the job downloads.
     out="$(run_yq '.jobs.build.steps[] | select(.name == "Upload the published digest") | .if + "|" + .with.name + "|" + .with.path + "|" + (.with.overwrite | tostring)' "$wf")" || out="FAILED"
     assert_equals "success() && steps.record.outcome == 'success'|digest-\${{ matrix.distro }}-\${{ matrix.distro_version }}-\${{ matrix.arch }}|\${{ runner.temp }}/digest/|true" "$out" \

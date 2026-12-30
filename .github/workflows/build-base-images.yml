@@ -466,6 +466,10 @@ jobs:
   # request's Dockerfile) holds a token that can start or cancel workflows.
   # GITHUB_TOKEN may start this one: workflow_dispatch is an exception to
   # "starts no workflow".
+  #
+  # A re-run also sees the digests of the attempts before it, so a tuple can be
+  # dispatched twice until its evidence is merged. That is on purpose: re-running
+  # only this job has to work, and ingest drops the duplicate row.
   evidence:
     name: Re-run evidence on new base images
     needs: build

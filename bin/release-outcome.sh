@@ -43,8 +43,9 @@ CAN_RETRY="${CAN_RETRY:-true}"
 note=""
 [ "$CAN_RETRY" = true ] || note="
 
-The CI App's token could not be minted, so automatic retries are off. Check
-CI_APP_PRIVATE_KEY."
+The CI App's token could not be minted, so automatic retries are off. The
+Release Outcome run's log says why: a bad CI_APP_PRIVATE_KEY, a permission the
+App lacks, or a GitHub outage."
 
 if [ $# -ne 2 ]; then
     printf 'Usage: %s TAG RUN_ID\n' "${0##*/}" >&2
