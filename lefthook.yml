@@ -364,7 +364,8 @@ pre-push:
         # the second path as a command (hangs the push if it is a script). Pass
         # the tokens through printf like the cargo-test hook above.
         #
-        # Feed the list to typos via `xargs -d '\n'` rather than an unquoted
+        # Feed the list to typos NUL-separated (`xargs -0`; GNU's `-d '\n'` isn't
+        # in macOS's xargs, where it blocked every push) rather than an unquoted
         # `typos $files`: word-splitting would break any path containing a space
         # (e.g. GitLab issue templates like ".gitlab/issue_templates/Bug
         # Report.md"), splitting one filename into two bad arguments.
@@ -374,7 +375,7 @@ pre-push:
         # lib/gpg-keys/ is scanned as text and blocks the push (#1410).
         files=$(/usr/bin/printf '%s\n' {push_files} | /usr/bin/grep -v '^$' || true)
         if [ -n "$files" ]; then
-          /usr/bin/printf '%s\n' "$files" | /usr/bin/xargs -d '\n' typos --force-exclude
+          /usr/bin/printf '%s\n' "$files" | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 typos --force-exclude
         else
           typos
         fi
