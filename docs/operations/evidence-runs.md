@@ -574,10 +574,9 @@ for that tuple. The helper dispatches
 chosen over a scheduled reconciler because the build job already holds
 the freshly published digest; a cron job would have to re-discover it by
 polling the registry. The step is best-effort (`continue-on-error: true`)
-— a dispatch hiccup never fails the base-image build. It needs a
-cross-repo-capable token: `GITHUB_TOKEN` cannot trigger another
-workflow, so the step reuses `secrets.AUTO_PATCH_TOKEN` (the same
-credential the auto-patch post-merge dispatch uses).
+— a dispatch hiccup never fails the base-image build. `GITHUB_TOKEN`
+cannot trigger another workflow, so the job mints a token from the CI App
+(`CI_APP_PRIVATE_KEY`), as the auto-patch post-merge dispatch does.
 
 **Ordering.** Dispatch fires only on a publish (`steps.gate.outputs.publish == 'true'`),
 i.e. after the image is pushed and signed; PR builds never push a digest

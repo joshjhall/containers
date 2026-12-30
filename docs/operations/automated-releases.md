@@ -130,24 +130,23 @@ Add these secrets to your repository settings:
    - Get it from: `https://pushover.net/`
    - Example: `uQiRzpo4DXghDmr9QzzfQu27cmVRsG`
 
-1. **AUTO_PATCH_TOKEN**
+1. **CI_APP_PRIVATE_KEY**
 
-   - Token `auto-patch.yml` checks out and pushes the `auto-patch/*` branch
-     with (a `GITHUB_TOKEN` push would not trigger CI on that branch)
-   - Needs repository contents write **and** permission to change workflow
-     files: `repo` + `workflow` scopes on a classic PAT, or Contents: write +
-     Workflows: write on a fine-grained token. Some updaters rewrite
-     `.github/workflows/*.yml` (the trivy-action SHA pin, the Rust toolchain
-     pins from #1039, the static ccache version + per-arch digests in
-     `evidence-run.yml` from #1611), and GitHub rejects those pushes without the workflow
-     permission — the run then fails at `git push`
+   - Private key of the GitHub App "Josh J. Hall - CI", which these workflows act
+     as (`josh-j-hall-ci[bot]`). Each job mints its own one-hour token from it
+     (`actions/create-github-app-token`) with only the permissions that job needs,
+     and the token is revoked when the job ends. No personal access token is stored
+   - Not `GITHUB_TOKEN`: what that pushes or merges starts no other workflow
+   - The App needs Actions, Contents, Issues, Pull requests and Workflows: write.
+     Workflows is for updaters that rewrite `.github/workflows/*.yml` (the
+     trivy-action SHA pin, the Rust toolchain pins from #1039, the static ccache
+     version + per-arch digests in `evidence-run.yml` from #1611): GitHub rejects
+     those pushes without it
    - gitleaks bumps do **not** touch workflow files: CI reads the version from
      `lib/features/dev-tools.sh` and verifies it against `lib/checksums.json`
      (#1064)
-   - To check a classic PAT:
-     `curl -sI -H "Authorization: token $TOKEN" https://api.github.com | grep -i x-oauth-scopes`
-     must list `workflow`. Fine-grained tokens show their permissions under
-     Settings → Developer settings → Fine-grained tokens
+   - Never set it by hand: it's written from 1Password and replaced every 90 days.
+     `ci-app-proof.yml` proves a new key
 
 ### Setting Up Pushover
 

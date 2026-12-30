@@ -190,7 +190,7 @@ Pushover message:
 
 It retries only when a missing runner is the sole cause, about every 45 minutes
 for up to 10 attempts. A failing test or build is never retried. The re-run uses
-`AUTO_PATCH_TOKEN`, which needs permission to write Actions.
+a token minted from the CI App, which needs permission to write Actions.
 
 #### If the release step fails
 

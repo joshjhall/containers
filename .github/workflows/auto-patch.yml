@@ -29,11 +29,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Mint this job's token (GitHub App)
+        # It commits the patch branch. Not GITHUB_TOKEN: a push made with that
+        # starts no CI. Workflows: some updaters rewrite .github/workflows/*.yml.
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # Full history needed for git-cliff changelog generation
-          token: ${{ secrets.AUTO_PATCH_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
 
       - name: Check for version updates
         id: check
@@ -112,7 +123,7 @@ jobs:
         if: steps.check.outputs.has_updates == 'true'
         env:
           UNCHECKED_TOOLS: ${{ steps.check.outputs.unchecked_tools }}
-          AUTO_PATCH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           # Create branch name with timestamp. Updates are applied to the
           # working tree; the commit is created through the API at the end.
@@ -375,10 +386,10 @@ jobs:
           # Commit through the GitHub API, not git push, so GitHub signs it
           # (#1573): a required_signatures ruleset on main refuses unsigned
           # commits. The branch is created once, directly at the signed
-          # commit, and that push event (made with AUTO_PATCH_TOKEN, a PAT)
+          # commit, and that push event (made with the App's token, not GITHUB_TOKEN)
           # triggers CI.
           source bin/lib/github-api-commit.sh
-          GH_TOKEN="$AUTO_PATCH_TOKEN" gh_api_publish_branch \
+          GH_TOKEN="$APP_TOKEN" gh_api_publish_branch \
             "$GITHUB_REPOSITORY" "$BRANCH_NAME" . /tmp/commit-message.txt
 
           # Save branch name for potential use
@@ -470,11 +481,24 @@ jobs:
       packages: read
       pull-requests: write
     steps:
+      - name: Mint this job's token (GitHub App)
+        # Not GITHUB_TOKEN: the merge must trigger CI and the post-merge job.
+        # Issues: labels. Workflows: a patch may change .github/workflows/*.yml.
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-workflows: write
+
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.AUTO_PATCH_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
 
       - name: Get patch branch info
         id: branch_info
@@ -544,7 +568,7 @@ jobs:
         id: create_pr
         if: steps.branch_info.outputs.branch_exists == 'true'
         env:
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           BRANCH_NAME: ${{ steps.branch_info.outputs.branch }}
           VERSION: ${{ steps.branch_info.outputs.version }}
           COMMIT_MSG: ${{ steps.branch_info.outputs.commit_message }}
@@ -588,7 +612,7 @@ jobs:
           (steps.branch_info.outputs.gpg_keys_changed == 'true' ||
            steps.branch_info.outputs.updates_skipped == 'true')
         env:
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
           GPG_KEYS_CHANGED: ${{ steps.branch_info.outputs.gpg_keys_changed }}
           UPDATES_SKIPPED: ${{ steps.branch_info.outputs.updates_skipped }}
@@ -637,7 +661,7 @@ jobs:
           steps.branch_info.outputs.gpg_keys_changed == 'false' &&
           steps.branch_info.outputs.updates_skipped == 'false'
         env:
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           PR_URL: ${{ steps.create_pr.outputs.pr_url }}
           MERGE_SUBJECT: "Merge automated patch release: ${{ steps.branch_info.outputs.branch }}"
         run: |
@@ -694,11 +718,24 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Mint this job's token (GitHub App)
+        # Not GITHUB_TOKEN: the release tag must trigger CI. Actions: starts the
+        # evidence runs.
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.AUTO_PATCH_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
 
       - name: Get release info
         id: release_info
@@ -726,7 +763,7 @@ jobs:
       - name: Dispatch luggage evidence runs for bumped tools
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: ./bin/dispatch-evidence.sh --base "$BASE_SHA" --head "$HEAD_SHA"
@@ -737,7 +774,7 @@ jobs:
       - name: Update compatibility matrix with test results
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ steps.release_info.outputs.version }}
         run: |
           echo "Updating compatibility matrix with passing test results..."

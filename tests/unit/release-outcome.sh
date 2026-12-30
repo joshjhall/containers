@@ -205,8 +205,10 @@ test_workflow_wiring() {
     out=$(run_yq '.jobs.report["timeout-minutes"]' "$wf") || out=0
     assert_true [ "$out" -gt 30 ] "the job outlives the wait before a retry"
     out=$(run_yq '.jobs.report.steps | .[-1] | .run + "|" + .env.GH_TOKEN' "$wf") || out="FAILED"
-    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ secrets.AUTO_PATCH_TOKEN }}' "$out" \
+    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ steps.app.outputs.token }}' "$out" \
         "the retry uses a token whose runs trigger workflows"
+    out=$(run_yq '.jobs.report.steps[] | select(.id == "app") | .["continue-on-error"]' "$wf") || out="FAILED"
+    assert_equals "true" "$out" "without a token the script still runs, and reports it"
     # The message that started this: sent when only the tag had been pushed.
     out=$(run_yq '[.jobs["post-merge"].steps[] | select(.run == "*title=*") | .run] | join(" ")' "$WORKFLOW_DIR/auto-patch.yml") || out="FAILED"
     assert_contains "$out" "tagged, not released yet" "auto-patch.yml only announces the tag"

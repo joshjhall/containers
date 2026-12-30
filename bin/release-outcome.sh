@@ -168,6 +168,6 @@ done
 _give_up "GitHub had no runner for:
 $starved
 
-The automatic retry failed too (if it says 403, AUTO_PATCH_TOKEN may lack
-Actions: write):
+The automatic retry failed too (403: the CI App may lack Actions: write; 401: its
+one-hour token ran out):
 $error"

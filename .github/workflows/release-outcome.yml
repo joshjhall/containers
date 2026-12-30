@@ -30,11 +30,23 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Mint this job's token (GitHub App)
+        # It lasts an hour from here; the wait before a retry is 30 minutes.
+        # If it fails, the script below still runs and says so by Pushover.
+        id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: read
+
       - name: Report the outcome, or retry
         env:
           # Not GITHUB_TOKEN: what it starts may not trigger workflows, and the
           # re-run has to trigger this one when it ends.
-          GH_TOKEN: ${{ secrets.AUTO_PATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
           PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
           PUSHOVER_USER: ${{ secrets.PUSHOVER_USER }}
