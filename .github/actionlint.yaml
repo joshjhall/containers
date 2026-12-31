@@ -10,3 +10,10 @@ self-hosted-runner:
   labels:
     - ubuntu-26.04
     - ubuntu-26.04-arm
+
+# `concurrency.queue` (GitHub, May 2026) is newer than actionlint v1.7.12, which
+# rejects it: rhysd/actionlint#657. Drop this once a pinned actionlint knows it.
+paths:
+  .github/workflows/evidence-run.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

@@ -337,7 +337,7 @@ same split #1560 made for `ci.yml`):
 | Event | Group | Cancel in-progress |
 | --- | --- | --- |
 | `pull_request` | `evidence-pr-<number>` | yes |
-| `push` to `main`, `workflow_dispatch` | `evidence-<ref>` | never |
+| `push` to `main`, `schedule`, `v*` tags, `workflow_dispatch` | `evidence-<ref>` (tags join `main`) | never |
 
 - **PR runs are always dry runs.** They validate rows but never push to
   containers-db, so cancelling one loses nothing. A new push to a PR cancels
@@ -348,6 +348,11 @@ same split #1560 made for `ci.yml`):
   ref, so they cannot race to open duplicate containers-db PRs. These runs are
   never cancelled, because an interrupted ingest could leave a half-pushed
   branch behind.
+
+- **Waiting runs are kept too.** By default GitHub lets one run wait per group,
+  and each newer run cancels it. `queue: max` lets up to 100 wait (#2110), so a
+  dispatch cannot drop a waiting full-matrix run, or the reverse. PR runs keep
+  `single`, because GitHub refuses `max` together with `cancel-in-progress: true`.
 
 - **Merged or closed PRs.** A merged or closed PR gets no new push, so the
   workflow also triggers on `pull_request` `closed`. That run joins the PR's
@@ -370,47 +375,10 @@ same split #1560 made for `ci.yml`):
 
 `tests/unit/evidence-run-shape.sh` pins these rules.
 
-## Dispatching evidence on a version bump
+## Dispatched runs
 
-When the auto-patch pipeline bumps a luggage-managed tool's `ARG <TOOL>_VERSION`
-on `main`, the post-merge job runs
-[`bin/dispatch-evidence.sh`](../../bin/dispatch-evidence.sh). Rather than firing
-one hardcoded tuple, the dispatcher **enumerates the matrix**: it reads the new
-version's `support_matrix` from containers-db and dispatches one
-`evidence-run.yml` per cell in
-
-```text
-support_matrix `supported` cells  ∩  available published base tuples
-```
-
-so a bump evidences every cell the version actually claims — never silently
-shipping unverified `supported` claims (#645).
-
-**Available-tuples source of truth.** The "available" half of the intersection
-is the local `base-images/<os>/<os_version>/<arch>/Dockerfile` tree — the same
-canonical set [`base-images/README.md`](../../base-images/README.md) defines and
-[`build-base-images.yml`](../../.github/workflows/build-base-images.yml) builds
-from. A `support_matrix` row with no `os_version` (a wildcard claim) is realized
-through whichever concrete available tuples it covers; a claim for a tuple with
-no published base image simply drops out of the intersection.
-
-**Only runnable cells fire.** A claimed tuple with no base image drops out of
-the intersection, so the dispatcher fires exactly the cells that can actually
-run. An empty intersection logs `no supported tuples available` and dispatches
-nothing, exiting cleanly rather than erroring.
-
-**Cross-repo deferral + idempotency still apply.** If containers-db has not yet
-published `tools/<slug>/versions/<version>.json`, the dispatcher logs a clean
-defer and skips the tool (the hourly containers-db scanner adds the version
-independently, and the next trigger picks it up). The ingest layer's
-`(os, os_version, arch, image_digest)` dedup key keeps re-runs idempotent end to
-end — see [Merge policy](#merge-policy).
-
-**`EVIDENCE_TUPLE` is a manual single-tuple override.** Left unset (the
-post-merge default), the dispatcher enumerates the intersection above. Set to a
-single `<os>-<os_version>-<arch>` slug, it bypasses the intersection and
-dispatches only that tuple — for operators driving a one-off evidence run by
-hand.
+A version bump and a base-image rebuild each start one run for the cells they
+affect. See [evidence-dispatch.md](evidence-dispatch.md).
 
 ## Transport choice — PR-bot
 
@@ -453,7 +421,7 @@ exercise.
   evidence-run / dispatch precondition) and, for the base-image
   rebuild trigger, "is the newest passing `tested[]` digest for this
   cell already the one we just built?" (see
-  [Re-running evidence on a rebuilt base image](#re-running-evidence-on-a-rebuilt-base-image)).
+  [Re-running evidence on a rebuilt base image](evidence-dispatch.md#re-running-evidence-on-a-rebuilt-base-image)).
   Both are read-only existence/equality checks against published
   catalog files — the producer never writes consumer state outside the
   PR transport, and never lets consumer data influence what evidence a
@@ -541,58 +509,6 @@ schema (paired-absent), but in practice the producer always sets both
 — this branch exists only so the dedup key is well-defined for
 hand-crafted fixture rows.
 
-### Re-running evidence on a rebuilt base image
-
-The rationale above asserts that freshness rides on the digest — a
-patched base image is content-addressed to a new digest, yielding a new
-appended row. This section is the mechanism that makes that true.
-
-**Trigger.** [`build-base-images.yml`](../../.github/workflows/build-base-images.yml),
-after it publishes and signs new images, runs
-[`bin/dispatch-evidence-for-tuple.sh`](../../bin/dispatch-evidence-for-tuple.sh)
-for each published tuple, in a job of its own. The helper dispatches
-[`evidence-run.yml`](../../.github/workflows/evidence-run.yml) (via
-`workflow_dispatch`) for each luggage-managed tool that claims the tuple
-`supported` in its `support_matrix`. This is **build-time dispatch**,
-chosen over a scheduled reconciler because the build job hands over
-the freshly published digest; a cron job would have to re-discover it by
-polling the registry. The job is best-effort (`continue-on-error: true`)
-— a dispatch hiccup never fails the base-image build. `GITHUB_TOKEN`
-is enough: `workflow_dispatch` is one of the two kinds of event it may
-start a workflow with (the other is `repository_dispatch`). Only this job
-has the `actions: write` that takes, not the build.
-
-**Ordering.** Dispatch fires only on a publish (`steps.gate.outputs.publish == 'true'`),
-i.e. after the image is pushed and signed; PR builds never push a digest
-and never dispatch. Evidence-run then re-pulls the tag and re-resolves
-the digest with `docker inspect`, so it always records the digest of the
-artifact actually exercised — the dispatch-time digest is never
-forwarded.
-
-**Two-layer idempotency.** A rebuild that produces a byte-identical
-image (same digest) must fire nothing; a CVE-patch rebuild (new digest)
-must fire exactly one run:
-
-- *Dispatch layer.* The helper reads the newest **passing** `tested[]`
-  digest for the cell and skips the tool when it already equals the new
-  digest. So an identical rebuild — or a no-op re-run of the build job —
-  dispatches no workflow at all. A tool with no prior evidence
-  (`tested[]` empty, as the pilot catalog ships) always dispatches.
-- *Ingest layer.* Even a redundant dispatch no-ops on the
-  `(os, os_version, arch, image_digest)` dedup key in
-  `bin/ingest-evidence.sh` — no commit, branch, or PR. Belt and
-  suspenders for a race where evidence landed via another path between
-  dispatch and ingest.
-
-**Deferral.** Evidence-run hard-fails if the sibling containers-db lacks
-`tools/<tool>/versions/<version>.json`. The helper checks first and logs
-a clean defer rather than dispatching a doomed run; the sibling scanner
-publishes the version independently, and the next rebuild picks it up.
-
-**Scope.** Only luggage-managed tools (the helper's `LUGGAGE_TOOLS`
-table) that claim the rebuilt tuple `supported` are dispatched — one
-`evidence-run.yml` dispatch per such tool.
-
 Ordering: rows are appended in arrival order; no sort is enforced.
 The consumer's CI does not depend on order, and chronological order
 is not stable across multiple producers anyway.
@@ -607,7 +523,7 @@ is not stable across multiple producers anyway.
    above. No mitigation needed beyond "always set the digest from
    inspect output, never from a configuration file." A *rebuild* to a
    new digest is handled actively, not passively — see
-   [Re-running evidence on a rebuilt base image](#re-running-evidence-on-a-rebuilt-base-image).
+   [Re-running evidence on a rebuilt base image](evidence-dispatch.md#re-running-evidence-on-a-rebuilt-base-image).
 
 1. **Schema bump mid-flight.**
    `bin/ingest-evidence.sh` runs `just db-validate-tool <tool>` against

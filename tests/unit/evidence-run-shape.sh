@@ -77,9 +77,8 @@ test_cell_timeout_comes_from_the_matrix() {
     else
         assert_true true "no literal job timeout on the evidence job"
     fi
-    assert_contains "$setup" 'SOURCE_BUILD=$(evidence_cell_source_build crates/luggage/testdata/catalog "$INPUT_TOOL" "$INPUT_TOOL_VERSION" "$INPUT_TUPLE") || {' \
-        "the dispatch cell resolves its source-build flag, guarded"
-    assert_contains "$setup" 'source_build: $source_build}' "and carries it in the matrix cell"
+    assert_contains "$setup" 'evidence_dispatch_matrix crates/luggage/testdata/catalog "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || {' \
+        "dispatched cells come from the same library, guarded"
 }
 
 test_collect_passes_the_cell_count() {
@@ -265,6 +264,43 @@ test_pr_runs_cancel_per_pr() {
     assert_equals "\${{ github.event_name == 'pull_request' }}" \
         "$(_concurrency_value cancel-in-progress)" \
         "cancel-in-progress is true for pull_request events only"
+}
+
+test_waiting_runs_are_kept() {
+    # #2110: with the default queue a newer run cancels the one that waits, so
+    # a dispatch dropped a full matrix. PR runs must stay `single`: GitHub
+    # refuses `max` where cancel-in-progress is true.
+    assert_equals "\${{ github.event_name == 'pull_request' && 'single' || 'max' }}" \
+        "$(_concurrency_value queue)" "every run that ingests waits its turn"
+}
+
+test_dispatch_step_executes() {
+    # Run the shipped matrix step for both kinds of dispatch (#2110).
+    command -v yq >/dev/null 2>&1 || {
+        assert_true false "yq is required to extract the matrix step"
+        return 0
+    }
+    local script="$TEST_TEMP_DIR/gen-step.sh" v rc=0
+    yq -r '.jobs.setup.steps[] | select(.id == "gen") | .run' "$WF" >"$script"
+    v="$(command basename "$(command find "$PROJECT_ROOT/crates/luggage/testdata/catalog/tools/rust/versions" -name '*.json' | command sort -V | command tail -n 1)" .json)"
+    _gen_run() {
+        : >"$TEST_TEMP_DIR/gen-out"
+        (cd "$PROJECT_ROOT" && EVENT=workflow_dispatch INPUT_TOOL=rust INPUT_TOOL_VERSION="$v" \
+            INPUT_TUPLE=debian-12-amd64 INPUT_CELLS="$1" INPUT_IMAGE_TAG=latest INPUT_DRY_RUN=true \
+            GITHUB_OUTPUT="$TEST_TEMP_DIR/gen-out" bash "$script") >/dev/null 2>&1
+    }
+    _gen_cells() {
+        command sed -n 's/^matrix=//p' "$TEST_TEMP_DIR/gen-out" | command jq -r '.include[] | "\(.tuple) \(.runner)"'
+        command grep -v '^matrix=' "$TEST_TEMP_DIR/gen-out"
+    }
+    _gen_run "" || rc=$?
+    assert_equals $'0:debian-12-amd64 ubuntu-26.04\ndry_run=true\ncells=1\nhas_cells=true' "$rc:$(_gen_cells)" \
+        "without cells, the three inputs are the one leg"
+    _gen_run "[{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"debian-13-arm64\"},{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"alpine-3.24-amd64\"}]" || rc=$?
+    assert_equals $'0:alpine-3.24-amd64 ubuntu-26.04\ndebian-13-arm64 ubuntu-26.04-arm\ndry_run=true\ncells=2\nhas_cells=true' "$rc:$(_gen_cells)" \
+        "cells replaces them, one leg each"
+    _gen_run "nonsense" || rc=$?
+    assert_equals "1:" "$rc:$(command cat "$TEST_TEMP_DIR/gen-out")" "a bad list fails the job with no output"
 }
 
 test_main_runs_never_cancel() {
@@ -646,6 +682,8 @@ run_test test_open_pr_sources_pin_the_main_read "open-PR sources take merge-base
 run_test test_open_pr_sources_skip_via_the_decision "open-PR sources skip through evidence_pr_skip (#1446)"
 run_test test_cells_install_from_the_vendored_catalog "cells install from the vendored catalog"
 run_test test_pr_runs_cancel_per_pr "PR runs cancel per PR (#1591)"
+run_test test_waiting_runs_are_kept "waiting main/dispatch runs are not displaced (#2110)"
+run_test test_dispatch_step_executes "the dispatch matrix step runs for one cell and for a list (#2110)"
 run_test test_main_runs_never_cancel "main/dispatch runs never cancel (#1591)"
 run_test test_closed_pr_runs_do_nothing "a closed PR run cancels and does nothing (#1591)"
 run_test test_pr_sample_is_scoped_and_full_runs_are_real "PR evidence is sampled by scope; nightly and tags run in full (#1593)"

@@ -4,11 +4,10 @@
 #
 # Invoked by the auto-patch post-merge job after a version bump lands on main.
 # For each luggage-managed tool whose `ARG <TOOL>_VERSION=` changed between
-# --base and --head, it dispatches the evidence workflow once per tuple the new
-# version actually claims AND that has a published base image — not one
-# hardcoded tuple. A bump that previously evidenced a single cell now evidences
-# every cell it declares `supported`, so a version never silently ships
-# unverified support claims.
+# --base and --head, it collects every tuple the new version actually claims AND
+# that has a published base image — not one hardcoded tuple — and dispatches ONE
+# evidence run for all of them (#2110). A bump evidences every cell it declares
+# `supported`, so a version never silently ships unverified support claims.
 #
 # Tuple set = support_matrix `supported` cells ∩ available base tuples. The
 # available set is the local `base-images/<os>/<os_version>/<arch>/Dockerfile`
@@ -22,7 +21,8 @@
 # hard-fails if `tools/<slug>/versions/<version>.json` is missing there. So this
 # script first fetches the sibling catalog entry; if the version isn't published
 # yet it logs a clean deferral (the hourly containers-db scanner adds it
-# independently) and moves on. Best-effort by design — never blocks the release.
+# independently) and moves on. A refused dispatch exits 1; auto-patch.yml
+# runs this step with continue-on-error, so it never blocks the release.
 #
 # Usage:
 #   bin/dispatch-evidence.sh --base <sha> --head <sha> [--dry-run]
@@ -52,6 +52,9 @@ WORKFLOW="evidence-run.yml"
 GH="${GH:-gh}"
 
 PROJECT_ROOT="${DISPATCH_PROJECT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+
+# shellcheck source=bin/lib/dispatch-evidence.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/dispatch-evidence.sh"
 
 BASE=""
 HEAD=""
@@ -125,15 +128,6 @@ available_base_tuples() {
     done
 }
 
-# Fetch tools/<slug>/versions/<version>.json from the sibling catalog and decode
-# it to raw JSON on stdout. `gh api .../contents/...` returns the file base64 in
-# `.content`; decode so jq sees real JSON. Non-zero (empty stdout) on 404.
-fetch_version_json() {
-    local slug="$1" version="$2"
-    "$GH" api "repos/${CONTAINERS_DB_REPO}/contents/tools/${slug}/versions/${version}.json" \
-        --jq '.content' 2>/dev/null | command base64 -d 2>/dev/null
-}
-
 # Every `<os>-<os_version>-<arch>` slug the version's support_matrix claims
 # `supported`, one per line. Apply the reconciler's wildcard rule: a row with no
 # `os_version` matches any version of that os — but the slug still needs a
@@ -148,28 +142,20 @@ supported_tuples_for_version() {
     '
 }
 
-dispatch_evidence() {
-    local slug="$1" version="$2" tuple="$3"
-    "$GH" workflow run "$WORKFLOW" --repo "$EVIDENCE_REPO" \
-        -f tool="$slug" \
-        -f tool_version="$version" \
-        -f tuple="$tuple" \
-        -f image_tag="$EVIDENCE_IMAGE_TAG" \
-        -f dry_run=false
-}
+cells=()
+failed=0
 
-# Dispatch (or, in dry-run, plan) one evidence run for slug@version on tuple.
-dispatch_one() {
+# Queue (or, in dry-run, plan) one cell of the run: slug@version on tuple.
+add_cell() {
     local slug="$1" version="$2" tuple="$3"
     if [ "$DRY_RUN" = true ]; then
         echo "PLAN dispatch ${slug} ${version} (tuple=${tuple} tag=${EVIDENCE_IMAGE_TAG})"
     else
-        echo "dispatching evidence run for ${slug}@${version} on ${tuple}"
-        dispatch_evidence "$slug" "$version" "$tuple"
+        echo "dispatching evidence for ${slug}@${version} on ${tuple}"
     fi
+    cells+=("$(evidence_cell "$slug" "$version" "$tuple")")
 }
 
-dispatched=0
 for entry in "${LUGGAGE_TOOLS[@]}"; do
     slug="${entry%%:*}"
     arg="${entry##*:}"
@@ -185,18 +171,21 @@ for entry in "${LUGGAGE_TOOLS[@]}"; do
         continue
     fi
 
-    version_json="$(fetch_version_json "$slug" "$version" || true)"
-    if [ -z "$version_json" ]; then
+    rc=0
+    version_json="$(fetch_version_json "$slug" "$version")" || rc=$?
+    if [ "$rc" -eq 3 ]; then
         echo "PLAN defer ${slug} ${version}"
         echo "evidence deferred: containers-db lacks ${slug}@${version} (sibling scanner will add it)"
+        continue
+    elif [ "$rc" -ne 0 ]; then
+        failed=1
         continue
     fi
 
     # EVIDENCE_TUPLE set => single-tuple manual override; dispatch only it,
     # bypassing the support_matrix ∩ available intersection (operator's call).
     if [ -n "${EVIDENCE_TUPLE:-}" ]; then
-        dispatch_one "$slug" "$version" "$EVIDENCE_TUPLE"
-        dispatched=$((dispatched + 1))
+        add_cell "$slug" "$version" "$EVIDENCE_TUPLE"
         continue
     fi
 
@@ -221,9 +210,13 @@ for entry in "${LUGGAGE_TOOLS[@]}"; do
 
     while IFS= read -r tuple; do
         [ -n "$tuple" ] || continue
-        dispatch_one "$slug" "$version" "$tuple"
-        dispatched=$((dispatched + 1))
+        add_cell "$slug" "$version" "$tuple"
     done <<<"$resolved"
 done
 
-echo "evidence dispatch complete (${dispatched} dispatched)"
+if [ "${#cells[@]}" -gt 0 ] && [ "$DRY_RUN" = false ]; then
+    printf '%s\n' "${cells[@]}" | dispatch_cells || exit 1
+fi
+
+echo "evidence dispatch complete (${#cells[@]} cell(s) in one run)"
+exit "$failed"

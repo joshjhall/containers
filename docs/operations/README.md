@@ -9,6 +9,8 @@ container build system.
   weekly / monthly / quarterly
 - [**Evidence runs: ingestion contract**](evidence-runs.md) - Transport
   contract between this repo and containers-db for `tested[]` rows
+- [**Evidence dispatch**](evidence-dispatch.md) - What starts an evidence run
+  after a version bump or a base-image rebuild
 - [**Automated Releases**](automated-releases.md) - Weekly auto-patch system for
   version updates
 - [**Review Cadence**](review-cadence.md) - Dep-health and security review rhythm
