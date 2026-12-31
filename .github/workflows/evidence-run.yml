@@ -10,7 +10,7 @@ name: Evidence Run
 #   - pull_request → main : run the matrix in DRY-RUN (validate the row
 #     merges cleanly). Fork-safe — needs no secrets.
 #   - push → main         : run the matrix and open a real PR against
-#     containers-db (requires the `CONTAINERS_DB_PAT` secret).
+#     containers-db, as the CI App (`CI_APP_PRIVATE_KEY`).
 #   - workflow_dispatch   : ad-hoc single run; the `dry_run` input chooses.
 #   - schedule (nightly)  : the push-to-main run without a push — the full
 #     pending matrix with a real ingest (#1593).
@@ -893,6 +893,21 @@ jobs:
           ./bin/ingest-evidence-batch.sh --rows-dir rows --db-path "$PWD/_db" \
             --run-id "$RUN_ID" --run-url "$RUN_URL" --expected-cells "$EXPECTED_CELLS" --succeeded-cells "$SUCCEEDED_CELLS" --dry-run
 
+      # Only for the step below, so minted after everything third-party in this
+      # job has run. It reaches containers-db and nothing else. The author it
+      # gives the PR is what evidence_open_prs looks for.
+      - name: Mint a token for containers-db (GitHub App)
+        id: app
+        if: ${{ needs.setup.outputs.dry_run != 'true' }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: containers-db
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Ingest (one PR, auto-merged)
         if: ${{ needs.setup.outputs.dry_run != 'true' }}
         env:
@@ -900,7 +915,7 @@ jobs:
           # containers-db main requires signed commits, #1573), so no git
           # push credential is configured: the clone of the public repo
           # is read-only.
-          GH_TOKEN: ${{ secrets.CONTAINERS_DB_PAT }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           RUN_ID: ${{ github.run_id }}
           # Lets ingest tell a run whose cells all died before upload (no rows) from
           # a bad path or a broken upload (#1569).
@@ -908,10 +923,6 @@ jobs:
           SUCCEEDED_CELLS: ${{ steps.cells.outputs.succeeded }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "CONTAINERS_DB_PAT secret is not configured (docs/operations/evidence-runs.md, Auth model)." >&2
-            exit 1
-          fi
           ./bin/ingest-evidence-batch.sh --rows-dir rows --db-path "$PWD/_db" \
             --run-id "$RUN_ID" --run-url "$RUN_URL" --expected-cells "$EXPECTED_CELLS" --succeeded-cells "$SUCCEEDED_CELLS"
 

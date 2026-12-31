@@ -369,12 +369,13 @@ test_open_prs_filters_trust_and_age() {
     local now prs out
     now="$(command date -u -d 2026-10-18T12:00:00Z +%s)"
     prs='[
-      {"number":1,"headRefName":"evidence/batch/111","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"2026-10-18T11:00:00Z"},
-      {"number":2,"headRefName":"evidence/batch/222","isCrossRepository":true,"author":{"login":"joshjhall"},"createdAt":"2026-10-18T11:00:00Z"},
+      {"number":1,"headRefName":"evidence/batch/111","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"2026-10-18T11:00:00Z"},
+      {"number":2,"headRefName":"evidence/batch/222","isCrossRepository":true,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"2026-10-18T11:00:00Z"},
       {"number":3,"headRefName":"evidence/batch/333","isCrossRepository":false,"author":{"login":"someone"},"createdAt":"2026-10-18T11:00:00Z"},
-      {"number":4,"headRefName":"scan/rust-1.99","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"2026-10-18T11:00:00Z"},
-      {"number":5,"headRefName":"evidence/batch/555","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"2026-10-16T11:00:00Z"},
-      {"number":6,"headRefName":"evidence/batch/666","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"2026-10-18T00:30:00Z"}
+      {"number":7,"headRefName":"evidence/batch/777","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"2026-10-18T11:00:00Z"},
+      {"number":4,"headRefName":"scan/rust-1.99","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"2026-10-18T11:00:00Z"},
+      {"number":5,"headRefName":"evidence/batch/555","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"2026-10-16T11:00:00Z"},
+      {"number":6,"headRefName":"evidence/batch/666","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"2026-10-18T00:30:00Z"}
     ]'
     out="$(evidence_open_prs "$now" <<<"$prs" 2>/dev/null)"
     assert_equals $'1\n6' "$out" "same-repo, ingest-authored, under 24h only"
@@ -400,8 +401,8 @@ test_open_prs_unparsable_listing_is_an_error() {
     out="$(
         set +o pipefail
         evidence_open_prs 0 2>/dev/null <<<'[
-          {"number":1,"headRefName":"evidence/batch/1","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":"1970-01-01T00:00:00Z"},
-          {"number":2,"headRefName":"evidence/batch/2","isCrossRepository":false,"author":{"login":"joshjhall"},"createdAt":null}
+          {"number":1,"headRefName":"evidence/batch/1","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":"1970-01-01T00:00:00Z"},
+          {"number":2,"headRefName":"evidence/batch/2","isCrossRepository":false,"author":{"login":"app/josh-j-hall-ci"},"createdAt":null}
         ]'
     )" || rc=$?
     assert_equals "1" "$rc" "a listing jq fails on partway is exit 1"

@@ -46,7 +46,7 @@ test_open_pr_adds_only_its_rows() {
 test_listing_at_1000_is_truncated() {
     _setup
     command jq -n '[range(1000) | {number: ., headRefName: "x", isCrossRepository: false,
-        author: {login: "joshjhall"}, createdAt: "2026-10-01T00:00:00Z"}]' >"$GH_STUB_DIR/list.json"
+        author: {login: "app/josh-j-hall-ci"}, createdAt: "2026-10-01T00:00:00Z"}]' >"$GH_STUB_DIR/list.json"
     _collect
     _assert_stubbed
     assert_equals "1" "$RC" "1000 listed PRs fail the job"

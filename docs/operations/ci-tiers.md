@@ -488,7 +488,7 @@ the workflow itself) so unrelated PRs don't pay the build-and-install cost:
 | Trigger             | Matrix | Ingest behavior                                       |
 | ------------------- | ------ | ----------------------------------------------------- |
 | `pull_request` → main | Sample (below) | Dry-run: validate the row merges cleanly against the catalog schema. Fork-safe — no secrets. |
-| `push` → main       | Every pending cell (cap 200) | Real ingest: open a PR against `joshjhall/containers-db` (requires the `CONTAINERS_DB_PAT` secret). |
+| `push` → main       | Every pending cell (cap 200) | Real ingest: open a PR against `joshjhall/containers-db` (as the CI App). |
 | `schedule` (05:30 UTC) | Every pending cell (cap 200) | Real ingest, as push → main. |
 | `push` → `v*` tag   | Every pending cell (cap 200) | Real ingest, as push → main (tags ignore `paths:`). |
 | `workflow_dispatch` | Single ad-hoc leg from inputs | The `dry_run` input chooses validate vs. real ingest. |

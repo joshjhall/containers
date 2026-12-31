@@ -6,7 +6,7 @@ defense-in-depth against supply-chain tampering: a mutable tag (`@v3`,
 accidentally, or via an upstream account/repo compromise — so a workflow starts
 executing different code **with no diff in this repository**. The
 `evidence-run.yml` workflow is the sharpest case, because its runs have access
-to `secrets.CONTAINERS_DB_PAT`.
+to the CI App's key.
 
 Filed as issue #650, surfaced by the adversarial pre-PR review on #641 (PR #649).
 Until #2081, GitHub's own actions (`actions/*`, `github/*`) were exempt.
