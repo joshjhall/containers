@@ -1644,7 +1644,7 @@ jobs:
             \`\`\`bash
             gh release download ${VERSION} --pattern 'sbom-*.json'
             \`\`\`
-          - **Cosign attestation** — each image has an attested copy of its SBOM without the entries for single files. It holds the SHA-256 of the release asset, so both can be verified. See [\`docs/security/image-signing.md\`](https://github.com/${{ github.repository }}/blob/${VERSION}/docs/security/image-signing.md) for verification steps.
+          - **Cosign attestation** — each image has an attested copy of its SBOM without the entries for single files, unless \`image-digests.txt\` marks it "provenance only". The copy holds the SHA-256 of the release asset, so both can be verified. See [\`docs/security/image-signing.md\`](https://github.com/${{ github.repository }}/blob/${VERSION}/docs/security/image-signing.md) for verification steps.
 
           SLSA provenance attestations are attached as \`provenance-<variant>.json\`.
 
