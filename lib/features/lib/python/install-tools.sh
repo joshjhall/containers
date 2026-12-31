@@ -23,7 +23,7 @@ log_command "Installing pipx" \
 safe_add_to_path "${PIPX_BIN_DIR}" || export PATH="${PIPX_BIN_DIR}:$PATH"
 
 # Use pipx to install Poetry with pinned version
-POETRY_VERSION="${POETRY_VERSION:-2.5.3}"
+POETRY_VERSION="${POETRY_VERSION:-2.5.4}"
 log_command "Installing Poetry ${POETRY_VERSION} via pipx" \
     su - "${USERNAME}" -c "
     # pipx >= 1.19.3 refuses to write into a PIPX_HOME whose path holds a
