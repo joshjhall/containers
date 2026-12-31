@@ -32,20 +32,23 @@ fi
 full="$1"
 output="$2"
 
-if [ ! -s "$full" ]; then
-    echo "Error: $full is missing or empty" >&2
-    exit 1
-fi
 if [ "$full" -ef "$output" ]; then
     echo "Error: OUTPUT must not be the full SBOM" >&2
     exit 2
+fi
+# A copy from an earlier run must not pass for this one.
+command rm -f "$output"
+if [ ! -s "$full" ]; then
+    echo "Error: $full is missing or empty" >&2
+    exit 1
 fi
 
 sha="$(/usr/bin/sha256sum <"$full")"
 sha="${sha%% *}"
 
+# -e because jq otherwise succeeds without output when the file is only whitespace.
 # shellcheck disable=SC2016 # $sha is a jq variable
-if ! command jq -c --arg sha "$sha" '
+if ! command jq -ce --arg sha "$sha" '
     del(.components[]? | select(.type == "file"))
     | .metadata.properties = (.metadata.properties // [])
         + [{name: "containers:full-sbom:sha256", value: $sha}]

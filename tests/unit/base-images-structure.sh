@@ -630,8 +630,11 @@ MUTANTS
 }
 
 # #2113: Rekor limits the size, so a copy without file entries is attested.
-test_base_image_attests_the_small_sbom() {
-    local work="$TEST_TEMP_DIR/sign" rc=0 out
+# _run_sign_step [VAR=VALUE...]: run the step with stubs in $SIGN_DIR; sets RC, OUT.
+_run_sign_step() {
+    local work="$TEST_TEMP_DIR/sign"
+    SIGN_DIR="$work" RC=0
+    command rm -rf "$work"
     command mkdir -p "$work/stubs" "$work/bin"
     command cp "$PROJECT_ROOT/bin/attestable-sbom.sh" "$work/bin/"
     # The step's `run: |` block: what follows it, up to the next step.
@@ -642,24 +645,46 @@ test_base_image_attests_the_small_sbom() {
     ' "$WORKFLOW_FILE" >"$work/step.sh"
     command cat >"$work/stubs/syft" <<'STUB'
 #!/usr/bin/env bash
-echo '{"components":[{"type":"library","name":"lib"},{"type":"file","name":"/f"}]}' >"${!##*=}"
+printf '{"components":[{"type":"library","name":"lib"},{"type":"file","name":"/f"}],"pad":"%s"}\n' \
+    "$(/usr/bin/head -c "${FAKE_SBOM_PAD:-0}" /dev/zero | /usr/bin/tr '\0' a)" >"${!##*=}"
 STUB
     command cat >"$work/stubs/cosign" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = attest ] || exit 0
+echo x >>attest-calls
+[ -z "${FAKE_ATTEST_FAIL:-}" ] || exit 1
 while [ "$1" != --predicate ]; do shift; done
 /usr/bin/cat "$2" >attested
 STUB
+    # The step waits minutes between retries.
+    printf '#!/bin/sh\n' >"$work/stubs/sleep"
     command chmod +x "$work"/stubs/*
     # BASH_ENV is cleared because /etc/bash_env would drop the stubs from PATH.
-    out="$(cd "$work" && /usr/bin/env BASH_ENV='' PATH="$work/stubs:$PATH" PLATFORM=linux/arm64 \
-        IMAGE_NAME=base IMAGE_WITH_DIGEST=r/base@sha256:1 /bin/bash -e step.sh 2>&1)" || rc=$?
-    assert_equals 0 "$rc" "the signing step succeeds ($out)"
-    assert_contains "$out" "SBOM attested" "and attests the SBOM"
-    assert_equals lib "$(command jq -r '[.components[].name] | join(" ")' "$work/attested")" \
+    OUT="$(cd "$work" && /usr/bin/env BASH_ENV='' PATH="$work/stubs:$PATH" PLATFORM=linux/arm64 \
+        IMAGE_NAME=base IMAGE_WITH_DIGEST=r/base@sha256:1 "$@" /bin/bash -e step.sh 2>&1)" || RC=$?
+}
+
+test_base_image_attests_the_small_sbom() {
+    _run_sign_step
+    assert_equals 0 "$RC" "the signing step succeeds ($OUT)"
+    assert_contains "$OUT" "SBOM attested" "and attests the SBOM"
+    assert_equals lib "$(command jq -r '[.components[].name] | join(" ")' "$SIGN_DIR/attested")" \
         "the attested SBOM has no file entries"
-    assert_equals "lib /f" "$(command jq -r '[.components[].name] | join(" ")' "$work/sbom-base.json")" \
+    assert_equals "lib /f" "$(command jq -r '[.components[].name] | join(" ")' "$SIGN_DIR/sbom-base.json")" \
         "the uploaded SBOM is complete"
+}
+
+test_base_image_survives_a_failed_sbom_attestation() {
+    _run_sign_step FAKE_SBOM_PAD=18500000
+    assert_equals 0 "$RC" "an SBOM too large for Rekor doesn't stop the job"
+    assert_contains "$OUT" "::warning::SBOM attestation failed for base" "it is reported"
+    assert_contains "$OUT" "24 MiB request limit" "with the real cause"
+    assert_file_not_exists "$SIGN_DIR/attest-calls" "and never uploaded"
+
+    _run_sign_step FAKE_ATTEST_FAIL=1
+    assert_equals 0 "$RC" "a failing upload doesn't stop the job"
+    assert_contains "$OUT" "::warning::SBOM attestation failed for base" "it is reported"
+    assert_equals 5 "$(/usr/bin/wc -l <"$SIGN_DIR/attest-calls")" "after all retries"
 }
 
 run_test test_base_images_dir_exists "base-images directory exists"
@@ -680,6 +705,7 @@ run_test test_floating_tag_gate_rejects_mutations "floating-tag gate check rejec
 run_test test_trivy_ignore_selection_both_branches "Trivy ignore step covers no-tuple and tuple branches"
 run_test test_trivy_ignore_selection_rejects_mutations "Trivy ignore selection check rejects each mutation"
 run_test test_base_image_attests_the_small_sbom "base images attest the SBOM without file entries"
+run_test test_base_image_survives_a_failed_sbom_attestation "base images publish without an SBOM attestation if it fails"
 run_test test_per_distro_waivers_have_exp "per-distro Trivy waivers all carry exp:"
 run_test test_waiver_exp_check_rejects_mutations "waiver exp: check rejects each malformed line"
 

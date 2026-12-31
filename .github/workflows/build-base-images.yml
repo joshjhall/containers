@@ -343,7 +343,10 @@ jobs:
 
           echo "Attesting SBOM for ${IMAGE_WITH_DIGEST}"
           # A smaller copy, because Rekor limits the size. One that is still too
-          # large isn't uploaded: retrying can't help.
+          # large isn't uploaded: retrying can't help. The script isn't in this
+          # workflow's `paths`: PR runs don't get here, and on main a change to it
+          # would republish every base image. tests/unit/base-images-structure.sh
+          # runs this step instead.
           if ./bin/attestable-sbom.sh "sbom-${IMAGE_NAME}.json" "attested-${IMAGE_NAME}.json" &&
             retry cosign attest --yes \
               --predicate "attested-${IMAGE_NAME}.json" \

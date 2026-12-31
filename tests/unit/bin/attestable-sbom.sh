@@ -82,7 +82,9 @@ test_size_limit() {
     assert_equals 0 "$RC" "a copy at the limit is accepted ($OUT)"
     assert_equals 18500000 "$(/usr/bin/wc -c <"$COPY")" "the copy has the size this test is about"
     # What cosign sends: base64, plus up to 133 KB as measured.
-    assert_true "[ $((18500000 * 4 / 3 + 133000)) -le $((24 * 1024 * 1024)) ]" \
+    local request
+    request=$(($(/usr/bin/base64 -w0 "$COPY" | /usr/bin/wc -c) + 133000))
+    assert_true "[ $request -le $((24 * 1024 * 1024)) ]" \
         "its request fits in Rekor's 24 MiB"
 
     _setup
@@ -102,13 +104,22 @@ test_bad_input() {
     assert_contains "$OUT" "could not read" "and reported"
     assert_file_not_exists "$COPY" "no copy is left to upload"
 
+    # The copy of an earlier run must not be left either.
     : >"$FULL"
+    echo stale >"$COPY"
     _run "$FULL" "$COPY"
     assert_equals 1 "$RC" "an empty SBOM is refused"
-    assert_file_not_exists "$COPY" "no copy is made of an empty SBOM"
+    assert_file_not_exists "$COPY" "no copy is left for an empty SBOM"
 
+    printf ' \n' >"$FULL"
+    _run "$FULL" "$COPY"
+    assert_equals 1 "$RC" "an SBOM of only whitespace is refused"
+    assert_file_not_exists "$COPY" "no copy is made of only whitespace"
+
+    echo stale >"$COPY"
     _run "$TEST_TEMP_DIR/none.json" "$COPY"
     assert_equals 1 "$RC" "a missing SBOM is refused"
+    assert_file_not_exists "$COPY" "no copy is left for a missing SBOM"
 
     printf '{}' >"$FULL"
     _run "$FULL" "$FULL"
