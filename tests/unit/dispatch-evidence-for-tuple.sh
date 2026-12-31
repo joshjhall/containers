@@ -63,6 +63,8 @@ if [ "$1" = "api" ]; then
     case "${SIBLING_PRESENT:-0}" in
         1) ;;
         0) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
+        empty) echo; exit 0 ;;                              # no content (file over 1 MB)
+        garbage) echo '%%%'; exit 0 ;;                      # not base64
         *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;; # containers-db unreadable
     esac
     if [ "${SUPPORTS_TUPLE:-1}" = "1" ]; then
@@ -294,6 +296,15 @@ test_rebuild_sends_only_changed_claimed_tuples() {
     assert_equals "rust 1.95.0 debian-13-amd64" "$(cells_sent)" "unchanged and unclaimed tuples are left out"
 }
 
+test_dry_run_starts_nothing() {
+    install_gh_stub
+    make_repo
+    local out
+    out="$(run_dir 1 debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)" --dry-run)"
+    assert_contains "$out" "1 cell(s) in one run" "there was a cell to send"
+    assert_equals "0" "$(runs_started)" "--dry-run starts no run"
+}
+
 test_nothing_changed_starts_no_run() {
     install_gh_stub
     make_repo
@@ -321,6 +332,13 @@ test_unreadable_catalog_is_not_a_deferral() {
     assert_equals "1:0" "$ec:$(runs_started)" "a 502 fails instead of skipping every tuple"
     assert_contains "$out" "HTTP 502" "with the cause"
     assert_not_contains "$out" "deferred" "it is not reported as a deferral"
+    local kind
+    for kind in empty garbage; do
+        ec=0
+        out="$(run_dir "$kind" debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)")" || ec=$?
+        assert_equals "1:0" "$ec:$(runs_started)" "unusable content fails, never 'not claimed' ($kind)"
+        assert_contains "$out" "::error::rust@1.95.0 in joshjhall/containers-db is empty or not valid JSON" "and names the version ($kind)"
+    done
     ec=0
     out="$(run_dir 0 debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)")" || ec=$?
     assert_equals "0" "$ec" "a 404 still defers cleanly"
@@ -412,6 +430,7 @@ run_test test_errors_on_malformed_digest "exits 2 when --digest is malformed"
 run_test test_errors_on_bad_tuple_shape "exits 2 when --tuple is not three parts"
 run_test test_full_rebuild_is_one_run "a full rebuild starts one run with every tuple (#2110)"
 run_test test_rebuild_sends_only_changed_claimed_tuples "only changed, claimed tuples are sent"
+run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"
 run_test test_nothing_changed_starts_no_run "an identical rebuild starts no run"
 run_test test_refused_dispatch_fails "a refused dispatch exits 1 and names the cells"
 run_test test_unreadable_catalog_is_not_a_deferral "only a 404 defers; other read errors fail"

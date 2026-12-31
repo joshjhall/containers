@@ -11,16 +11,23 @@
 
 # fetch_version_json <tool> <version> prints tools/<tool>/versions/<version>.json
 # from the sibling catalog. Exit 3 when containers-db has no such version (a
-# clean deferral), 1 on any other failure: a network or permission error is not
-# "not published yet", and reading it that way would silently skip every cell.
+# clean deferral), 1 on any other failure: a network or permission error, or
+# content that is not a JSON object (the API returns none for a file over 1 MB),
+# is not "not published yet", and reading it that way would silently skip every
+# cell.
 fetch_version_json() {
-    local slug="$1" version="$2" content err_file err
+    local slug="$1" version="$2" content json err_file err
     err_file="$(command mktemp)"
     if content="$("$GH" api "repos/${CONTAINERS_DB_REPO}/contents/tools/${slug}/versions/${version}.json" \
         --jq '.content' 2>"$err_file")"; then
         command rm -f "$err_file"
-        command base64 -d <<<"$content"
-        return
+        if json="$(command base64 -d <<<"$content" 2>/dev/null)" &&
+            command jq -e 'type == "object"' >/dev/null 2>&1 <<<"$json"; then
+            command printf '%s\n' "$json"
+            return 0
+        fi
+        echo "::error::${slug}@${version} in ${CONTAINERS_DB_REPO} is empty or not valid JSON" >&2
+        return 1
     fi
     err="$(command cat "$err_file")"
     command rm -f "$err_file"

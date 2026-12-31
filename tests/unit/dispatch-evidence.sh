@@ -91,6 +91,8 @@ if [ "$1" = "api" ]; then
     case "${SIBLING_PRESENT:-0}" in
         1) ;;
         0) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
+        empty) echo; exit 0 ;;                              # no content (file over 1 MB)
+        garbage) echo '%%%'; exit 0 ;;                      # not base64
         *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;; # containers-db unreadable
     esac
     cells="${SUPPORTED_CELLS:-debian-12-amd64}"
@@ -208,10 +210,23 @@ test_refused_or_unreadable_fails() {
     out="$(REFUSE=1 run_dispatch 1 "debian-12-amd64" "$base" "$head")" || ec=$?
     assert_equals "1" "$ec" "a refused dispatch exits 1"
     assert_contains "$out" "no evidence for: rust@1.96.0 on debian-12-amd64" "and names the cell"
-    ec=0
-    out="$(run_dispatch error "debian-12-amd64" "$base" "$head")" || ec=$?
-    assert_equals "1" "$ec" "an unreadable catalog exits 1"
-    assert_not_contains "$out" "deferred" "it is not a deferral"
+    local kind
+    for kind in error empty garbage; do
+        ec=0
+        out="$(run_dispatch "$kind" "debian-12-amd64" "$base" "$head")" || ec=$?
+        assert_equals "1" "$ec" "an unreadable catalog exits 1 ($kind)"
+        assert_contains "$out" "::error::" "and says so ($kind)"
+        assert_not_contains "$out" "deferred" "it is not a deferral ($kind)"
+    done
+}
+
+test_dry_run_starts_nothing() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0)
+    local out
+    out="$(run_dispatch 1 "debian-12-amd64" "$base" "$head" --dry-run)"
+    assert_contains "$out" "1 cell(s) in one run" "there was a cell to send"
+    assert_equals "0" "$(runs_started)" "--dry-run starts no run"
 }
 
 test_intersects_with_available() {
@@ -260,6 +275,7 @@ run_test test_real_run_reaches_dispatch "non-dry-run reaches dispatch for the bu
 run_test test_dispatches_full_matrix "plans every claimed+available cell"
 run_test test_bump_is_one_run "a bump starts one run for all its cells (#2110)"
 run_test test_refused_or_unreadable_fails "a refused dispatch or unreadable catalog exits 1"
+run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"
 run_test test_intersects_with_available "intersects claimed cells with available base tuples"
 run_test test_empty_intersection_no_dispatch "empty intersection dispatches nothing, exits clean"
 run_test test_evidence_tuple_override_single "EVIDENCE_TUPLE overrides to a single tuple"
