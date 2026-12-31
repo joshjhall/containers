@@ -893,9 +893,9 @@ jobs:
           ./bin/ingest-evidence-batch.sh --rows-dir rows --db-path "$PWD/_db" \
             --run-id "$RUN_ID" --run-url "$RUN_URL" --expected-cells "$EXPECTED_CELLS" --succeeded-cells "$SUCCEEDED_CELLS" --dry-run
 
-      # Only for the step below, so minted after everything third-party in this
-      # job has run. It reaches containers-db and nothing else. The author it
-      # gives the PR is what evidence_open_prs looks for.
+      # Only for the step below, so minted last. It reaches containers-db and
+      # nothing else. The author it gives the PR is what evidence_open_prs
+      # looks for.
       - name: Mint a token for containers-db (GitHub App)
         id: app
         if: ${{ needs.setup.outputs.dry_run != 'true' }}

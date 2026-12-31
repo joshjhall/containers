@@ -485,11 +485,11 @@ never calls the API (#1573).
 ### Rotation
 
 The key is written from 1Password and replaced every 90 days; nobody sets it
-here. `ci-app-proof.yml` proves a new one.
+here. `ci-app-proof.yml` proves a new one, for this repository only.
 
-If `gh` reports HTTP 401 in a workflow run, the key is the most likely cause:
-run `ci-app-proof.yml`. A 403 or a failed mint means that the App's
-installation lacks a permission or doesn't include containers-db.
+If the "Mint a token for containers-db" step fails, run `ci-app-proof.yml`. If
+that fails too, the key is bad. If it passes, the App's installation doesn't
+include containers-db, or hasn't accepted a permission.
 
 ## Merge policy
 
@@ -731,7 +731,8 @@ opened against containers-db, merged, and visible as a single row in
 `tools/rust/versions/1.95.0.json`'s `tested[]`. To execute (maintainer
 action):
 
-1. Check that `ci-app-proof.yml` passes ([Auth model](#auth-model)).
+1. Check that the App's installation includes containers-db, and that
+   `ci-app-proof.yml` passes ([Auth model](#auth-model)).
 2. Trigger `evidence-run.yml` once via the Actions UI with
    `dry_run=false` (keep the other defaults).
 3. Verify a PR appears at

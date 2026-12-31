@@ -194,6 +194,27 @@ test_dry_run_commits_locally_and_never_calls_github() {
     assert_equals "0" "$(command wc -l <"$GH_LOG" | command tr -d ' ')" "gh is never called"
 }
 
+test_validation_does_not_get_the_token() {
+    # It runs npx packages and builds the db's Rust validator.
+    local d db rows rc=0
+    d="$(command mktemp -d "$TEST_TEMP_DIR/b.XXXXXX")"
+    db="$d/db"
+    rows="$d/rows"
+    _fake_db "$db"
+    gh_stub_install
+    _row "$rows" r1 1.82.0 debian 13 amd64 pass
+    command cat >"$STUB_DIR/just" <<EOS
+#!/usr/bin/env bash
+printf '%s|%s|%s' "\${GH_TOKEN-unset}" "\${GITHUB_TOKEN-unset}" "\$CONTAINERS_DB" >"$d/seen"
+EOS
+    command chmod +x "$STUB_DIR/just"
+    PATH="$STUB_DIR:$PATH" BASH_ENV='' GH_TOKEN=dummy GITHUB_TOKEN=dummy \
+        "$BATCH" --rows-dir "$rows" --db-path "$db" --run-id 8 --dry-run >/dev/null 2>&1 || rc=$?
+    command rm -f "$STUB_DIR/just"
+    assert_equals "0" "$rc" "the ingest runs with validation on"
+    assert_equals "unset|unset|$db" "$(command cat "$d/seen")" "validation sees the db, and no token"
+}
+
 test_api_commit_failure_fails_the_ingest_and_opens_no_pr() {
     local d db rows
     d="$(command mktemp -d "$TEST_TEMP_DIR/b.XXXXXX")"
@@ -390,6 +411,7 @@ run_test test_nothing_new_is_a_clean_noop "re-ingesting recorded rows opens no P
 run_test test_repeated_fail_refreshes_and_identical_is_noop "a newer repeated fail refreshes; the identical row is a no-op"
 run_test test_rows_for_unknown_versions_are_skipped "rows for versions not in the db are skipped"
 run_test test_dry_run_commits_locally_and_never_calls_github "dry-run commits locally and never calls GitHub"
+run_test test_validation_does_not_get_the_token "validation does not get the write token"
 run_test test_api_commit_failure_fails_the_ingest_and_opens_no_pr "a failed API commit fails the ingest with no PR"
 run_test test_automerge_failure_fails_the_ingest "auto-merge that cannot be enabled fails the ingest, naming the PR"
 run_test test_transient_automerge_failure_is_retried "a transient auto-merge failure is retried and succeeds"
