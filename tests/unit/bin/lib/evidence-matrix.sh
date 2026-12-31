@@ -800,9 +800,11 @@ test_dispatch_matrix() {
     r="$(_fixture 1.0.0)"
     _version "$r/catalog" 1.90.0 debian-13-amd64,alpine-3.24-arm64
     _methods "$r/catalog/tools/rust/versions/1.90.0.json" "$_NODE_LIKE_METHODS"
+    command mkdir -p "$r/base-images/alpine/3.24/arm64"
+    command touch "$r/base-images/alpine/3.24/arm64/Dockerfile"
     local a='{"tool":"rust","version":"1.90.0","tuple":"debian-13-amd64"}'
     local b='{"tool":"rust","version":"1.90.0","tuple":"alpine-3.24-arm64","extra":1}'
-    out="$(evidence_dispatch_matrix "$r/catalog" v9 <<<"[$a,$b,$a]")"
+    out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 <<<"[$a,$b,$a]")"
     assert_equals '{"include":[{"tool":"rust","version":"1.90.0","tuple":"alpine-3.24-arm64","image_tag":"v9","arch":"arm64","runtime":"native","runner":"ubuntu-26.04-arm","rust_target":"aarch64-unknown-linux-musl","source_build":true},{"tool":"rust","version":"1.90.0","tuple":"debian-13-amd64","image_tag":"v9","arch":"amd64","runtime":"native","runner":"ubuntu-26.04","rust_target":"x86_64-unknown-linux-musl","source_build":false}]}' \
         "$out" "one full leg per distinct cell"
 
@@ -810,14 +812,17 @@ test_dispatch_matrix() {
     for bad in '' 'nonsense' '[]' '{}' "$a" "[$a,{\"tool\":\"rust\"}]" "[$a,3]" \
         '[{"tool":"../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
         "[$a,{\"tool\":\"rust\",\"version\":\"9.9.9\",\"tuple\":\"debian-13-amd64\"}]" \
-        '[{"tool":"rust","version":"1.90.0","tuple":"debian-13-riscv"}]' \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-14-amd64"}]' \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-13"}]' \
         '[{"tool":"rust","version":"1.90.0\n","tuple":"debian-13-amd64"}]'; do
         rc=0
-        out="$(evidence_dispatch_matrix "$r/catalog" v9 <<<"$bad" 2>/dev/null)" || rc=$?
+        out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 <<<"$bad" 2>/dev/null)" || rc=$?
         assert_equals "1:" "$rc:$out" "refused: ${bad:-<empty>}"
     done
+    assert_equals "2" "$(evidence_dispatch_matrix "$r/catalog" "$r" v9 2 <<<"[$a,$b,$a]" | command jq '.include | length')" \
+        "exactly the cap is allowed, counted after dropping duplicates"
     rc=0
-    out="$(evidence_dispatch_matrix "$r/catalog" v9 1 <<<"[$a,$b]" 2>/dev/null)" || rc=$?
+    out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 1 <<<"[$a,$b]" 2>/dev/null)" || rc=$?
     assert_equals "1:" "$rc:$out" "over the cap is refused, not cut short"
 }
 

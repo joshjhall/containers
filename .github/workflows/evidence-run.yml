@@ -276,7 +276,7 @@ jobs:
               CELLS_JSON=$(jq -cn --arg tool "$INPUT_TOOL" --arg version "$INPUT_TOOL_VERSION" --arg tuple "$INPUT_TUPLE" \
                 '[{tool: $tool, version: $version, tuple: $tuple}]')
             fi
-            MATRIX=$(evidence_dispatch_matrix crates/luggage/testdata/catalog "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || { echo "Cannot resolve the dispatched cells" >&2; exit 1; }
+            MATRIX=$(evidence_dispatch_matrix crates/luggage/testdata/catalog "$PWD" "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || { echo "Cannot resolve the dispatched cells" >&2; exit 1; }
             DRY="$INPUT_DRY_RUN"
           else
             # Every pending evidence cell, from the catalog (#1111), for every

@@ -167,14 +167,15 @@ evidence_cell_source_build() {
     command echo "$out"
 }
 
-# evidence_dispatch_matrix <catalog_dir> [image_tag] [max_cells] — reads a JSON
+# evidence_dispatch_matrix <catalog_dir> <project_root> [image_tag] [max_cells] — reads a JSON
 # array of {tool, version, tuple} on stdin and prints the matrix of a
 # workflow_dispatch run (#2110). A cell listed twice runs once: its artifact
 # name must be unique. Exit 1, printing nothing, when the list is empty,
-# malformed or over max_cells, or any cell cannot be resolved: a cell that
+# malformed or over max_cells, or any cell cannot be resolved (unknown
+# version, or a tuple with no base image in project_root): a cell that
 # silently dropped out would never get its evidence.
 evidence_dispatch_matrix() {
-    local catalog="$1" image_tag="${2:-latest}" max_cells="${3:-200}"
+    local catalog="$1" root="$2" image_tag="${3:-latest}" max_cells="${4:-200}"
     local cells count cell tool version tuple plumbing runner runtime target source_build out=""
     cells="$(command jq -ce '
         def ok: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z");
@@ -191,6 +192,11 @@ evidence_dispatch_matrix() {
     }
     while IFS= read -r cell; do
         IFS=$'\t' read -r tool version tuple < <(command jq -r '[.tool, .version, .tuple] | @tsv' <<<"$cell")
+        [[ "$tuple" =~ ^([^-]+)-([^-]+)-([^-]+)$ ]] &&
+            [ -f "$root/base-images/${tuple//-//}/Dockerfile" ] || {
+                command echo "evidence_dispatch_matrix: no base image for tuple '$tuple'" >&2
+                return 1
+            }
         source_build="$(evidence_cell_source_build "$catalog" "$tool" "$version" "$tuple")" || return 1
         plumbing="$(_em_arch_plumbing "${tuple##*-}")" || {
             command echo "evidence_dispatch_matrix: unsupported arch in tuple '$tuple'" >&2

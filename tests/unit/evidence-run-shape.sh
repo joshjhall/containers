@@ -77,7 +77,7 @@ test_cell_timeout_comes_from_the_matrix() {
     else
         assert_true true "no literal job timeout on the evidence job"
     fi
-    assert_contains "$setup" 'evidence_dispatch_matrix crates/luggage/testdata/catalog "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || {' \
+    assert_contains "$setup" 'evidence_dispatch_matrix crates/luggage/testdata/catalog "$PWD" "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || {' \
         "dispatched cells come from the same library, guarded"
 }
 

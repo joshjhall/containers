@@ -6,8 +6,7 @@
 # One run, never one per cell: runs share a concurrency group, so a burst used
 # to cancel all but its first and last, and each run is its own containers-db PR.
 #
-# Callers set GH, CONTAINERS_DB_REPO, EVIDENCE_REPO, EVIDENCE_IMAGE_TAG and
-# WORKFLOW.
+# Callers set GH, CONTAINERS_DB_REPO, EVIDENCE_REPO and EVIDENCE_IMAGE_TAG.
 
 # fetch_version_json <tool> <version> prints tools/<tool>/versions/<version>.json
 # from the sibling catalog. Exit 3 when containers-db has no such version (a
@@ -47,7 +46,7 @@ evidence_cell() {
 dispatch_cells() {
     local cells
     cells="$(command jq -cs .)" || return 1
-    "$GH" workflow run "$WORKFLOW" --repo "$EVIDENCE_REPO" \
+    "$GH" workflow run evidence-run.yml --repo "$EVIDENCE_REPO" \
         -f cells="$cells" \
         -f image_tag="$EVIDENCE_IMAGE_TAG" \
         -f dry_run=false && return 0

@@ -47,7 +47,6 @@ LUGGAGE_TOOLS=(
 EVIDENCE_REPO="${EVIDENCE_REPO:-joshjhall/containers}"
 CONTAINERS_DB_REPO="${CONTAINERS_DB_REPO:-joshjhall/containers-db}"
 EVIDENCE_IMAGE_TAG="${EVIDENCE_IMAGE_TAG:-latest}"
-WORKFLOW="evidence-run.yml"
 # GitHub CLI, overridable for tests (a fake `gh` injected by absolute path).
 GH="${GH:-gh}"
 

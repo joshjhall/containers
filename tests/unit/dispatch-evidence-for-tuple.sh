@@ -350,10 +350,11 @@ test_bad_digest_file_does_not_hold_back_the_rest() {
     make_repo
     local out ec=0 dir
     dir="$(digests_dir "$OTHER_DIGEST" debian-13-amd64)"
-    echo garbage >"$dir/debian-12-amd64"
+    command printf 'garbage\n::notice::injected\n' >"$dir/debian-12-amd64"
     out="$(run_dir 1 "debian-12-amd64 debian-13-amd64" "$dir")" || ec=$?
     assert_equals "1" "$ec" "the bad digest shows on the job"
     assert_contains "$out" "digest of debian-12-amd64 is not a sha256" "and is named"
+    assert_equals "0" "$(command grep -c '^::notice' <<<"$out" || true)" "its content cannot start a workflow command"
     assert_equals "rust 1.95.0 debian-13-amd64" "$(cells_sent)" "the good tuple is still dispatched"
 }
 

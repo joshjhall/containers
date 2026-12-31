@@ -55,7 +55,6 @@ LUGGAGE_TOOLS=(
 EVIDENCE_REPO="${EVIDENCE_REPO:-joshjhall/containers}"
 CONTAINERS_DB_REPO="${CONTAINERS_DB_REPO:-joshjhall/containers-db}"
 EVIDENCE_IMAGE_TAG="${EVIDENCE_IMAGE_TAG:-latest}"
-WORKFLOW="evidence-run.yml"
 # GitHub CLI, overridable for tests (a fake `gh` injected by absolute path).
 GH="${GH:-gh}"
 
@@ -113,15 +112,16 @@ DIGESTS=()
 
 # Queue one rebuilt tuple; 1 if it is malformed. Validate up front, with the same
 # guards evidence-run.yml applies before recording a row (a sha256 digest, exactly
-# three dash-separated parts): the build emitted something unexpected.
+# three dash-separated parts): the build emitted something unexpected. Quote what
+# it was: a raw newline would let the rest be read as a workflow command.
 add_tuple() {
     local tuple="$1" digest="$2"
     if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo "::error::digest of ${tuple} is not a sha256:<64 hex>: ${digest}" >&2
+        printf '::error::digest of %q is not a sha256:<64 hex>: %q\n' "$tuple" "$digest" >&2
         return 1
     fi
     if [[ ! "$tuple" =~ ^[^-]+-[^-]+-[^-]+$ ]]; then
-        echo "::error::tuple has unexpected shape: ${tuple} (want <os>-<os_version>-<arch>)" >&2
+        printf '::error::tuple has unexpected shape: %q (want <os>-<os_version>-<arch>)\n' "$tuple" >&2
         return 1
     fi
     TUPLES+=("$tuple")
