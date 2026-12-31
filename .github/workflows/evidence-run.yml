@@ -199,7 +199,7 @@ jobs:
       # vendored catalog never receives tested[] rows, so reading it made every
       # push re-test the same oldest cells. A failed checkout fails this job
       # rather than falling back to "everything pending". containers-db is
-      # public, so the default token reads it (ingest's PAT is for writes).
+      # public, so the default token reads it (ingest's App token is for writes).
       - name: Checkout published evidence (containers-db)
         if: github.event_name != 'workflow_dispatch'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
