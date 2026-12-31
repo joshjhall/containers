@@ -247,6 +247,16 @@ test_errors_on_bad_tuple_shape() {
     assert_contains "$out" "unexpected shape" "should explain the bad tuple"
 }
 
+test_newline_in_tuple_is_refused_and_quoted() {
+    install_gh_stub
+    make_repo
+    local out ec=0
+    # Three parts, so only the character check can refuse it.
+    out="$(run_dispatch_raw --tuple $'debian-12-amd64\n::notice::x' --digest "$NEW_DIGEST")" || ec=$?
+    assert_equals "2" "$ec" "a tuple with a newline exits 2"
+    assert_equals "" "$(command grep '^::notice' <<<"$out")" "and cannot print a workflow command"
+}
+
 # The 18 supported tuples, from the tree that build-base-images.yml mirrors.
 all_tuples() {
     command find "$PROJECT_ROOT/base-images" -mindepth 4 -maxdepth 4 -name Dockerfile |
@@ -446,6 +456,7 @@ run_test test_warns_when_arg_missing "warns and skips when the Dockerfile lacks 
 run_test test_errors_on_missing_digest "exits 2 when --digest is absent"
 run_test test_errors_on_malformed_digest "exits 2 when --digest is malformed"
 run_test test_errors_on_bad_tuple_shape "exits 2 when --tuple is not three parts"
+run_test test_newline_in_tuple_is_refused_and_quoted "a newline in --tuple is refused and printed quoted"
 run_test test_full_rebuild_is_one_run "a full rebuild starts one run with every tuple (#2110)"
 run_test test_rebuild_sends_only_changed_claimed_tuples "only changed, claimed tuples are sent"
 run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"

@@ -120,7 +120,7 @@ add_tuple() {
         printf '::error::digest of %q is not a sha256:<64 hex>: %q\n' "$tuple" "$digest" >&2
         return 1
     fi
-    if [[ ! "$tuple" =~ ^[^-]+-[^-]+-[^-]+$ ]]; then
+    if [[ ! "$tuple" =~ ^[A-Za-z0-9._]+-[A-Za-z0-9._]+-[A-Za-z0-9._]+$ ]]; then
         printf '::error::tuple has unexpected shape: %q (want <os>-<os_version>-<arch>)\n' "$tuple" >&2
         return 1
     fi

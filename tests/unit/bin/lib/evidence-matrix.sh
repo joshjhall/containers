@@ -813,6 +813,8 @@ test_dispatch_matrix() {
     # Each must fail and print nothing: a cell dropped quietly never gets evidence.
     for bad in '' 'nonsense' '[]' '{}' "$a" "[$a,{\"tool\":\"rust\"}]" "[$a,3]" \
         '[{"tool":"../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
+        '[{"tool":"rust/../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
+        '[{"tool":"rust","version":"./1.90.0","tuple":"debian-13-amd64"}]' \
         "[$a,{\"tool\":\"rust\",\"version\":\"9.9.9\",\"tuple\":\"debian-13-amd64\"}]" \
         '[{"tool":"rust","version":"1.90.0","tuple":"debian-14-amd64"}]' \
         '[{"tool":"rust","version":"1.90.0","tuple":"debian-13-riscv64"}]' \
