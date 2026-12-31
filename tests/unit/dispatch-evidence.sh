@@ -176,7 +176,7 @@ test_no_change_no_dispatch() {
 test_real_run_reaches_dispatch() {
     install_gh_stub
     read -r base head < <(make_repo RUST_VERSION 1.96.0)
-    # Non-dry-run with a present sibling: the script reaches dispatch_evidence,
+    # Non-dry-run with a present sibling: the script reaches dispatch_cells,
     # the stub's `gh workflow run` succeeds, and the script reports the dispatch.
     local out
     out="$(run_dispatch 1 "debian-12-amd64" "$base" "$head")"

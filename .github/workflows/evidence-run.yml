@@ -403,8 +403,8 @@ jobs:
       INPUT_TOOL_VERSION: ${{ matrix.version }}
       INPUT_TUPLE: ${{ matrix.tuple }}
       INPUT_IMAGE_TAG: ${{ matrix.image_tag }}
-      # Arch plumbing from the leg (see the setup job's arch_plumbing). Read
-      # into env rather than interpolated into run: scripts, per the file's
+      # Arch plumbing from the leg (_em_arch_plumbing in
+      # bin/lib/evidence-matrix.sh). Read into env rather than interpolated into run: scripts, per the file's
       # coordinates-into-env guardrail. ARCH here drives the build target and
       # the docker --platform flag; the row's recorded arch comes separately
       # from the tuple split (steps.tuple.outputs.arch) so the tuple stays the

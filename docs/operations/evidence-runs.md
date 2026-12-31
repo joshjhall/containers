@@ -125,8 +125,9 @@ so a row carrying `dependencies` validates and ingests normally.
 `arch` is always the third tuple token (`debian-12-amd64` → `amd64`), split out
 by the `Derive tuple coordinates` step — there is no hardcoded `x86_64`
 anywhere. Each leg additionally carries three build-plumbing companions, set
-together in the `setup` job (`arch_plumbing`): `runtime`, `runner`, and
-`rust_target`.
+together by `_em_arch_plumbing` in
+[`bin/lib/evidence-matrix.sh`](../../bin/lib/evidence-matrix.sh): `runtime`,
+`runner`, and `rust_target`.
 
 | `runtime`  | `runner`           | `docker run`               | binary build                        |
 | ---------- | ------------------ | -------------------------- | ----------------------------------- |

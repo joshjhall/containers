@@ -187,7 +187,7 @@ test_real_run_reaches_dispatch() {
     install_gh_stub
     make_repo
     local out
-    # Non-dry-run, digest changed, sibling present: reaches dispatch_evidence;
+    # Non-dry-run, digest changed, sibling present: reaches dispatch_cells;
     # the stub's `gh workflow run` succeeds and the script reports the dispatch.
     out="$(run_dispatch 1 1 "$OTHER_DIGEST")"
     assert_contains "$out" "dispatching evidence for rust@1.95.0 on debian-12-amd64" "non-dry-run with a changed digest dispatches"
@@ -365,6 +365,16 @@ test_bad_digest_file_does_not_hold_back_the_rest() {
     assert_equals "rust 1.95.0 debian-13-amd64" "$(cells_sent)" "the good tuple is still dispatched"
 }
 
+test_only_bad_digests_fails() {
+    install_gh_stub
+    make_repo
+    local out ec=0
+    out="$(run_dir 1 debian-13-amd64 "$(digests_dir garbage debian-13-amd64)")" || ec=$?
+    assert_equals "1:0" "$ec:$(runs_started)" "a fully broken hand-off fails"
+    assert_contains "$out" "is not a sha256" "with the cause"
+    assert_not_contains "$out" "no published digests" "it is not 'nothing was published'"
+}
+
 test_no_digests_warns() {
     install_gh_stub
     make_repo
@@ -444,6 +454,7 @@ run_test test_nothing_changed_starts_no_run "an identical rebuild starts no run"
 run_test test_refused_dispatch_fails "a refused dispatch exits 1 and names the cells"
 run_test test_unreadable_catalog_is_not_a_deferral "only a 404 defers; other read errors fail"
 run_test test_bad_digest_file_does_not_hold_back_the_rest "a bad digest file fails without holding back the rest"
+run_test test_only_bad_digests_fails "only malformed digests fails"
 run_test test_no_digests_warns "no published digests warns"
 run_test test_dir_and_tuple_are_exclusive "--digests-dir excludes --tuple"
 run_test test_workflow_dispatches_from_its_own_job "the workflow dispatches from a job of its own"
