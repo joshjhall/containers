@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.24.2] - 2026-12-31
+
+### CI/CD
+
+- Pin every GitHub Action to a commit and check hook tools in CI (#2105)
+- Add a proof workflow for the CI App's key (#2108)
+- Mint a one-hour App token per job instead of AUTO_PATCH_TOKEN (#2109)
+
+### Changed
+
+- Split the resolver and its CLI tests (#2101)
+
+### Documentation
+
+- Note release paths that have not run live yet (#2090)
+
+### Fixed
+
+- Announce a release only once it is published (#2089)
+- Make release images verifiable by tag (#2093)
+- Make a relative cache root absolute (#2095)
+- Publish a release only from the commit CI built (#2097)
+- Carry auto-patch hold flags in one marker line (#2104)
+
+### Miscellaneous
+
+- Update compatibility matrix for v4.24.1 (#2088)
+
+### Testing
+
+- Cover gem installs without a language (#2092)
+- Stop a reconcile test from calling GitHub (#2091)
+- Cover the MSRV guard and ALL fallback (#2099)
+
+## [4.24.1] - 2026-12-27
+
+### Miscellaneous
+
+- Automated version updates to v4.24.1
+
 ## [4.24.0] - 2026-12-25
 
 ### Added
@@ -3232,6 +3272,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix prettier and markdownlint formatting in README
 - Format TLS documentation files
 
+[4.24.2]: https://github.com/joshjhall/containers/compare/v4.24.1...v4.24.2
+[4.24.1]: https://github.com/joshjhall/containers/compare/v4.24.0...v4.24.1
 [4.24.0]: https://github.com/joshjhall/containers/compare/v4.23.4...v4.24.0
 [4.23.4]: https://github.com/joshjhall/containers/compare/v4.23.3...v4.23.4
 [4.23.3]: https://github.com/joshjhall/containers/compare/v4.23.2...v4.23.3

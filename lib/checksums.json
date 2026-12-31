@@ -407,6 +407,19 @@
             }
           },
           "added": "2026-12-20"
+        },
+        "0.26.3": {
+          "checksums": {
+            "amd64": {
+              "sha256": "ed6731aac082ff1007f884aba210a71a846bd2b94e31ddba6d2f7ead9008b916",
+              "url": "https://github.com/dandavison/delta/releases/download/0.26.3/delta-0.26.3-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "55cb094e98d559d1449475dd9309d92e5f24abc1762dcf6e7cc8ea718ec96da1",
+              "url": "https://github.com/dandavison/delta/releases/download/0.26.3/delta-0.26.3-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-12-31"
         }
       }
     },
@@ -1542,6 +1555,19 @@
             }
           },
           "added": "2026-12-25"
+        },
+        "0.4.5": {
+          "checksums": {
+            "amd64": {
+              "sha256": "a1122005179e4b12838d07b0efeb567cd9e554efd584b32817213b151270a9bf",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.5/rumdl-v0.4.5-x86_64-unknown-linux-gnu.tar.gz"
+            },
+            "arm64": {
+              "sha256": "b43172ec282dbdde1c63099bcd4f98dfa16f8d3f06c4e0b3e68b6a00b8196d59",
+              "url": "https://github.com/rvben/rumdl/releases/download/v0.4.5/rumdl-v0.4.5-aarch64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "added": "2026-12-31"
         }
       }
     },
@@ -2043,7 +2069,7 @@
     }
   },
   "metadata": {
-    "generated": "2026-12-25T17:29:57Z",
+    "generated": "2026-12-31T02:31:48Z",
     "description": "Pinned checksums for language runtime downloads",
     "note": "This file is automatically updated by check-versions.sh and should grow over time. Old checksums are never deleted to strengthen security for older versions and enable reproducible builds."
   }
