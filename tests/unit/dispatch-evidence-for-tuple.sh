@@ -305,6 +305,13 @@ test_dry_run_starts_nothing() {
     assert_equals "0" "$(runs_started)" "--dry-run starts no run"
 }
 
+test_image_tag_is_sent() {
+    install_gh_stub
+    make_repo
+    run_dir 1 debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)" --image-tag v9 >/dev/null
+    assert_equals "image_tag=v9" "$(command grep '^image_tag=' "$GH_STUB.calls")" "--image-tag reaches the run"
+}
+
 test_nothing_changed_starts_no_run() {
     install_gh_stub
     make_repo
@@ -432,6 +439,7 @@ run_test test_errors_on_bad_tuple_shape "exits 2 when --tuple is not three parts
 run_test test_full_rebuild_is_one_run "a full rebuild starts one run with every tuple (#2110)"
 run_test test_rebuild_sends_only_changed_claimed_tuples "only changed, claimed tuples are sent"
 run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"
+run_test test_image_tag_is_sent "--image-tag reaches the evidence run"
 run_test test_nothing_changed_starts_no_run "an identical rebuild starts no run"
 run_test test_refused_dispatch_fails "a refused dispatch exits 1 and names the cells"
 run_test test_unreadable_catalog_is_not_a_deferral "only a 404 defers; other read errors fail"

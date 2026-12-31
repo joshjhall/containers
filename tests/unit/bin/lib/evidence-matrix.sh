@@ -802,6 +802,8 @@ test_dispatch_matrix() {
     _methods "$r/catalog/tools/rust/versions/1.90.0.json" "$_NODE_LIKE_METHODS"
     command mkdir -p "$r/base-images/alpine/3.24/arm64"
     command touch "$r/base-images/alpine/3.24/arm64/Dockerfile"
+    command mkdir -p "$r/base-images/debian/13/riscv64" # an image, but no runner for it
+    command touch "$r/base-images/debian/13/riscv64/Dockerfile"
     local a='{"tool":"rust","version":"1.90.0","tuple":"debian-13-amd64"}'
     local b='{"tool":"rust","version":"1.90.0","tuple":"alpine-3.24-arm64","extra":1}'
     out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 <<<"[$a,$b,$a]")"
@@ -813,6 +815,7 @@ test_dispatch_matrix() {
         '[{"tool":"../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
         "[$a,{\"tool\":\"rust\",\"version\":\"9.9.9\",\"tuple\":\"debian-13-amd64\"}]" \
         '[{"tool":"rust","version":"1.90.0","tuple":"debian-14-amd64"}]' \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-13-riscv64"}]' \
         '[{"tool":"rust","version":"1.90.0","tuple":"debian-13"}]' \
         '[{"tool":"rust","version":"1.90.0\n","tuple":"debian-13-amd64"}]'; do
         rc=0

@@ -220,6 +220,13 @@ test_refused_or_unreadable_fails() {
     done
 }
 
+test_image_tag_is_sent() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0)
+    EVIDENCE_IMAGE_TAG=v9 run_dispatch 1 "debian-12-amd64" "$base" "$head" >/dev/null
+    assert_equals "image_tag=v9" "$(command grep '^image_tag=' "$GH_STUB.calls")" "EVIDENCE_IMAGE_TAG reaches the run"
+}
+
 test_dry_run_starts_nothing() {
     install_gh_stub
     read -r base head < <(make_repo RUST_VERSION 1.96.0)
@@ -275,6 +282,7 @@ run_test test_real_run_reaches_dispatch "non-dry-run reaches dispatch for the bu
 run_test test_dispatches_full_matrix "plans every claimed+available cell"
 run_test test_bump_is_one_run "a bump starts one run for all its cells (#2110)"
 run_test test_refused_or_unreadable_fails "a refused dispatch or unreadable catalog exits 1"
+run_test test_image_tag_is_sent "EVIDENCE_IMAGE_TAG reaches the evidence run"
 run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"
 run_test test_intersects_with_available "intersects claimed cells with available base tuples"
 run_test test_empty_intersection_no_dispatch "empty intersection dispatches nothing, exits clean"
