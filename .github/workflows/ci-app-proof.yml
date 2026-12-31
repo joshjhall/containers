@@ -1,8 +1,8 @@
 name: CI App key proof
 
 # Proves that the key in CI_APP_PRIVATE_KEY works, right after it's renewed.
-# Our workflows act as the GitHub App joshjhall-ci: each run mints its own
-# one-hour token from that key, so no personal access token is stored here.
+# Our workflows act as the GitHub App "Josh J. Hall - CI": each job mints
+# its own one-hour token from that key, so no personal access token is stored here.
 # Every 90 days the key is replaced: bent writes the new one to this secret,
 # starts this workflow, and waits for it to pass before the old key is deleted.
 #
@@ -26,7 +26,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: Iv23lij1wMmCwvYLgsgm # joshjhall-ci; not a secret
+          client-id: Iv23lij1wMmCwvYLgsgm # "Josh J. Hall - CI"; not a secret
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           permission-contents: read
 

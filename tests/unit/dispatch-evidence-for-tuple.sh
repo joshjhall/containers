@@ -22,6 +22,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../framework.sh"
+# shellcheck source=tests/framework/helpers/required-checks.sh
+source "$SCRIPT_DIR/../framework/helpers/required-checks.sh"
 
 init_test_framework
 
@@ -212,6 +214,51 @@ test_errors_on_bad_tuple_shape() {
     assert_contains "$out" "unexpected shape" "should explain the bad tuple"
 }
 
+# The workflow side (#2109): the build only records digests, and a job of its own
+# holds the one permission that starts workflows.
+test_workflow_dispatches_from_its_own_job() {
+    require_yq || return 0
+    local wf="${BASE_IMAGES_WORKFLOW:-$PROJECT_ROOT/.github/workflows/build-base-images.yml}" out
+    out="$(run_yq '[.jobs | to_entries[] | select(.value.permissions.actions == "write") | .key] | join(" ")' "$wf")" || out="FAILED"
+    assert_equals "evidence" "$out" "only the evidence job may start workflows"
+    out="$(run_yq '.jobs.evidence | .needs + "|" + .if' "$wf")" || out="FAILED"
+    assert_equals "build|\${{ !cancelled() && github.event_name != 'pull_request' }}" "$out" \
+        "it runs after the build, even if one tuple failed, and never on a pull request"
+    out="$(run_yq '.jobs.build.steps[] | select(.id == "record") | .if' "$wf")" || out="FAILED"
+    assert_contains "$out" "success() && steps.gate.outputs.publish == 'true'" "only a published, signed image is recorded"
+
+    out="$(run_yq '.jobs.evidence.steps | (.[0].uses | sub("@.*", "")) + "|" + .[-1].env.GH_TOKEN' "$wf")" || out="FAILED"
+    assert_equals "actions/checkout|\${{ secrets.GITHUB_TOKEN }}" "$out" "it has the script, and the token that permission is for"
+
+    # The hand-off: what the build uploads is what the job downloads.
+    out="$(run_yq '.jobs.build.steps[] | select(.name == "Upload the published digest") | .if + "|" + .with.name + "|" + .with.path + "|" + (.with.overwrite | tostring)' "$wf")" || out="FAILED"
+    assert_equals "success() && steps.record.outcome == 'success'|digest-\${{ matrix.distro }}-\${{ matrix.distro_version }}-\${{ matrix.arch }}|\${{ runner.temp }}/digest/|true" "$out" \
+        "each tuple uploads the directory it recorded in, under its own name"
+    out="$(run_yq '.jobs.evidence.steps[] | select(.uses == "actions/download-artifact*") | .with | .pattern + "|" + .path + "|" + (.["merge-multiple"] | tostring)' "$wf")" || out="FAILED"
+    assert_equals "digest-*|$(run_yq '.jobs.evidence.steps[-1].env.DIGESTS' "$wf")|true" "$out" \
+        "the job downloads all of them, flat, into the directory it reads"
+
+    # Run both halves against a stub: two tuples, the first one fails.
+    local dir="$TEST_TEMP_DIR/wf" body record ec=0
+    command mkdir -p "$dir/bin" "$dir/none"
+    record="$(run_yq '.jobs.build.steps[] | select(.id == "record") | .run' "$wf")" || record="exit 99"
+    body="$(run_yq '.jobs.evidence.steps[-1].run' "$wf")" || body="exit 99"
+    command printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >>calls' '[[ "$*" != *alpine* ]]' \
+        >"$dir/bin/dispatch-evidence-for-tuple.sh"
+    command chmod +x "$dir/bin/dispatch-evidence-for-tuple.sh"
+    RUNNER_TEMP="$dir" DISTRO=alpine DISTRO_VERSION=3.24 ARCH=arm64 DIGEST="$NEW_DIGEST" command bash -ec "$record"
+    RUNNER_TEMP="$dir" DISTRO=debian DISTRO_VERSION=13 ARCH=amd64 DIGEST="$OTHER_DIGEST" command bash -ec "$record"
+    (cd "$dir" && DIGESTS="$dir/digest" command bash -ec "$body") || ec=$?
+    assert_equals "1" "$ec" "a failed dispatch shows on the job"
+    assert_equals "--tuple alpine-3.24-arm64 --digest $NEW_DIGEST
+--tuple debian-13-amd64 --digest $OTHER_DIGEST" "$(command cat "$dir/calls")" "each tuple gets its own digest, after a failure too"
+    command rm -f "$dir/calls"
+    ec=0
+    (cd "$dir" && DIGESTS="$dir/none" command bash -ec "$body") || ec=$?
+    assert_equals "0" "$ec" "nothing published is not an error"
+    assert_false [ -e "$dir/calls" ] "and dispatches nothing"
+}
+
 run_test test_dispatches_on_digest_change "dispatches when the new digest differs from the newest tested row"
 run_test test_dispatches_when_never_tested "dispatches when there is no prior evidence"
 run_test test_noop_when_digest_matches_newest "no-op when the new digest matches the newest tested row"
@@ -222,5 +269,6 @@ run_test test_warns_when_arg_missing "warns and skips when the Dockerfile lacks 
 run_test test_errors_on_missing_digest "exits 2 when --digest is absent"
 run_test test_errors_on_malformed_digest "exits 2 when --digest is malformed"
 run_test test_errors_on_bad_tuple_shape "exits 2 when --tuple is not three parts"
+run_test test_workflow_dispatches_from_its_own_job "the workflow dispatches from a job of its own"
 
 generate_report

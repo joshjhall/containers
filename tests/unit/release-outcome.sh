@@ -103,7 +103,7 @@ SLEEP
     GH="$WORK/gh" CURL="$WORK/curl" SLEEP="$WORK/sleep" GH_REPO=o/r \
         PUSHOVER_TOKEN=t PUSHOVER_USER=u FAKE_FAIL="${FAKE_FAIL:-}" FAKE_NOW="${FAKE_NOW:-}" \
         FAKE_CURL_FAIL="${FAKE_CURL_FAIL:-}" FAKE_FAIL_TIMES="${FAKE_FAIL_TIMES:-}" \
-        FAKE_RERUN_WORKED="${FAKE_RERUN_WORKED:-}" \
+        FAKE_RERUN_WORKED="${FAKE_RERUN_WORKED:-}" CAN_RETRY="${CAN_RETRY:-true}" \
         bash "$OUTCOME" v1.2.3 42 >"$WORK/out" 2>&1 || RC=$?
 }
 
@@ -191,6 +191,20 @@ test_short_outages_are_survived() {
     done
 }
 
+test_without_a_token_that_can_retry() {
+    CAN_RETRY=false _outcome 1 failure '[]' "$STARVED" "$SKIP"
+    _expect 0 "❌ v1.2.3 was NOT released" 1 0 "no retry is promised or tried"
+    assert_equals "1" "$(command grep -c '^title=' "$WORK/sent")" "one message, not a 'delayed' one first"
+    assert_false [ -e "$WORK/slept" ] "and it doesn't wait first"
+    assert_file_contains "$WORK/sent" "gh run rerun 42 --failed" "it gives the command to run by hand"
+    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "and says what may be broken"
+    CAN_RETRY=false _outcome 1 success "$PUBLISHED" "$OK"
+    _expect 0 "✅ v1.2.3 released" 0 0 "a published release is still announced"
+    assert_file_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "with the failed token mentioned"
+    _outcome 1 success "$PUBLISHED" "$OK"
+    assert_file_not_contains "$WORK/sent" "CI_APP_PRIVATE_KEY" "which is otherwise left out"
+}
+
 test_workflow_wiring() {
     require_yq || return 0
     assert_equals "Rust lints on latest stable (non-blocking)|Rust Tests" \
@@ -205,8 +219,16 @@ test_workflow_wiring() {
     out=$(run_yq '.jobs.report["timeout-minutes"]' "$wf") || out=0
     assert_true [ "$out" -gt 30 ] "the job outlives the wait before a retry"
     out=$(run_yq '.jobs.report.steps | .[-1] | .run + "|" + .env.GH_TOKEN' "$wf") || out="FAILED"
-    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ secrets.AUTO_PATCH_TOKEN }}' "$out" \
-        "the retry uses a token whose runs trigger workflows"
+    assert_equals './bin/release-outcome.sh "$TAG" "$RUN_ID"|${{ steps.app.outputs.token || github.token }}' "$out" \
+        "the retry uses a token whose runs trigger workflows, and reads work without it"
+    out=$(run_yq '.jobs.report.steps[] | select(.id == "app") | .["continue-on-error"]' "$wf") || out="FAILED"
+    assert_equals "true" "$out" "without a token the script still runs, and reports it"
+    out=$(run_yq '.jobs.report.steps[] | select(.id == "app") | (.uses | sub("@.*", "")) + "|" + .with["permission-actions"]' "$wf") || out="FAILED"
+    assert_equals "actions/create-github-app-token|write" "$out" "the App's token may re-run a workflow"
+    out=$(run_yq '.jobs.report.steps | .[-1] | .env.CAN_RETRY' "$wf") || out="FAILED"
+    assert_equals "\${{ steps.app.outcome == 'success' }}" "$out" "the script is told when there is no such token"
+    out=$(run_yq '.permissions | .actions + "|" + .contents' "$wf") || out="FAILED"
+    assert_equals "read|read" "$out" "GITHUB_TOKEN can read the outcome, and only read"
     # The message that started this: sent when only the tag had been pushed.
     out=$(run_yq '[.jobs["post-merge"].steps[] | select(.run == "*title=*") | .run] | join(" ")' "$WORKFLOW_DIR/auto-patch.yml") || out="FAILED"
     assert_contains "$out" "tagged, not released yet" "auto-patch.yml only announces the tag"
@@ -215,6 +237,7 @@ test_workflow_wiring() {
 
 run_test test_published "a published release is announced"
 run_test test_never_claims_a_release_without_one "no release is claimed without one"
+run_test test_without_a_token_that_can_retry "without the App's token it reports, and never promises a retry"
 run_test test_missing_runner_is_retried "a missing runner is retried, within limits"
 run_test test_real_failures_are_not_retried "real failures alert instead"
 run_test test_manual_rerun_wins "a manual re-run is left alone"

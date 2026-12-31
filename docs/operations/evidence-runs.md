@@ -565,19 +565,19 @@ patched base image is content-addressed to a new digest, yielding a new
 appended row. This section is the mechanism that makes that true.
 
 **Trigger.** [`build-base-images.yml`](../../.github/workflows/build-base-images.yml),
-after it publishes and signs a new image for a tuple, runs
+after it publishes and signs new images, runs
 [`bin/dispatch-evidence-for-tuple.sh`](../../bin/dispatch-evidence-for-tuple.sh)
-for that tuple. The helper dispatches
+for each published tuple, in a job of its own. The helper dispatches
 [`evidence-run.yml`](../../.github/workflows/evidence-run.yml) (via
 `workflow_dispatch`) for each luggage-managed tool that claims the tuple
 `supported` in its `support_matrix`. This is **build-time dispatch**,
-chosen over a scheduled reconciler because the build job already holds
+chosen over a scheduled reconciler because the build job hands over
 the freshly published digest; a cron job would have to re-discover it by
-polling the registry. The step is best-effort (`continue-on-error: true`)
-— a dispatch hiccup never fails the base-image build. It needs a
-cross-repo-capable token: `GITHUB_TOKEN` cannot trigger another
-workflow, so the step reuses `secrets.AUTO_PATCH_TOKEN` (the same
-credential the auto-patch post-merge dispatch uses).
+polling the registry. The job is best-effort (`continue-on-error: true`)
+— a dispatch hiccup never fails the base-image build. `GITHUB_TOKEN`
+is enough: `workflow_dispatch` is one of the two kinds of event it may
+start a workflow with (the other is `repository_dispatch`). Only this job
+has the `actions: write` that takes, not the build.
 
 **Ordering.** Dispatch fires only on a publish (`steps.gate.outputs.publish == 'true'`),
 i.e. after the image is pushed and signed; PR builds never push a digest
