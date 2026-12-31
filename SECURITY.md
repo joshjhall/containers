@@ -151,8 +151,10 @@ consumers can audit and verify what they're pulling:
 
 - ✅ **Cosign keyless signatures** on all images (Fulcio + Rekor)
 - ✅ **SLSA v0.2 provenance** attested to each image
-- ✅ **CycloneDX SBOMs** attested to each image **and** attached as
-  downloadable release assets (`sbom-<variant>.json`)
+- ✅ **CycloneDX SBOMs** attached as downloadable release assets
+  (`sbom-<variant>.json`). A copy that lists the packages and holds the asset's
+  SHA-256 is attested to each image, unless `image-digests.txt` marks it
+  "provenance only"
 - ✅ **Image digests** published alongside (`image-digests.txt`)
 
 See [docs/security/image-signing.md](docs/security/image-signing.md) for

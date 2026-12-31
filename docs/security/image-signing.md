@@ -11,8 +11,9 @@ Every tagged release (`v*`) triggers the following pipeline:
 1. **Build** — Multi-variant container images are built and pushed to GHCR
 1. **Sign** — Each image is signed with Cosign (keyless OIDC via Fulcio)
 1. **Attest provenance** — SLSA v0.2 provenance is generated and attached
-1. **Attest SBOM** — CycloneDX SBOM (Syft) is attested to the image and
-   attached as a downloadable release asset (`sbom-<variant>.json`)
+1. **Attest SBOM** — A CycloneDX SBOM (Syft) is attached as a downloadable
+   release asset (`sbom-<variant>.json`), and a smaller copy is attested to the
+   image. See [What the attested SBOM holds](#what-the-attested-sbom-holds)
 1. **Record** — All signatures and attestations are recorded in the Rekor
    transparency log
 1. **Verify** — Each image is verified by tag with
@@ -74,15 +75,15 @@ build attestation. `image-digests.txt` lists the index digest, the same one
 | Index digest from `image-digests.txt`             | Yes       | Yes                 |
 | Digest of the amd64 image inside the index        | Yes       | No                  |
 
-**Some images have no SBOM attestation**, whichever reference you use, because
-their SBOM is too large for Rekor. In recent releases that is `polyglot`;
-`image-digests.txt` marks them "provenance only". The default run of
+**Some images have no SBOM attestation**, whichever reference you use. Up to
+v4.24.2 that is `polyglot`, whose SBOM was too large for Rekor;
+`image-digests.txt` marks such images "provenance only". The default run of
 `verify-image-signature.sh` fails for these, so ask for the other two checks, and
 get the SBOM from the release asset `sbom-<variant>.json`:
 
 ```bash
 ./bin/verify-image-signature.sh --signature-only --provenance-only \
-  ghcr.io/OWNER/REPO:v1.0.0-polyglot
+  ghcr.io/OWNER/REPO:v4.24.2-polyglot
 ```
 
 **Releases up to v4.24.1** signed and attested only the amd64 image, so
@@ -136,8 +137,8 @@ SBOMs are produced and published in three ways:
    publishes it two ways:
    - Attached as a **release asset** (`sbom-<variant>.json`) for direct
      download
-   - Attested against the image digest via Cosign and recorded in Rekor
-     (best-effort — see note in the troubleshooting section)
+   - As a smaller copy, attested against the image digest via Cosign and
+     recorded in Rekor (best-effort — see note in the troubleshooting section)
 1. **Security-scan SBOM** (Trivy) — The security-scan job produces
    CycloneDX SBOMs during vulnerability scanning. These are uploaded as
    90-day GitHub Actions workflow artifacts, used for CI observability,
@@ -166,6 +167,33 @@ cosign verify-attestation \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
   --type=cyclonedx \
   ghcr.io/OWNER/REPO:v1.0.0-minimal
+```
+
+### What the attested SBOM holds
+
+The attested SBOM is a copy of the release asset without the entries for single
+files (path and hashes). It lists every package. Rekor's public instance rejects
+requests over 24 MiB, and `polyglot`'s full SBOM exceeds that.
+`bin/attestable-sbom.sh` makes the copy, and its header explains the limit.
+
+The copy also holds the SHA-256 of the full SBOM, so you can verify the file you
+downloaded. In releases up to v4.24.2 it doesn't: there, the attested SBOM is the
+full one.
+
+```bash
+gh release download v1.0.0 --pattern 'sbom-polyglot.json'
+
+# The attested hash. If the release was signed twice, there is one per run.
+cosign verify-attestation \
+  --certificate-identity-regexp='^https://github.com/OWNER/REPO/' \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  --type=cyclonedx \
+  ghcr.io/OWNER/REPO:v1.0.0-polyglot |
+  jq -r '.payload | @base64d | fromjson | .predicate.metadata.properties[]
+    | select(.name == "containers:full-sbom:sha256") | .value'
+
+# Must match the output of
+sha256sum sbom-polyglot.json
 ```
 
 ### Generating SBOMs locally
@@ -233,11 +261,11 @@ For trusted registry enforcement, see
 - Attestations are added during the release job. Verify the release workflow
   completed without errors in GitHub Actions.
 - Use `cosign tree <image>` to inspect what's attached to an image.
-- **SBOM attestation is best-effort.** Very large images (e.g., `polyglot`)
-  produce SBOMs that may exceed the Rekor transparency log entry size limit. In
-  this case, the image will still have a valid signature and SLSA provenance attestation, but
-  the SBOM attestation will be missing. The SBOM itself is still uploaded as a
-  release artifact.
+- **SBOM attestation is best-effort.** If the upload fails, or the SBOM is over
+  Rekor's 24 MiB limit even without its file entries, the release goes on
+  without it. The image still has a valid signature and SLSA provenance
+  attestation, and the SBOM is still a release asset. Up to v4.24.2, `polyglot`
+  was always over the limit.
 
 ### Rekor transparency log lookup
 

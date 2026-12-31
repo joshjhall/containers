@@ -39,7 +39,7 @@ _setup() {
     WORK="$TEST_TEMP_DIR/work"
     command rm -rf "$WORK"
     command mkdir -p "$WORK/stubs" "$WORK/bin" "$WORK/signed"
-    command cp "$PROJECT_ROOT/bin/verify-image-signature.sh" "$WORK/bin/"
+    command cp "$PROJECT_ROOT/bin/verify-image-signature.sh" "$PROJECT_ROOT/bin/attestable-sbom.sh" "$WORK/bin/"
     _step sign-images digests >"$WORK/sign.sh"
     _step release notes >"$WORK/notes.sh"
 
@@ -67,7 +67,7 @@ while [ $# -gt 1 ]; do
         --recursive) recursive=true ;;
         --certificate-identity-regexp=*) identity="${1#*=}" ;;
         --certificate-oidc-issuer=*) issuer="${1#*=}" ;;
-        --predicate) [ -s "$2" ] || exit 9; shift ;;
+        --predicate) [ -s "$2" ] || exit 9; predicate="$2"; shift ;;
         --yes) ;;
         *) exit 9 ;;
     esac
@@ -80,7 +80,7 @@ esac
 case "$cmd" in
     sign | attest)
         [ "$type" != "${FAKE_ATTEST_FAIL:-}" ] || exit 1
-        : >"$WORK/signed/$digest.$type"
+        /usr/bin/cat ${predicate:+"$predicate"} </dev/null >"$WORK/signed/$digest.$type"
         [ "$recursive" = false ] || : >"$WORK/signed/${digest/index/amd64}.$type"
         ;;
     verify | verify-attestation)
@@ -97,7 +97,10 @@ STUB
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$WORK/syft-calls"
 for a in "$@"; do
-    case "$a" in cyclonedx-json=*) echo '{}' >"${a#*=}" ;; esac
+    case "$a" in cyclonedx-json=*)
+        printf '{"components":[{"type":"library","name":"lib"},{"type":"file","name":"/f"}],"pad":"%s"}\n' \
+            "$(/usr/bin/head -c "${FAKE_SBOM_PAD:-0}" /dev/zero | /usr/bin/tr '\0' a)" >"${a#*=}" ;;
+    esac
 done
 STUB
     # The step waits minutes between retries.
@@ -192,10 +195,46 @@ test_missing_sbom_attestation_is_tolerated() {
     assert_equals 8 "$(/usr/bin/grep -cE '^verify' "$WORK/calls")" "signature and provenance are still verified"
 }
 
+# Rekor rejects polyglot's full SBOM, so a smaller copy is attested (#2113).
+test_attested_sbom_vouches_for_the_asset() {
+    require_yq || return 0
+    local variant attested
+    _setup
+    _run sign.sh
+    assert_equals 0 "$RC" "the step succeeds ($OUT)"
+    for variant in $VARIANTS; do
+        attested="$WORK/signed/sha256:index-$variant.cyclonedx"
+        assert_equals lib "$(command jq -r '[.components[].name] | join(" ")' "$attested")" \
+            "$variant: the attested SBOM lists the packages, not the files"
+        assert_equals "lib /f" "$(command jq -r '[.components[].name] | join(" ")' "$WORK/sbom-$variant.json")" \
+            "$variant: the release asset is complete"
+        assert_equals "$(/usr/bin/sha256sum "$WORK/sbom-$variant.json" | /usr/bin/cut -d' ' -f1)" \
+            "$(command jq -r '.metadata.properties[] | select(.name == "containers:full-sbom:sha256").value' "$attested")" \
+            "$variant: the attested SBOM holds the asset's SHA-256"
+    done
+    # The release publishes sbom-*.json, and the copies aren't assets.
+    assert_equals 4 "$(cd "$WORK" && /usr/bin/find . -maxdepth 1 -name 'sbom-*.json' | /usr/bin/wc -l)" \
+        "only the full SBOMs match the asset pattern"
+}
+
+test_too_large_sbom_is_not_retried() {
+    require_yq || return 0
+    _setup
+    _run sign.sh FAKE_SBOM_PAD=18500000
+    assert_equals 0 "$RC" "an SBOM too large for Rekor doesn't stop the release"
+    assert_equals 0 "$(/usr/bin/grep -c -- '--type cyclonedx' "$WORK/calls")" "it isn't uploaded"
+    assert_not_contains "$OUT" "Waiting" "nor retried"
+    assert_contains "$OUT" "24 MiB request limit" "the log has the real cause"
+    assert_equals 4 "$(/usr/bin/grep -c 'provenance only' "$WORK/image-digests.txt")" "it is recorded for each image"
+    assert_equals 8 "$(/usr/bin/grep -cE '^verify' "$WORK/calls")" "signature and provenance are still verified"
+}
+
 run_test test_every_variant_verifies_by_tag "Every variant verifies by tag"
 run_test test_release_notes_command_works "The command in the release notes works"
 run_test test_failures_stop_the_release "Failures stop the release"
 run_test test_other_signers_are_rejected "Signatures from other repos are rejected"
 run_test test_missing_sbom_attestation_is_tolerated "A missing SBOM attestation is tolerated"
+run_test test_attested_sbom_vouches_for_the_asset "The attested SBOM vouches for the release asset"
+run_test test_too_large_sbom_is_not_retried "An SBOM too large for Rekor is not retried"
 
 generate_report
