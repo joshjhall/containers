@@ -210,7 +210,9 @@ fi
 if ! $NO_VALIDATE; then
     command -v just >/dev/null 2>&1 ||
         die "just(1) is required for schema validation; pass --no-validate to skip (testing only)"
-    CONTAINERS_DB="$DB_PATH" just --justfile "$PROJECT_ROOT/justfile" db-validate >&2
+    # It runs npx ajv and builds the db's Rust validator: neither gets the write
+    # token. Not a boundary (a child can read its parent's environment in /proc).
+    env -u GH_TOKEN -u GITHUB_TOKEN CONTAINERS_DB="$DB_PATH" just --justfile "$PROJECT_ROOT/justfile" db-validate >&2
 fi
 
 # --- One branch, one commit -------------------------------------------------

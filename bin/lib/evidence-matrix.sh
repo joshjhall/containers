@@ -393,12 +393,12 @@ evidence_pr_skip() {
 # `gh pr list --json number,headRefName,isCrossRepository,author,createdAt` on
 # stdin and prints the numbers of the open ingest PRs whose rows count as
 # evidence, one per line. Only same-repo evidence/batch/* branches authored by
-# owner (default joshjhall, the CONTAINERS_DB_PAT identity ingest pushes as):
+# owner (default app/josh-j-hall-ci, how gh names the CI App ingest pushes as):
 # a branch name alone can come from any fork. A PR older than max_age_hours
 # (default 24) is skipped with a warning; an ingest PR that has not merged by
 # then is stuck, and must not hide its cells indefinitely.
 evidence_open_prs() {
-    local now="$1" owner="${2:-joshjhall}" max_age="${3:-24}" rows
+    local now="$1" owner="${2:-app/josh-j-hall-ci}" max_age="${3:-24}" rows
     # Captured, not piped into the loop: a pipeline's status is its last
     # command's, so a jq failure would read as "no open PRs" without pipefail.
     rows="$(command jq -r --argjson now "$now" --arg owner "$owner" --argjson max "$max_age" '

@@ -462,19 +462,15 @@ exercise.
 ## Auth model
 
 The transport requires write access to `joshjhall/containers-db`. The
-GitHub-issued `GITHUB_TOKEN` does not span repositories, so a
-caller-supplied credential is needed.
+GitHub-issued `GITHUB_TOKEN` does not span repositories, so the `collect` job
+mints a token from the GitHub App "Josh J. Hall - CI" right before it ingests
+(`actions/create-github-app-token`, key in `secrets.CI_APP_PRIVATE_KEY`). The
+token reaches only containers-db, can write only contents and pull requests, and
+is revoked when the job ends. A dry run mints none.
 
-**Today: fine-grained Personal Access Token in
-`secrets.CONTAINERS_DB_PAT`.** Required scopes:
-
-- Repository access: only `joshjhall/containers-db`.
-- Permissions: `Contents: Read and write`,
-  `Pull requests: Read and write`, `Metadata: Read-only` (the latter
-  is implicit but listed for completeness).
-
-The workflow reads this secret only in the non-dry-run path; a
-missing secret fails the run with a banner pointing at this doc.
+The PRs are authored by `app/josh-j-hall-ci`. `evidence_open_prs`
+(`bin/lib/evidence-matrix.sh`) counts only that author's open PRs as pending
+evidence: change both together.
 
 **Commits are made through the GitHub API, not `git push`.**
 containers-db `main` requires signed commits, and a bot's local
@@ -486,27 +482,14 @@ API and the GraphQL `createCommitOnBranch` mutation
 no push credential is configured. `--dry-run` still commits locally and
 never calls the API (#1573).
 
-**Future: GitHub App.** Recommended once any of (rotation pain,
-auditability needs, multiple producers) is hit. Use
-[`actions/create-github-app-token`](https://github.com/actions/create-github-app-token)
-to mint a short-lived token from a stored app credential. The
-contract shape is unchanged — the script reads `GH_TOKEN` either way.
+### Rotation
 
-### Rotation procedure
+The key is written from 1Password and replaced every 90 days; nobody sets it
+here. `ci-app-proof.yml` proves a new one, for this repository only.
 
-1. Generate a new fine-grained PAT in the producing user's settings
-   with the scopes above and an expiration ≤90 days.
-2. Update the `CONTAINERS_DB_PAT` repo secret on
-   `joshjhall/containers` (Settings → Secrets and variables →
-   Actions).
-3. Re-run `evidence-run.yml` once with `dry_run=true` to verify the
-   non-PAT path still works, then once with `dry_run=false` to verify
-   the new credential.
-4. Revoke the previous PAT.
-
-If `gh` reports HTTP 401 in a workflow run, the PAT is the most
-likely cause — start with rotation. The script does not retry past
-the second 401 (the auth header doesn't change between retries).
+If the "Mint a token for containers-db" step fails, run `ci-app-proof.yml`. If
+that fails too, the key is bad. If it passes, the App's installation doesn't
+include containers-db, or hasn't accepted a permission.
 
 ## Merge policy
 
@@ -634,11 +617,8 @@ is not stable across multiple producers anyway.
    producer's next run will pick up the new schema via the fresh clone.
 
 1. **Auth / credential rotation.**
-   PAT expiry surfaces as a `gh` HTTP 401 during push or PR open. The
-   workflow fails loudly with a pointer to the
-   [Rotation procedure](#rotation-procedure) above. Belt-and-suspenders:
-   set the PAT's expiration ≤90 days and audit `Settings → Secrets`
-   monthly.
+   A bad App key fails the token step before anything is written. Run
+   `ci-app-proof.yml`, and see [Rotation](#rotation) above.
 
 1. **Duplicate / re-run row.**
    Handled by the dedup key in [Merge policy](#merge-policy). Re-running
@@ -751,7 +731,8 @@ opened against containers-db, merged, and visible as a single row in
 `tools/rust/versions/1.95.0.json`'s `tested[]`. To execute (maintainer
 action):
 
-1. Configure `CONTAINERS_DB_PAT` per [Auth model](#auth-model).
+1. Check that the App's installation includes containers-db, and that
+   `ci-app-proof.yml` passes ([Auth model](#auth-model)).
 2. Trigger `evidence-run.yml` once via the Actions UI with
    `dry_run=false` (keep the other defaults).
 3. Verify a PR appears at

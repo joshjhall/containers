@@ -113,7 +113,7 @@ _listing() {
     for n in "$@"; do
         command jq -cn --argjson n "$n" --arg c "$_CREATED" \
             '{number: $n, headRefName: "evidence/batch/\($n)", isCrossRepository: false,
-              author: {login: "joshjhall"}, createdAt: $c}'
+              author: {login: "app/josh-j-hall-ci"}, createdAt: $c}'
     done | command jq -cs . >"$GH_STUB_DIR/list.json"
 }
 

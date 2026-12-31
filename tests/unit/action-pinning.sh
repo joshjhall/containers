@@ -5,7 +5,7 @@
 # `@stable`) can be silently re-pointed by a force-pushed tag — accidentally,
 # or via an upstream account/repo compromise — so a workflow starts running
 # different code with NO diff in this repository. `evidence-run.yml` is the
-# sharpest case because its runs carry `secrets.CONTAINERS_DB_PAT`.
+# sharpest case because its runs carry the CI App's key.
 #
 # Policy (see docs/security/action-pinning.md): every `uses:` in
 # .github/workflows/ and .github/actions/ names a full 40-hex commit SHA with a
