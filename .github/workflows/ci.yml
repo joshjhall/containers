@@ -1544,14 +1544,17 @@ jobs:
 
             echo "Attesting SBOM for ${variant}..."
             checks=(--signature-only --provenance-only)
-            if retry cosign attest --yes \
-              --predicate "sbom-${variant}.json" \
+            # A smaller copy, because Rekor limits the size. One that is still
+            # too large isn't uploaded: retrying can't help.
+            if ./bin/attestable-sbom.sh "sbom-${variant}.json" "attested-${variant}.json" &&
+              retry cosign attest --yes \
+              --predicate "attested-${variant}.json" \
               --type cyclonedx \
               "${IMAGE_WITH_DIGEST}"; then
               echo "Attestation: provenance + SBOM" >> image-digests.txt
               checks+=(--sbom-only)
             else
-              echo "⚠️ SBOM attestation failed for ${variant} (likely payload too large for rekor)" >&2
+              echo "::warning::SBOM attestation failed for ${variant}; the log above has the reason"
               echo "Attestation: provenance only (SBOM attestation failed)" >> image-digests.txt
               echo "Verify with: --signature-only --provenance-only (SBOM: see sbom-${variant}.json)" >> image-digests.txt
             fi
@@ -1641,7 +1644,7 @@ jobs:
             \`\`\`bash
             gh release download ${VERSION} --pattern 'sbom-*.json'
             \`\`\`
-          - **Cosign attestation** — SBOMs are also attested against the image digest in the Rekor transparency log. See [\`docs/security/image-signing.md\`](https://github.com/${{ github.repository }}/blob/${VERSION}/docs/security/image-signing.md) for verification steps.
+          - **Cosign attestation** — each image has an attested copy of its SBOM without the entries for single files. It holds the SHA-256 of the release asset, so both can be verified. See [\`docs/security/image-signing.md\`](https://github.com/${{ github.repository }}/blob/${VERSION}/docs/security/image-signing.md) for verification steps.
 
           SLSA provenance attestations are attached as \`provenance-<variant>.json\`.
 

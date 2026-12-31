@@ -629,6 +629,39 @@ MUTANTS
     assert_equals "0" "$failures" "waiver exp: check accepts valid lines and rejects each mutation"
 }
 
+# #2113: Rekor limits the size, so a copy without file entries is attested.
+test_base_image_attests_the_small_sbom() {
+    local work="$TEST_TEMP_DIR/sign" rc=0 out
+    command mkdir -p "$work/stubs" "$work/bin"
+    command cp "$PROJECT_ROOT/bin/attestable-sbom.sh" "$work/bin/"
+    # The step's `run: |` block: what follows it, up to the next step.
+    /usr/bin/awk '
+        /^      - name: / { on = ($0 ~ /Sign image and attest SBOM$/); body = 0; next }
+        on && /^        run: \|$/ { body = 1; next }
+        on && body { sub(/^          /, ""); print }
+    ' "$WORKFLOW_FILE" >"$work/step.sh"
+    command cat >"$work/stubs/syft" <<'STUB'
+#!/usr/bin/env bash
+echo '{"components":[{"type":"library","name":"lib"},{"type":"file","name":"/f"}]}' >"${!##*=}"
+STUB
+    command cat >"$work/stubs/cosign" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = attest ] || exit 0
+while [ "$1" != --predicate ]; do shift; done
+/usr/bin/cat "$2" >attested
+STUB
+    command chmod +x "$work"/stubs/*
+    # BASH_ENV is cleared because /etc/bash_env would drop the stubs from PATH.
+    out="$(cd "$work" && /usr/bin/env BASH_ENV='' PATH="$work/stubs:$PATH" PLATFORM=linux/arm64 \
+        IMAGE_NAME=base IMAGE_WITH_DIGEST=r/base@sha256:1 /bin/bash -e step.sh 2>&1)" || rc=$?
+    assert_equals 0 "$rc" "the signing step succeeds ($out)"
+    assert_contains "$out" "SBOM attested" "and attests the SBOM"
+    assert_equals lib "$(command jq -r '[.components[].name] | join(" ")' "$work/attested")" \
+        "the attested SBOM has no file entries"
+    assert_equals "lib /f" "$(command jq -r '[.components[].name] | join(" ")' "$work/sbom-base.json")" \
+        "the uploaded SBOM is complete"
+}
+
 run_test test_base_images_dir_exists "base-images directory exists"
 run_test test_readme_exists "base-images/README.md spec exists"
 run_test test_version_file_is_semver "base-images/VERSION is clean semver"
@@ -646,6 +679,7 @@ run_test test_publish_gates_floating_tags_behind_trivy "floating tags promoted o
 run_test test_floating_tag_gate_rejects_mutations "floating-tag gate check rejects each mutation"
 run_test test_trivy_ignore_selection_both_branches "Trivy ignore step covers no-tuple and tuple branches"
 run_test test_trivy_ignore_selection_rejects_mutations "Trivy ignore selection check rejects each mutation"
+run_test test_base_image_attests_the_small_sbom "base images attest the SBOM without file entries"
 run_test test_per_distro_waivers_have_exp "per-distro Trivy waivers all carry exp:"
 run_test test_waiver_exp_check_rejects_mutations "waiver exp: check rejects each malformed line"
 

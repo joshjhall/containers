@@ -342,13 +342,16 @@ jobs:
           syft --platform "${PLATFORM}" "${IMAGE_WITH_DIGEST}" -o "cyclonedx-json=sbom-${IMAGE_NAME}.json"
 
           echo "Attesting SBOM for ${IMAGE_WITH_DIGEST}"
-          if retry cosign attest --yes \
-              --predicate "sbom-${IMAGE_NAME}.json" \
+          # A smaller copy, because Rekor limits the size. One that is still too
+          # large isn't uploaded: retrying can't help.
+          if ./bin/attestable-sbom.sh "sbom-${IMAGE_NAME}.json" "attested-${IMAGE_NAME}.json" &&
+            retry cosign attest --yes \
+              --predicate "attested-${IMAGE_NAME}.json" \
               --type cyclonedx \
               "${IMAGE_WITH_DIGEST}"; then
             echo "SBOM attested"
           else
-            echo "::warning::SBOM attestation failed for ${IMAGE_NAME} (likely rekor payload size); image is signed but SBOM is not attested"
+            echo "::warning::SBOM attestation failed for ${IMAGE_NAME}; the log above has the reason. The image is signed"
           fi
 
       - name: Upload SBOM artifact
