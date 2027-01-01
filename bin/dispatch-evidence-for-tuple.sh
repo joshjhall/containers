@@ -1,32 +1,40 @@
 #!/usr/bin/env bash
-# Dispatch luggage evidence-run.yml for a base-image tuple that was just rebuilt
-# to a new digest (#640).
+# Start one luggage evidence run (evidence-run.yml) for the base-image tuples
+# that were just rebuilt to a new digest (#640).
 #
-# Invoked by build-base-images.yml after a tuple's image is published + signed.
+# Invoked by build-base-images.yml after the images are published + signed.
 # Evidence freshness rides on `image_digest`: a rebuilt base image is
 # content-addressed to a new digest and should yield a new `tested[]` row. But
 # evidence-run.yml's triggers are path-scoped to source dirs, so a CVE-patch
 # rebuild (new digest, identical Dockerfile) fires nothing on its own. This
-# script closes that loop: for each luggage-managed tool that claims the rebuilt
-# tuple `supported`, it dispatches an evidence run — unless the newest passing
-# evidence already records this exact digest.
+# script closes that loop: it collects a cell for each luggage-managed tool that
+# claims a rebuilt tuple `supported`, unless the newest passing evidence already
+# records that exact digest, and dispatches ONE run for all of them. One run per
+# cell cancelled each other in evidence-run.yml's queue (#2110).
 #
 # Two-layer idempotency:
 #   - Dispatch layer (here): skip when the new digest already equals the newest
 #     passing `tested[]` digest for the cell, so an identical rebuild fires no
 #     workflow at all.
-#   - Ingest layer (bin/ingest-evidence.sh): even a redundant dispatch no-ops on
-#     the (os, os_version, arch, image_digest) dedup key.
+#   - Ingest layer (bin/ingest-evidence-batch.sh): even a redundant dispatch
+#     no-ops on the (os, os_version, arch, image_digest) dedup key.
 #
-# Cross-repo ordering: evidence-run.yml clones the sibling containers-db and
-# hard-fails if `tools/<slug>/versions/<version>.json` is missing there. So this
+# Cross-repo ordering: ingest drops a row whose
+# `tools/<slug>/versions/<version>.json` is missing in containers-db. So this
 # script first checks the sibling catalog; if the version isn't published yet it
 # logs a clean deferral (the sibling scanner adds it independently) and moves on.
-# Best-effort by design — never blocks the base-image build.
 #
 # Usage:
+#   bin/dispatch-evidence-for-tuple.sh --digests-dir <dir> \
+#       [--image-tag <tag>] [--dry-run]
 #   bin/dispatch-evidence-for-tuple.sh --tuple <os>-<os_version>-<arch> \
 #       --digest <sha256:...> [--image-tag <tag>] [--dry-run]
+#
+#   --digests-dir  one file per rebuilt tuple: named after it, holding its digest
+#
+# Exit: 0 ok (incl. nothing to dispatch), 2 usage error, 1 when the dispatch was
+# refused, containers-db could not be read, or a file in --digests-dir is
+# malformed. The other tuples are still dispatched in that last case.
 #
 # Env overrides:
 #   EVIDENCE_IMAGE_TAG   base-image tag          (default: latest)
@@ -47,18 +55,21 @@ LUGGAGE_TOOLS=(
 EVIDENCE_REPO="${EVIDENCE_REPO:-joshjhall/containers}"
 CONTAINERS_DB_REPO="${CONTAINERS_DB_REPO:-joshjhall/containers-db}"
 EVIDENCE_IMAGE_TAG="${EVIDENCE_IMAGE_TAG:-latest}"
-WORKFLOW="evidence-run.yml"
 # GitHub CLI, overridable for tests (a fake `gh` injected by absolute path).
 GH="${GH:-gh}"
 
 PROJECT_ROOT="${DISPATCH_PROJECT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
+# shellcheck source=bin/lib/dispatch-evidence.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/dispatch-evidence.sh"
+
 TUPLE=""
 DIGEST=""
+DIGESTS_DIR=""
 DRY_RUN=false
 
 usage() {
-    command sed -n '2,33p' "${BASH_SOURCE[0]}"
+    command sed -n '2,43p' "${BASH_SOURCE[0]}"
 }
 
 while [ $# -gt 0 ]; do
@@ -69,6 +80,10 @@ while [ $# -gt 0 ]; do
             ;;
         --digest)
             DIGEST="$2"
+            shift 2
+            ;;
+        --digests-dir)
+            DIGESTS_DIR="$2"
             shift 2
             ;;
         --image-tag)
@@ -91,44 +106,56 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -z "$TUPLE" ] || [ -z "$DIGEST" ]; then
-    echo "error: --tuple and --digest are required" >&2
-    exit 2
-fi
+# Rebuilt tuples and their digests, index for index.
+TUPLES=()
+DIGESTS=()
 
-# Validate the digest shape up front — the same guard evidence-run.yml applies
-# before recording a row. A malformed digest means the build emitted something
-# unexpected; fail loudly rather than dispatch against garbage.
-if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "error: --digest is not a sha256:<64 hex>: $DIGEST" >&2
-    exit 2
-fi
+# Queue one rebuilt tuple; 1 if it is malformed. Validate up front, with the same
+# guards evidence-run.yml applies before recording a row (a sha256 digest, exactly
+# three dash-separated parts): the build emitted something unexpected. Quote what
+# it was: a raw newline would let the rest be read as a workflow command.
+add_tuple() {
+    local tuple="$1" digest="$2"
+    if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        printf '::error::digest of %q is not a sha256:<64 hex>: %q\n' "$tuple" "$digest" >&2
+        return 1
+    fi
+    if [[ ! "$tuple" =~ ^[A-Za-z0-9._]+-[A-Za-z0-9._]+-[A-Za-z0-9._]+$ ]]; then
+        printf '::error::tuple has unexpected shape: %q (want <os>-<os_version>-<arch>)\n' "$tuple" >&2
+        return 1
+    fi
+    TUPLES+=("$tuple")
+    DIGESTS+=("$digest")
+}
 
-# Split debian-12-amd64 -> OS=debian OSV=12 ARCH=amd64. Mirror evidence-run.yml's
-# "Derive tuple coordinates" guard: exactly three dash-separated parts.
-IFS='-' read -ra _tuple_parts <<<"$TUPLE"
-if [ "${#_tuple_parts[@]}" -ne 3 ]; then
-    echo "error: --tuple has unexpected shape: $TUPLE (want <os>-<os_version>-<arch>)" >&2
-    exit 2
+failed=0
+if [ -n "$DIGESTS_DIR" ]; then
+    if [ -n "$TUPLE$DIGEST" ]; then
+        echo "error: --digests-dir replaces --tuple and --digest" >&2
+        exit 2
+    fi
+    for file in "$DIGESTS_DIR"/*; do
+        [ -f "$file" ] || continue
+        # One bad file must not hold back the other tuples.
+        add_tuple "$(basename "$file")" "$(<"$file")" || failed=1
+    done
+    if [ "${#TUPLES[@]}" -eq 0 ] && [ "$failed" -eq 0 ]; then
+        echo "::warning::no published digests in ${DIGESTS_DIR}; no evidence run started"
+        exit 0
+    fi
+else
+    if [ -z "$TUPLE" ] || [ -z "$DIGEST" ]; then
+        echo "error: --digests-dir, or --tuple and --digest are required" >&2
+        exit 2
+    fi
+    add_tuple "$TUPLE" "$DIGEST" || exit 2
 fi
-OS="${_tuple_parts[0]}"
-OSV="${_tuple_parts[1]}"
-ARCH="${_tuple_parts[2]}"
 
 # Current value of a Dockerfile ARG on the checked-out tree.
 arg_value() {
     local arg="$1"
     command grep -E "^ARG ${arg}=" "$PROJECT_ROOT/Dockerfile" |
         command head -1 | command cut -d= -f2 | command tr -d '"'
-}
-
-# Fetch tools/<slug>/versions/<version>.json from the sibling catalog and decode
-# it to raw JSON on stdout. `gh api .../contents/...` returns the file base64 in
-# `.content`; decode so jq sees real JSON. Non-zero (empty stdout) on 404.
-fetch_version_json() {
-    local slug="$1" version="$2"
-    "$GH" api "repos/${CONTAINERS_DB_REPO}/contents/tools/${slug}/versions/${version}.json" \
-        --jq '.content' 2>/dev/null | command base64 -d 2>/dev/null
 }
 
 # Does the tool's support_matrix claim this tuple `supported`? Apply the
@@ -156,17 +183,7 @@ newest_tested_digest() {
     '
 }
 
-dispatch_evidence() {
-    local slug="$1" version="$2"
-    "$GH" workflow run "$WORKFLOW" --repo "$EVIDENCE_REPO" \
-        -f tool="$slug" \
-        -f tool_version="$version" \
-        -f tuple="$TUPLE" \
-        -f image_tag="$EVIDENCE_IMAGE_TAG" \
-        -f dry_run=false
-}
-
-dispatched=0
+cells=()
 for entry in "${LUGGAGE_TOOLS[@]}"; do
     slug="${entry%%:*}"
     arg="${entry##*:}"
@@ -179,31 +196,43 @@ for entry in "${LUGGAGE_TOOLS[@]}"; do
         continue
     fi
 
-    version_json="$(fetch_version_json "$slug" "$version" || true)"
-    if [ -z "$version_json" ]; then
+    rc=0
+    version_json="$(fetch_version_json "$slug" "$version")" || rc=$?
+    if [ "$rc" -eq 3 ]; then
         echo "PLAN defer ${slug} ${version}"
         echo "evidence deferred: containers-db lacks ${slug}@${version} (sibling scanner will add it)"
         continue
-    fi
-
-    if ! printf '%s' "$version_json" | tuple_is_supported; then
-        echo "skip: ${slug}@${version} does not claim ${TUPLE} supported"
+    elif [ "$rc" -ne 0 ]; then
+        failed=1
         continue
     fi
 
-    newest="$(printf '%s' "$version_json" | newest_tested_digest)"
-    if [ "$newest" = "$DIGEST" ]; then
-        echo "no-op: ${slug}@${version} newest tested digest already == ${DIGEST}"
-        continue
-    fi
+    for i in "${!TUPLES[@]}"; do
+        tuple="${TUPLES[$i]}"
+        digest="${DIGESTS[$i]}"
+        IFS='-' read -r OS OSV ARCH <<<"$tuple"
 
-    if [ "$DRY_RUN" = true ]; then
-        echo "PLAN dispatch ${slug} ${version} (tuple=${TUPLE} digest=${DIGEST})"
-    else
-        echo "dispatching evidence run for ${slug}@${version} on ${TUPLE}"
-        dispatch_evidence "$slug" "$version"
-    fi
-    dispatched=$((dispatched + 1))
+        if ! tuple_is_supported <<<"$version_json"; then
+            echo "skip: ${slug}@${version} does not claim ${tuple} supported"
+            continue
+        fi
+        if [ "$(newest_tested_digest <<<"$version_json")" = "$digest" ]; then
+            echo "no-op: ${slug}@${version} on ${tuple}: newest tested digest already == ${digest}"
+            continue
+        fi
+
+        if [ "$DRY_RUN" = true ]; then
+            echo "PLAN dispatch ${slug} ${version} (tuple=${tuple} digest=${digest})"
+        else
+            echo "dispatching evidence for ${slug}@${version} on ${tuple}"
+        fi
+        cells+=("$(evidence_cell "$slug" "$version" "$tuple")")
+    done
 done
 
-echo "evidence dispatch complete (${dispatched} dispatched)"
+if [ "${#cells[@]}" -gt 0 ] && [ "$DRY_RUN" = false ]; then
+    printf '%s\n' "${cells[@]}" | dispatch_cells || exit 1
+fi
+
+echo "evidence dispatch complete (${#cells[@]} cell(s) in one run)"
+exit "$failed"

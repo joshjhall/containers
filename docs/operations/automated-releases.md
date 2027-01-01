@@ -77,8 +77,8 @@ keep that catalog in step with version bumps:
   so the new version is resolvable in the same commit. Without this the image
   build fails with `no version of <tool> matches spec <version>`.
 - **Evidence dispatch (post-merge):** after the patch merges, the post-merge job
-  runs `bin/dispatch-evidence.sh`, which triggers the `evidence-run.yml` workflow
-  for each bumped luggage tool's new version.
+  runs `bin/dispatch-evidence.sh`, which starts one `evidence-run.yml` run for the
+  bumped luggage tools' new versions ([evidence-dispatch.md](evidence-dispatch.md)).
 
 `evidence-run.yml` reads the **sibling `containers-db`** catalog and requires the
 version to be published there. If it isn't yet (the hourly containers-db scanner

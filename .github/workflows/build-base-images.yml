@@ -461,12 +461,13 @@ jobs:
 
   # Close the freshness loop (#640): a rebuild to a new digest must regenerate
   # evidence, but evidence-run.yml's triggers are path-scoped and a CVE-patch
-  # rebuild (new digest, identical Dockerfile) touches none of them. Dispatch
-  # evidence for the tools claiming each published tuple. Best-effort, like the
-  # auto-patch dispatch — never fail the workflow over it. The helper skips a
-  # digest that already matches the newest passing evidence, and evidence-run
-  # re-resolves the digest via `docker inspect`, so it always tests the
-  # published artifact.
+  # rebuild (new digest, identical Dockerfile) touches none of them. Start one
+  # evidence run for the tools claiming the published tuples: one run per tuple
+  # cancelled each other in evidence-run's queue (#2110). A refused dispatch
+  # fails this job, and so the run: the images are already published, and a
+  # green run hid it. The helper skips a digest that already matches the newest
+  # passing evidence, and evidence-run re-resolves the digest via `docker
+  # inspect`, so it always tests the published artifact.
   #
   # Its own job, so that nothing in the build (third-party actions, a pull
   # request's Dockerfile) holds a token that can start or cancel workflows.
@@ -481,7 +482,6 @@ jobs:
     needs: build
     # One tuple that failed must not hold back the ones that published.
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    continue-on-error: true
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -498,16 +498,8 @@ jobs:
           path: ${{ runner.temp }}/digests
           merge-multiple: true
 
-      - name: Dispatch evidence for each published tuple
+      - name: Start one evidence run for the published tuples
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIGESTS: ${{ runner.temp }}/digests
-        run: |
-          failed=0
-          for file in "$DIGESTS"/*; do
-            [ -f "$file" ] || continue # nothing was published
-            ./bin/dispatch-evidence-for-tuple.sh \
-              --tuple "$(basename "$file")" \
-              --digest "$(cat "$file")" || failed=1
-          done
-          exit "$failed"
+        run: ./bin/dispatch-evidence-for-tuple.sh --digests-dir "$DIGESTS"

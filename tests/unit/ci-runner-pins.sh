@@ -10,8 +10,8 @@
 #     `curl` was a bare `curl -fsSL` with no retry.
 #
 # These rows keep it that way:
-#   - no `*-latest` runner label (runs-on, matrix os, or the evidence-run
-#     arch_plumbing table that feeds runs-on);
+#   - no `*-latest` runner label (runs-on, matrix os, or the
+#     _em_arch_plumbing table that feeds evidence-run's runs-on);
 #   - both Linux release-binaries legs, and both evidence-run arch runners, on
 #     the same Ubuntu release;
 #   - every runner label actionlint can't vouch for is declared in
@@ -75,7 +75,7 @@ _runner_labels() {
 }
 
 # _arch_plumbing_runners <file> — the runner label (first word) of each
-# amd64/arm64 arm of an arch_plumbing table, as "<arch> <runner>".
+# amd64/arm64 arm of an _em_arch_plumbing table, as "<arch> <runner>".
 _arch_plumbing_runners() {
     command sed -nE 's/^[[:space:]]*(amd64|arm64)\) echo "([^ ]+) .*/\1 \2/p' "$1"
 }
@@ -116,16 +116,18 @@ test_no_latest_label_anywhere_in_workflows() {
 }
 
 test_evidence_arch_plumbing_pinned_and_matched() {
-    local src rows amd arm
-    for src in "$WORKFLOWS_DIR/evidence-run.yml" "$EVIDENCE_MATRIX_LIB"; do
-        rows=$(_arch_plumbing_runners "$src")
-        amd=$(/usr/bin/awk '$1 == "amd64" { print $2 }' <<<"$rows")
-        arm=$(/usr/bin/awk '$1 == "arm64" { print $2 }' <<<"$rows")
-        assert_matches "$amd" '^ubuntu-[0-9]+\.[0-9]+$' \
-            "${src##*/}: amd64 evidence runner is a pinned Ubuntu label (got '$amd')"
-        assert_equals "${amd}-arm" "$arm" \
-            "${src##*/}: arm64 evidence runner is the same Ubuntu release as amd64"
-    done
+    local src="$EVIDENCE_MATRIX_LIB" rows amd arm
+    rows=$(_arch_plumbing_runners "$src")
+    amd=$(/usr/bin/awk '$1 == "amd64" { print $2 }' <<<"$rows")
+    arm=$(/usr/bin/awk '$1 == "arm64" { print $2 }' <<<"$rows")
+    assert_matches "$amd" '^ubuntu-[0-9]+\.[0-9]+$' \
+        "${src##*/}: amd64 evidence runner is a pinned Ubuntu label (got '$amd')"
+    assert_equals "${amd}-arm" "$arm" \
+        "${src##*/}: arm64 evidence runner is the same Ubuntu release as amd64"
+    # Dispatched and pushed legs share that table (#2110); a second one in the
+    # workflow could drift from it unchecked.
+    assert_empty "$(_arch_plumbing_runners "$WORKFLOWS_DIR/evidence-run.yml")" \
+        "evidence-run.yml has no arch table of its own"
 }
 
 test_release_binaries_linux_legs_match() {

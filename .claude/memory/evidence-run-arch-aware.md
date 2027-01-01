@@ -10,7 +10,7 @@ metadata:
 
 `.github/workflows/evidence-run.yml` was made arch-aware in #641 (PR #649). Each
 matrix leg carries `arch`/`runtime`/`runner`/`rust_target`, derived from the
-tuple via an `arch_plumbing` helper in the `setup` job. The **recorded** arch
+tuple by `_em_arch_plumbing` in `bin/lib/evidence-matrix.sh` (#2110). The **recorded** arch
 still comes from the existing `Derive tuple coordinates` split — tuple stays the
 single source of truth.
 

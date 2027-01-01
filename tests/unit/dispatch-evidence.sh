@@ -84,10 +84,22 @@ DOCKER
 # cells independently.
 install_gh_stub() {
     GH_STUB="$TEST_TEMP_DIR/gh"
+    command rm -f "$GH_STUB.calls"
     command cat >"$GH_STUB" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "api" ]; then
-    [ "${SIBLING_PRESENT:-0}" = "1" ] || exit 1   # 404 — version absent
+    # The catalog itself, asked after a 404: `hidden` is a repository gh can't see.
+    if [[ "$2" == */contents/tools ]]; then
+        [ "${SIBLING_PRESENT:-0}" != hidden ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        exit 0
+    fi
+    case "${SIBLING_PRESENT:-0}" in
+        1) ;;
+        0 | hidden) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
+        empty) echo; exit 0 ;;                              # no content (file over 1 MB)
+        garbage) echo '%%%'; exit 0 ;;                      # not base64
+        *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;; # containers-db unreadable
+    esac
     cells="${SUPPORTED_CELLS:-debian-12-amd64}"
     rows=""
     for cell in $cells; do
@@ -100,9 +112,18 @@ if [ "$1" = "api" ]; then
     command printf '%s' "$JSON" | command base64 | command tr -d '\n'
     exit 0
 fi
-exit 0   # `workflow run` and anything else succeed; the script logs the dispatch
+# `workflow run`: record its arguments, one per line, then succeed unless told not to.
+command printf '%s\n' "$@" >>"${0}.calls"
+[ "${REFUSE:-0}" = "0" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
 STUB
     command chmod +x "$GH_STUB"
+}
+
+# What the stub recorded: how many runs were started, and the cells they carried.
+runs_started() { command cat "$GH_STUB.calls" 2>/dev/null | command grep -cx 'workflow' || true; }
+cells_sent() {
+    command sed -n 's/^cells=//p' "$GH_STUB.calls" |
+        command jq -r '.[] | "\(.tool) \(.version) \(.tuple)"'
 }
 
 # Run the dispatcher against the throwaway repo with the fake gh injected by
@@ -160,23 +181,64 @@ test_no_change_no_dispatch() {
 test_real_run_reaches_dispatch() {
     install_gh_stub
     read -r base head < <(make_repo RUST_VERSION 1.96.0)
-    # Non-dry-run with a present sibling: the script reaches dispatch_evidence,
+    # Non-dry-run with a present sibling: the script reaches dispatch_cells,
     # the stub's `gh workflow run` succeeds, and the script reports the dispatch.
     local out
     out="$(run_dispatch 1 "debian-12-amd64" "$base" "$head")"
-    assert_contains "$out" "dispatching evidence run for rust@1.96.0" "non-dry-run with present sibling dispatches"
-    assert_contains "$out" "1 dispatched" "summary should count the dispatch"
+    assert_contains "$out" "dispatching evidence for rust@1.96.0" "non-dry-run with present sibling dispatches"
+    assert_contains "$out" "1 cell(s) in one run" "summary should count the dispatch"
 }
 
 test_dispatches_full_matrix() {
     install_gh_stub
-    # Claims two cells, both staged as available => two distinct dispatches.
+    # Claims two cells, both staged as available => both planned.
     read -r base head < <(make_repo RUST_VERSION 1.96.0 "debian-12-amd64 debian-13-amd64")
     local out
     out="$(run_dispatch 1 "debian-12-amd64 debian-13-amd64" "$base" "$head" --dry-run)"
     assert_contains "$out" "tuple=debian-12-amd64" "should plan the debian-12 cell"
     assert_contains "$out" "tuple=debian-13-amd64" "should plan the debian-13 cell"
-    assert_contains "$out" "2 dispatched" "both claimed+available cells should dispatch"
+    assert_contains "$out" "2 cell(s) in one run" "both claimed+available cells should dispatch"
+}
+
+test_bump_is_one_run() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0 "debian-12-amd64 debian-13-amd64")
+    run_dispatch 1 "debian-12-amd64 debian-13-amd64" "$base" "$head" >/dev/null
+    assert_equals "1" "$(runs_started)" "two cells, one run"
+    assert_equals $'rust 1.96.0 debian-12-amd64\nrust 1.96.0 debian-13-amd64' "$(cells_sent)" "holding both"
+}
+
+test_refused_or_unreadable_fails() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0)
+    local out ec=0
+    out="$(REFUSE=1 run_dispatch 1 "debian-12-amd64" "$base" "$head")" || ec=$?
+    assert_equals "1" "$ec" "a refused dispatch exits 1"
+    assert_contains "$out" "no evidence for: rust@1.96.0 on debian-12-amd64" "and names the cell"
+    local kind
+    for kind in error empty garbage; do
+        ec=0
+        out="$(run_dispatch "$kind" "debian-12-amd64" "$base" "$head")" || ec=$?
+        assert_equals "1" "$ec" "an unreadable catalog exits 1 ($kind)"
+        assert_contains "$out" "::error::" "and says so ($kind)"
+        assert_not_contains "$out" "deferred" "it is not a deferral ($kind)"
+    done
+}
+
+test_image_tag_is_sent() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0)
+    EVIDENCE_IMAGE_TAG=v9 run_dispatch 1 "debian-12-amd64" "$base" "$head" >/dev/null
+    assert_equals "image_tag=v9" "$(command grep '^image_tag=' "$GH_STUB.calls")" "EVIDENCE_IMAGE_TAG reaches the run"
+}
+
+test_dry_run_starts_nothing() {
+    install_gh_stub
+    read -r base head < <(make_repo RUST_VERSION 1.96.0)
+    local out
+    out="$(run_dispatch 1 "debian-12-amd64" "$base" "$head" --dry-run)"
+    assert_contains "$out" "1 cell(s) in one run" "there was a cell to send"
+    assert_equals "0" "$(runs_started)" "--dry-run starts no run"
 }
 
 test_intersects_with_available() {
@@ -187,7 +249,7 @@ test_intersects_with_available() {
     out="$(run_dispatch 1 "debian-13-amd64 debian-12-amd64" "$base" "$head" --dry-run)"
     assert_contains "$out" "tuple=debian-12-amd64" "the staged cell should dispatch"
     assert_not_contains "$out" "tuple=debian-13-amd64" "the unstaged cell must NOT dispatch"
-    assert_contains "$out" "1 dispatched" "only the available cell dispatches"
+    assert_contains "$out" "1 cell(s) in one run" "only the available cell dispatches"
 }
 
 test_empty_intersection_no_dispatch() {
@@ -198,7 +260,7 @@ test_empty_intersection_no_dispatch() {
     out="$(run_dispatch 1 "debian-13-amd64" "$base" "$head" --dry-run)"
     assert_contains "$out" "no supported tuples available for rust@1.96.0" "empty intersection should report cleanly"
     assert_not_contains "$out" "PLAN dispatch" "empty intersection must not dispatch"
-    assert_contains "$out" "0 dispatched" "nothing dispatched"
+    assert_contains "$out" "0 cell(s) in one run" "nothing dispatched"
 }
 
 test_evidence_tuple_override_single() {
@@ -214,7 +276,7 @@ test_evidence_tuple_override_single() {
         "$DISPATCH_SCRIPT" --base "$base" --head "$head" --dry-run 2>&1)"
     assert_contains "$out" "tuple=alpine-3.21-arm64" "override tuple should be dispatched verbatim"
     assert_not_contains "$out" "tuple=debian-12-amd64" "override bypasses the claimed matrix"
-    assert_contains "$out" "1 dispatched" "override dispatches exactly one"
+    assert_contains "$out" "1 cell(s) in one run" "override dispatches exactly one"
 }
 
 run_test test_dispatches_when_sibling_present "dispatches when sibling catalog has the version"
@@ -222,7 +284,11 @@ run_test test_defers_when_sibling_absent "defers when sibling catalog lacks the 
 run_test test_ignores_non_luggage_tool_change "ignores non-luggage ARG bumps"
 run_test test_no_change_no_dispatch "no Dockerfile change => no dispatch"
 run_test test_real_run_reaches_dispatch "non-dry-run reaches dispatch for the bumped version"
-run_test test_dispatches_full_matrix "dispatches one run per claimed+available cell"
+run_test test_dispatches_full_matrix "plans every claimed+available cell"
+run_test test_bump_is_one_run "a bump starts one run for all its cells (#2110)"
+run_test test_refused_or_unreadable_fails "a refused dispatch or unreadable catalog exits 1"
+run_test test_image_tag_is_sent "EVIDENCE_IMAGE_TAG reaches the evidence run"
+run_test test_dry_run_starts_nothing "--dry-run starts no evidence run"
 run_test test_intersects_with_available "intersects claimed cells with available base tuples"
 run_test test_empty_intersection_no_dispatch "empty intersection dispatches nothing, exits clean"
 run_test test_evidence_tuple_override_single "EVIDENCE_TUPLE overrides to a single tuple"

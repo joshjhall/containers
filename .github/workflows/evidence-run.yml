@@ -11,7 +11,8 @@ name: Evidence Run
 #     merges cleanly). Fork-safe — needs no secrets.
 #   - push → main         : run the matrix and open a real PR against
 #     containers-db, as the CI App (`CI_APP_PRIVATE_KEY`).
-#   - workflow_dispatch   : ad-hoc single run; the `dry_run` input chooses.
+#   - workflow_dispatch   : one cell by hand, or a list in `cells` (how the
+#     dispatch scripts start a run, #2110); the `dry_run` input chooses.
 #   - schedule (nightly)  : the push-to-main run without a push — the full
 #     pending matrix with a real ingest (#1593).
 #   - push → tags v*      : the same full run for a release candidate (#1593).
@@ -20,7 +21,7 @@ name: Evidence Run
 # small sample (evidence_pr_legs) with source builds — up to 3h each — only
 # when the PR touches source-build code or that tool's catalog entry.
 #
-# A `setup` job resolves the matrix (a single input-derived leg for
+# A `setup` job resolves the matrix (the input-derived legs for
 # dispatch, the enumerated pilot legs for PR/push) and the effective
 # dry-run flag, so the `evidence` job body is identical across events.
 # Per-leg coordinates are read into `env:` rather than interpolated into
@@ -73,6 +74,10 @@ on:
           - rhel-9-arm64
           - rhel-10-amd64
           - rhel-10-arm64
+      cells:
+        description: 'Several cells, as a JSON list of {"tool","version","tuple"}; replaces the three inputs above'
+        required: false
+        default: ""
       image_tag:
         description: "Base image tag to pull"
         required: true
@@ -128,9 +133,14 @@ permissions:
 # same split #1560 made for ci.yml). A schedule run's ref is main; a v* tag
 # run joins main's group too (#1593), since both ingest the same pending cells
 # and two at once would open duplicate containers-db PRs.
+# queue: by default a group holds one pending run and each newer one cancels
+# it, so a dispatch dropped a waiting full matrix and a push dropped a waiting
+# dispatch (#2110). `max` lets up to 100 wait. PR runs keep `single`: GitHub
+# refuses `max` together with cancel-in-progress true.
 concurrency:
   group: evidence-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || startsWith(github.ref, 'refs/tags/') && 'refs/heads/main' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
 env:
   REGISTRY: ghcr.io
@@ -138,7 +148,8 @@ env:
 jobs:
   # Resolve the matrix and the effective dry-run flag once, so the
   # `evidence` job body is event-agnostic:
-  #   - workflow_dispatch: a single leg built from the inputs; dry-run
+  #   - workflow_dispatch: the legs in `cells`, else one leg from the
+  #     tool/tool_version/tuple inputs; dry-run
   #     follows the `dry_run` input.
   #   - pull_request: the enumerated pilot legs in dry-run (validate only).
   #   - push → main: every pending catalog cell (bin/lib/evidence-matrix.sh)
@@ -188,7 +199,7 @@ jobs:
       # vendored catalog never receives tested[] rows, so reading it made every
       # push re-test the same oldest cells. A failed checkout fails this job
       # rather than falling back to "everything pending". containers-db is
-      # public, so the default token reads it (ingest's PAT is for writes).
+      # public, so the default token reads it (ingest's App token is for writes).
       - name: Checkout published evidence (containers-db)
         if: github.event_name != 'workflow_dispatch'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -248,54 +259,24 @@ jobs:
           INPUT_TOOL: ${{ inputs.tool }}
           INPUT_TOOL_VERSION: ${{ inputs.tool_version }}
           INPUT_TUPLE: ${{ inputs.tuple }}
+          INPUT_CELLS: ${{ inputs.cells }}
           INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           DB_SOURCES: ${{ steps.db_sources.outputs.sources }}
         run: |
           set -euo pipefail
-          # Map an arch token to its build/run plumbing. The tuple is the
-          # single source of truth for arch (the row's recorded arch comes
-          # from the in-job tuple split); runner/runtime/rust_target are its
-          # build-plumbing companions, set together here so `runs-on:` and the
-          # toolchain `targets:` can read them at job-eval time. rust_target is
-          # the triple luggage/record-evidence are BUILT for, whatever tool the
-          # leg installs — go legs carry it too (#1341).
-          #   native   → arch-matched runner, no docker --platform.
-          #   emulated → ubuntu-26.04 + QEMU + docker run --platform.
-          arch_plumbing() {
-            case "$1" in
-              amd64) echo "ubuntu-26.04 native x86_64-unknown-linux-musl" ;;
-              arm64) echo "ubuntu-26.04-arm native aarch64-unknown-linux-musl" ;;
-              *) echo "Unsupported arch: $1" >&2; return 1 ;;
-            esac
-          }
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            ARCH="${INPUT_TUPLE##*-}"
-            # Capture-then-read with an explicit guard so an unsupported arch
-            # aborts here with arch_plumbing's clear error. A bare
-            # `read < <(arch_plumbing …)` (or an unguarded `$(…)` assignment)
-            # swallows the non-zero exit and would emit a matrix with empty
-            # runner/runtime/target, failing later with an opaque
-            # runner-resolution error instead.
-            PLUMBING=$(arch_plumbing "$ARCH") || { echo "Cannot resolve plumbing for arch: $ARCH" >&2; exit 1; }
-            read -r RUNNER RUNTIME RUST_TARGET <<< "$PLUMBING"
-            # Same source-build flag as the push matrix (#1569), which picks
-            # the evidence job's timeout. Guarded like the plumbing above: a
-            # missing catalog entry must not fall back to the short timeout.
+            # Same runner, target and source-build flag (#1569, it picks the
+            # evidence job's timeout) as the push matrix. Guarded: a cell that
+            # cannot be resolved fails here, never as an empty runner later.
             # shellcheck source=bin/lib/evidence-matrix.sh
             source bin/lib/evidence-matrix.sh
-            SOURCE_BUILD=$(evidence_cell_source_build crates/luggage/testdata/catalog "$INPUT_TOOL" "$INPUT_TOOL_VERSION" "$INPUT_TUPLE") || { echo "Cannot resolve the install method for $INPUT_TOOL@$INPUT_TOOL_VERSION on $INPUT_TUPLE" >&2; exit 1; }
-            MATRIX=$(jq -cn \
-              --arg tool "$INPUT_TOOL" \
-              --arg version "$INPUT_TOOL_VERSION" \
-              --arg tuple "$INPUT_TUPLE" \
-              --arg image_tag "$INPUT_IMAGE_TAG" \
-              --arg arch "$ARCH" \
-              --arg runtime "$RUNTIME" \
-              --arg runner "$RUNNER" \
-              --arg rust_target "$RUST_TARGET" \
-              --argjson source_build "$SOURCE_BUILD" \
-              '{include: [{tool: $tool, version: $version, tuple: $tuple, image_tag: $image_tag, arch: $arch, runtime: $runtime, runner: $runner, rust_target: $rust_target, source_build: $source_build}]}')
+            CELLS_JSON="$INPUT_CELLS"
+            if [ -z "$CELLS_JSON" ]; then
+              CELLS_JSON=$(jq -cn --arg tool "$INPUT_TOOL" --arg version "$INPUT_TOOL_VERSION" --arg tuple "$INPUT_TUPLE" \
+                '[{tool: $tool, version: $version, tuple: $tuple}]')
+            fi
+            MATRIX=$(evidence_dispatch_matrix crates/luggage/testdata/catalog "$PWD" "$INPUT_IMAGE_TAG" 200 <<<"$CELLS_JSON") || { echo "Cannot resolve the dispatched cells" >&2; exit 1; }
             DRY="$INPUT_DRY_RUN"
           else
             # Every pending evidence cell, from the catalog (#1111), for every
@@ -422,8 +403,8 @@ jobs:
       INPUT_TOOL_VERSION: ${{ matrix.version }}
       INPUT_TUPLE: ${{ matrix.tuple }}
       INPUT_IMAGE_TAG: ${{ matrix.image_tag }}
-      # Arch plumbing from the leg (see the setup job's arch_plumbing). Read
-      # into env rather than interpolated into run: scripts, per the file's
+      # Arch plumbing from the leg (_em_arch_plumbing in
+      # bin/lib/evidence-matrix.sh). Read into env rather than interpolated into run: scripts, per the file's
       # coordinates-into-env guardrail. ARCH here drives the build target and
       # the docker --platform flag; the row's recorded arch comes separately
       # from the tuple split (steps.tuple.outputs.arch) so the tuple stays the

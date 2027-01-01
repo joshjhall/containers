@@ -38,7 +38,10 @@
 # Requires jq.
 
 # _em_arch_plumbing <arch> — "<runner> <runtime> <rust_target>" for an arch.
-# Mirrors evidence-run.yml's arch_plumbing (dispatch path).
+#   native   → arch-matched runner, no docker --platform.
+#   emulated → ubuntu-26.04 + QEMU + docker run --platform.
+# rust_target is the triple luggage/record-evidence are BUILT for, whatever
+# tool the leg installs (#1341).
 _em_arch_plumbing() {
     case "$1" in
         amd64) echo "ubuntu-26.04 native x86_64-unknown-linux-musl" ;;
@@ -129,8 +132,8 @@ def em_source_build($os; $osv; $arch): em_method_kind($os; $osv; $arch) == "sour
 '
 
 # evidence_cell_source_build <catalog_dir> <tool> <version> <tuple> — prints
-# `true` or `false` for one cell (see _EM_SOURCE_BUILD_JQ). evidence-run.yml's
-# workflow_dispatch path calls it so a dispatched cell gets the same timeout
+# `true` or `false` for one cell (see _EM_SOURCE_BUILD_JQ). evidence_dispatch_matrix
+# calls it so a dispatched cell gets the same timeout
 # as the push matrix. Exit 1 when the version file is missing or unreadable,
 # or the tuple is not os-os_version-arch: the dispatched install would fail
 # against the same vendored catalog anyway, and a silent `false` would bring
@@ -162,6 +165,51 @@ evidence_cell_source_build() {
             return 1
         }
     command echo "$out"
+}
+
+# evidence_dispatch_matrix <catalog_dir> <project_root> [image_tag] [max_cells] — reads a JSON
+# array of {tool, version, tuple} on stdin and prints the matrix of a
+# workflow_dispatch run (#2110). A cell listed twice runs once: its artifact
+# name must be unique. Exit 1, printing nothing, when the list is empty,
+# malformed or over max_cells, or any cell cannot be resolved (unknown
+# version, or a tuple with no base image in project_root): a cell that
+# silently dropped out would never get its evidence.
+evidence_dispatch_matrix() {
+    local catalog="$1" root="$2" image_tag="${3:-latest}" max_cells="${4:-200}"
+    local cells count cell tool version tuple plumbing runner runtime target source_build out=""
+    cells="$(command jq -ce '
+        def ok: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z");
+        if type == "array" and length > 0
+           and all(.[]; type == "object" and (.tool | ok) and (.version | ok) and (.tuple | ok))
+        then map({tool, version, tuple}) | unique else empty end' 2>/dev/null)" || {
+        command echo "evidence_dispatch_matrix: want a non-empty JSON array of {tool, version, tuple}" >&2
+        return 1
+    }
+    count="$(command jq length <<<"$cells")"
+    [ "$count" -le "$max_cells" ] || {
+        command echo "evidence_dispatch_matrix: $count cells is over the limit of $max_cells" >&2
+        return 1
+    }
+    while IFS= read -r cell; do
+        IFS=$'\t' read -r tool version tuple < <(command jq -r '[.tool, .version, .tuple] | @tsv' <<<"$cell")
+        [[ "$tuple" =~ ^([^-]+)-([^-]+)-([^-]+)$ ]] &&
+            [ -f "$root/base-images/${tuple//-//}/Dockerfile" ] || {
+                command echo "evidence_dispatch_matrix: no base image for tuple '$tuple'" >&2
+                return 1
+            }
+        source_build="$(evidence_cell_source_build "$catalog" "$tool" "$version" "$tuple")" || return 1
+        plumbing="$(_em_arch_plumbing "${tuple##*-}")" || {
+            command echo "evidence_dispatch_matrix: unsupported arch in tuple '$tuple'" >&2
+            return 1
+        }
+        read -r runner runtime target <<<"$plumbing"
+        out+="$(command jq -c --arg tag "$image_tag" --arg arch "${tuple##*-}" \
+            --arg runner "$runner" --arg runtime "$runtime" --arg target "$target" \
+            --argjson source_build "$source_build" \
+            '. + {image_tag: $tag, arch: $arch, runtime: $runtime, runner: $runner,
+                  rust_target: $target, source_build: $source_build}' <<<"$cell")"$'\n' || return 1
+    done < <(command jq -c '.[]' <<<"$cells")
+    command jq -cs '{include: .}' <<<"$out"
 }
 
 # _em_published_evidence <tool> <out_file> <now> — writes the evidence per version

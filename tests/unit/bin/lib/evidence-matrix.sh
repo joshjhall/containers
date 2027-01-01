@@ -795,6 +795,42 @@ test_cell_timeout_helper_matches_the_matrix() {
     assert_equals "1" "$rc" "a malformed tuple is an error"
 }
 
+test_dispatch_matrix() {
+    local r out rc bad
+    r="$(_fixture 1.0.0)"
+    _version "$r/catalog" 1.90.0 debian-13-amd64,alpine-3.24-arm64
+    _methods "$r/catalog/tools/rust/versions/1.90.0.json" "$_NODE_LIKE_METHODS"
+    command mkdir -p "$r/base-images/alpine/3.24/arm64"
+    command touch "$r/base-images/alpine/3.24/arm64/Dockerfile"
+    command mkdir -p "$r/base-images/debian/13/riscv64" # an image, but no runner for it
+    command touch "$r/base-images/debian/13/riscv64/Dockerfile"
+    local a='{"tool":"rust","version":"1.90.0","tuple":"debian-13-amd64"}'
+    local b='{"tool":"rust","version":"1.90.0","tuple":"alpine-3.24-arm64","extra":1}'
+    out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 <<<"[$a,$b,$a]")"
+    assert_equals '{"include":[{"tool":"rust","version":"1.90.0","tuple":"alpine-3.24-arm64","image_tag":"v9","arch":"arm64","runtime":"native","runner":"ubuntu-26.04-arm","rust_target":"aarch64-unknown-linux-musl","source_build":true},{"tool":"rust","version":"1.90.0","tuple":"debian-13-amd64","image_tag":"v9","arch":"amd64","runtime":"native","runner":"ubuntu-26.04","rust_target":"x86_64-unknown-linux-musl","source_build":false}]}' \
+        "$out" "one full leg per distinct cell"
+
+    # Each must fail and print nothing: a cell dropped quietly never gets evidence.
+    for bad in '' 'nonsense' '[]' '{}' "$a" "[$a,{\"tool\":\"rust\"}]" "[$a,3]" \
+        '[{"tool":"../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
+        '[{"tool":"rust/../rust","version":"1.90.0","tuple":"debian-13-amd64"}]' \
+        '[{"tool":"rust","version":"./1.90.0","tuple":"debian-13-amd64"}]' \
+        "[$a,{\"tool\":\"rust\",\"version\":\"9.9.9\",\"tuple\":\"debian-13-amd64\"}]" \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-14-amd64"}]' \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-13-riscv64"}]' \
+        '[{"tool":"rust","version":"1.90.0","tuple":"debian-13"}]' \
+        '[{"tool":"rust","version":"1.90.0\n","tuple":"debian-13-amd64"}]'; do
+        rc=0
+        out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 <<<"$bad" 2>/dev/null)" || rc=$?
+        assert_equals "1:" "$rc:$out" "refused: ${bad:-<empty>}"
+    done
+    assert_equals "2" "$(evidence_dispatch_matrix "$r/catalog" "$r" v9 2 <<<"[$a,$b,$a]" | command jq '.include | length')" \
+        "exactly the cap is allowed, counted after dropping duplicates"
+    rc=0
+    out="$(evidence_dispatch_matrix "$r/catalog" "$r" v9 1 <<<"[$a,$b]" 2>/dev/null)" || rc=$?
+    assert_equals "1:" "$rc:$out" "over the cap is refused, not cut short"
+}
+
 test_vendored_node_flags_only_alpine_as_source_build() {
     # Ties #1569 to the catalog data that drives it: a reorder or a catch-all
     # method added ahead of node-source would silently restore the 30-minute
@@ -848,6 +884,7 @@ run_test test_pass_beats_recent_fail "a pass row beats a recent fail row"
 run_test test_fail_cooldown_override "EVIDENCE_FAIL_COOLDOWN_DAYS overrides the cooldown"
 run_test test_vendored_recent_fail_is_not_pending "the cooldown applies to vendored tested[]"
 run_test test_vendored_future_fail_is_retried "a future-dated vendored fail is retried, not held"
+run_test test_dispatch_matrix "evidence_dispatch_matrix resolves every dispatched cell or fails (#2110)"
 run_test test_missing_index_is_an_error "missing index is an error"
 run_test test_vendored_node_flags_only_alpine_as_source_build "the vendored node entry is a source build on alpine only (#1569)"
 run_test test_source_build_cells_get_the_long_timeout "source-build cells get the long timeout (#1569)"
