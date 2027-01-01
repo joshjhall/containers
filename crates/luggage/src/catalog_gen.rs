@@ -11,7 +11,8 @@
 //!
 //! Approach mirrors the containers-db scanner (`scanner/src/generate.rs`):
 //! deep-clone the latest existing version file, swap the top-level
-//! `version` / `released` / `metadata` fields, then walk the rest of the JSON
+//! `version` / `released` / `metadata` fields, empty `tested` (the template's
+//! evidence says nothing about the new version), then walk the rest of the JSON
 //! and replace any remaining whole-string occurrence of the old version (this
 //! catches `install_methods[].invoke.args[N]`, where rust hard-codes the
 //! toolchain version in the rustup invocation). The change is deliberately
@@ -113,6 +114,9 @@ pub fn render_new_version(
     if let Some(obj) = out.as_object_mut() {
         obj.insert("version".into(), Value::String(new_version.to_owned()));
         obj.insert("released".into(), Value::String(released.to_owned()));
+        // Evidence belongs to the version it was recorded for. Cloning the
+        // template's rows would claim passes for a version nobody has tested.
+        obj.insert("tested".into(), json!([]));
         let metadata = obj.entry("metadata").or_insert_with(|| json!({}));
         if let Some(m) = metadata.as_object_mut() {
             m.insert("added_at".into(), Value::String(now_rfc3339.to_owned()));
@@ -276,6 +280,15 @@ mod tests {
         assert_eq!(out["tool"], "rust");
         assert_eq!(out["channel"], "stable");
         assert_eq!(out["install_methods"][0]["name"], "rustup-init");
+    }
+
+    #[test]
+    fn render_drops_template_evidence() {
+        let mut template = template();
+        template["tested"] = json!([{ "os": "debian", "arch": "amd64", "result": "pass" }]);
+        let out =
+            render_new_version(&template, "1.95.0", "1.96.0", "2026-05-28", "2026-05-31T00:00:00Z");
+        assert_eq!(out["tested"], json!([]), "a new version must not inherit evidence");
     }
 
     #[test]
