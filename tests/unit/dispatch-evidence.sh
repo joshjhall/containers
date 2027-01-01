@@ -88,9 +88,14 @@ install_gh_stub() {
     command cat >"$GH_STUB" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "api" ]; then
+    # The catalog itself, asked after a 404: `hidden` is a repository gh can't see.
+    if [[ "$2" == */contents/tools ]]; then
+        [ "${SIBLING_PRESENT:-0}" != hidden ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        exit 0
+    fi
     case "${SIBLING_PRESENT:-0}" in
         1) ;;
-        0) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
+        0 | hidden) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
         empty) echo; exit 0 ;;                              # no content (file over 1 MB)
         garbage) echo '%%%'; exit 0 ;;                      # not base64
         *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;; # containers-db unreadable

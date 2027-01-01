@@ -60,9 +60,14 @@ install_gh_stub() {
     command cat >"$GH_STUB" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "api" ]; then
+    # The catalog itself, asked after a 404: `hidden` is a repository gh can't see.
+    if [[ "$2" == */contents/tools ]]; then
+        [ "${SIBLING_PRESENT:-0}" != hidden ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        exit 0
+    fi
     case "${SIBLING_PRESENT:-0}" in
         1) ;;
-        0) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
+        0 | hidden) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;   # version absent
         empty) echo; exit 0 ;;                              # no content (file over 1 MB)
         garbage) echo '%%%'; exit 0 ;;                      # not base64
         *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;; # containers-db unreadable
@@ -358,8 +363,12 @@ test_unreadable_catalog_is_not_a_deferral() {
     done
     ec=0
     out="$(run_dir 0 debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)")" || ec=$?
-    assert_equals "0" "$ec" "a 404 still defers cleanly"
+    assert_equals "0" "$ec" "a 404 for the version alone still defers cleanly"
     assert_contains "$out" "evidence deferred" "and says so"
+    ec=0
+    out="$(run_dir hidden debian-13-amd64 "$(digests_dir "$OTHER_DIGEST" debian-13-amd64)")" || ec=$?
+    assert_equals "1:0" "$ec:$(runs_started)" "a 404 for the whole catalog is an access problem"
+    assert_not_contains "$out" "deferred" "it is not reported as a deferral either"
 }
 
 test_bad_digest_file_does_not_hold_back_the_rest() {

@@ -305,20 +305,20 @@ test_dispatch_step_executes() {
     _gen_run() {
         : >"$TEST_TEMP_DIR/gen-out"
         (cd "$PROJECT_ROOT" && EVENT=workflow_dispatch INPUT_TOOL=rust INPUT_TOOL_VERSION="$v" \
-            INPUT_TUPLE=debian-12-amd64 INPUT_CELLS="$1" INPUT_IMAGE_TAG=latest INPUT_DRY_RUN=true \
+            INPUT_TUPLE=debian-12-amd64 INPUT_CELLS="$1" INPUT_IMAGE_TAG=latest INPUT_DRY_RUN="$2" \
             GITHUB_OUTPUT="$TEST_TEMP_DIR/gen-out" bash "$script") >/dev/null 2>&1
     }
     _gen_cells() {
         command sed -n 's/^matrix=//p' "$TEST_TEMP_DIR/gen-out" | command jq -r '.include[] | "\(.tuple) \(.runner)"'
         command grep -v '^matrix=' "$TEST_TEMP_DIR/gen-out"
     }
-    _gen_run "" || rc=$?
+    _gen_run "" true || rc=$?
     assert_equals $'0:debian-12-amd64 ubuntu-26.04\ndry_run=true\ncells=1\nhas_cells=true' "$rc:$(_gen_cells)" \
         "without cells, the three inputs are the one leg"
-    _gen_run "[{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"debian-13-arm64\"},{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"alpine-3.24-amd64\"}]" || rc=$?
-    assert_equals $'0:alpine-3.24-amd64 ubuntu-26.04\ndebian-13-arm64 ubuntu-26.04-arm\ndry_run=true\ncells=2\nhas_cells=true' "$rc:$(_gen_cells)" \
-        "cells replaces them, one leg each"
-    _gen_run "nonsense" || rc=$?
+    _gen_run "[{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"debian-13-arm64\"},{\"tool\":\"rust\",\"version\":\"$v\",\"tuple\":\"alpine-3.24-amd64\"}]" false || rc=$?
+    assert_equals $'0:alpine-3.24-amd64 ubuntu-26.04\ndebian-13-arm64 ubuntu-26.04-arm\ndry_run=false\ncells=2\nhas_cells=true' "$rc:$(_gen_cells)" \
+        "cells replaces them, one leg each, as a real run"
+    _gen_run "nonsense" false || rc=$?
     assert_equals "1:" "$rc:$(command cat "$TEST_TEMP_DIR/gen-out")" "a bad list fails the job with no output"
 }
 

@@ -13,7 +13,8 @@
 # clean deferral), 1 on any other failure: a network or permission error, or
 # content that is not a JSON object (the API returns none for a file over 1 MB),
 # is not "not published yet", and reading it that way would silently skip every
-# cell.
+# cell. GitHub also answers 404 for a repository it will not show, so a 404 only
+# counts while the catalog itself is readable.
 fetch_version_json() {
     local slug="$1" version="$2" content json err_file err
     err_file="$(command mktemp)"
@@ -30,7 +31,9 @@ fetch_version_json() {
     fi
     err="$(command cat "$err_file")"
     command rm -f "$err_file"
-    [[ "$err" != *"HTTP 404"* ]] || return 3
+    if [[ "$err" == *"HTTP 404"* ]]; then
+        err="$("$GH" api "repos/${CONTAINERS_DB_REPO}/contents/tools" --silent 2>&1)" && return 3
+    fi
     echo "::error::could not read ${slug}@${version} from ${CONTAINERS_DB_REPO}: ${err//$'\n'/ }" >&2
     return 1
 }

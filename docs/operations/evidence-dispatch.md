@@ -105,7 +105,7 @@ must be tested exactly once:
 `tools/<tool>/versions/<version>.json`. The helper checks first and logs
 a clean defer rather than dispatching a doomed run; the sibling scanner
 publishes the version independently, and the next rebuild picks it up. Only an
-HTTP 404 is a deferral. Any other read error fails the job.
+HTTP 404 is a deferral, if the catalog itself is readable. Any other read error fails the job.
 
 **Scope.** Only luggage-managed tools (the helper's `LUGGAGE_TOOLS`
 table) that claim a rebuilt tuple `supported` get a cell in the run.
