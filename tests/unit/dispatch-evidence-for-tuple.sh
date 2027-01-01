@@ -431,7 +431,7 @@ test_workflow_dispatches_from_its_own_job() {
         "a refused dispatch is not hidden (#2110)"
 
     # Run both halves: what the build records is what the script reads.
-    local dir="$TEST_TEMP_DIR/wf" body record
+    local dir="$TEST_TEMP_DIR/wf" body record ec=0
     install_gh_stub
     make_repo
     command mkdir -p "$dir"
@@ -439,8 +439,14 @@ test_workflow_dispatches_from_its_own_job() {
     body="$(run_yq '.jobs.evidence.steps[-1].run' "$wf")" || body="exit 99"
     RUNNER_TEMP="$dir" DISTRO=alpine DISTRO_VERSION=3.24 ARCH=arm64 DIGEST="$OTHER_DIGEST" command bash -ec "$record"
     RUNNER_TEMP="$dir" DISTRO=debian DISTRO_VERSION=13 ARCH=amd64 DIGEST="$OTHER_DIGEST" command bash -ec "$record"
-    (cd "$PROJECT_ROOT" && DIGESTS="$dir/digest" DISPATCH_PROJECT_ROOT="$TEST_TEMP_DIR/repo" GH="$GH_STUB" \
-        SIBLING_PRESENT=1 SUPPORTS_TUPLE="alpine-3.24-arm64 debian-13-amd64" command bash -ec "$body") >/dev/null
+    _run_step() {
+        (cd "$PROJECT_ROOT" && DIGESTS="$dir/digest" DISPATCH_PROJECT_ROOT="$TEST_TEMP_DIR/repo" GH="$GH_STUB" REFUSE="$1" \
+            SIBLING_PRESENT=1 SUPPORTS_TUPLE="alpine-3.24-arm64 debian-13-amd64" command bash -ec "$body") >/dev/null 2>&1
+    }
+    _run_step 1 || ec=$?
+    assert_equals "1" "$ec" "a refused dispatch fails the step"
+    command rm -f "$GH_STUB.calls"
+    _run_step 0
     assert_equals "1" "$(runs_started)" "the workflow starts one run"
     assert_equals "rust 1.95.0 alpine-3.24-arm64
 rust 1.95.0 debian-13-amd64" "$(cells_sent)" "for every tuple the build recorded"
