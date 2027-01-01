@@ -4,7 +4,7 @@
 Sub-index of [MEMORY.md](MEMORY.md): open when a test or CI job fails oddly, flakes, or passes suspiciously.
 
 - [CI stays on GitHub-hosted runners](ci-stays-on-github-hosted-runners.md) — ubuntu queue starvation: cancel superseded PR runs (standing OK), never main/evidence; not self-hosted
-- [Release outcome: unproven paths](release-outcome-unproven-paths.md) — retry + Sign Images not yet run live; check the next v* tag
+- [Release outcome: unproven paths](release-outcome-unproven-paths.md) — runner-shortage retry + polyglot SBOM attestation not yet run live; check the next v* tag
 - [Ambient injection misses ordering](ambient-injection-tests-miss-ordering.md) — to pin an unset-after-source ordering, the hostile value must come from the…
 - [Discriminate rule has no fixed point on scaffolding](discriminate-rule-has-no-fixed-point-on-scaffolding.md) — #900→#903→#907→#913: each round's guards became the next round's undriven…
 - [Fixture state hides vectors](fixture-state-hides-vectors.md) — an exhaustive sweep in one fixture state missed two of its own members
