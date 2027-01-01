@@ -274,6 +274,25 @@ test_waiting_runs_are_kept() {
         "$(_concurrency_value queue)" "every run that ingests waits its turn"
 }
 
+test_dispatch_inputs_reach_the_step() {
+    # A mistyped input reads as empty, and the step would then run its one default
+    # cell in place of the whole list, green (#2110).
+    command -v yq >/dev/null 2>&1 || {
+        assert_true false "yq is required to read the inputs"
+        return 0
+    }
+    assert_equals "\${{ inputs.tool }} \${{ inputs.tool_version }} \${{ inputs.tuple }} \${{ inputs.cells }} \${{ inputs.image_tag }} \${{ inputs.dry_run }}" \
+        "$(yq -r '.jobs.setup.steps[] | select(.id == "gen") | .env | [.INPUT_TOOL, .INPUT_TOOL_VERSION, .INPUT_TUPLE, .INPUT_CELLS, .INPUT_IMAGE_TAG, .INPUT_DRY_RUN] | join(" ")' "$WF")" \
+        "the step reads each input under its own name"
+    assert_equals "false" "$(yq -r '.on.workflow_dispatch.inputs.cells.required' "$WF")" "cells is declared, and optional"
+    # GitHub refuses a dispatch that sends an input the workflow doesn't declare.
+    local sent declared
+    sent="$(command sed -n 's/^ *-f \([a-z_]*\)=.*/\1/p' "$PROJECT_ROOT/bin/lib/dispatch-evidence.sh" | command sort)"
+    declared="$(yq -r '.on.workflow_dispatch.inputs | keys | .[]' "$WF" | command sort)"
+    assert_equals $'cells\ndry_run\nimage_tag' "$sent" "what the dispatch scripts send"
+    assert_equals "" "$(command comm -23 <(command echo "$sent") <(command echo "$declared"))" "all of it is declared"
+}
+
 test_dispatch_step_executes() {
     # Run the shipped matrix step for both kinds of dispatch (#2110).
     command -v yq >/dev/null 2>&1 || {
@@ -683,6 +702,7 @@ run_test test_open_pr_sources_skip_via_the_decision "open-PR sources skip throug
 run_test test_cells_install_from_the_vendored_catalog "cells install from the vendored catalog"
 run_test test_pr_runs_cancel_per_pr "PR runs cancel per PR (#1591)"
 run_test test_waiting_runs_are_kept "waiting main/dispatch runs are not displaced (#2110)"
+run_test test_dispatch_inputs_reach_the_step "dispatch inputs are declared and reach the matrix step (#2110)"
 run_test test_dispatch_step_executes "the dispatch matrix step runs for one cell and for a list (#2110)"
 run_test test_main_runs_never_cancel "main/dispatch runs never cancel (#1591)"
 run_test test_closed_pr_runs_do_nothing "a closed PR run cancels and does nothing (#1591)"
